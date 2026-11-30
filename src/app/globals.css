@@ -1,17 +1,15 @@
 :root {
-  --bg-primary: #07090f;
-  --bg-secondary: #0f1420;
-  --bg-card: #141b2d;
-  --bg-card-hover: #1b243b;
-  --border-subtle: rgba(255, 255, 255, 0.1);
-  --border-active: rgba(245, 158, 11, 0.5);
+  --bg-primary: #090b10;
+  --bg-secondary: #11151f;
+  --bg-card: #161b26;
+  --bg-card-hover: #1e2534;
+  --border-subtle: rgba(255, 255, 255, 0.08);
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;
-  --color-player: #f59e0b; /* プレイヤー 60% (600円) */
-  --color-referrer: #10b981; /* 紹介者 20% (200円) */
-  --color-operator: #38bdf8; /* 運営 20% (200円) / 40% (400円) */
-  --color-accent: #ff4d4d;
+  --text-muted: #8b9bb4;
+  --accent: #f59e0b;
+  --emerald: #10b981;
+  --sky: #38bdf8;
 }
 
 * {
@@ -25,9 +23,14 @@ body {
   background-color: var(--bg-primary);
   color: var(--text-primary);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
-  line-height: 1.6;
+  line-height: 1.55;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
 }
 
 button,
@@ -37,30 +40,6 @@ textarea {
   font-family: inherit;
 }
 
-@keyframes floatDanmu {
-  0% {
-    transform: translateX(100%);
-    opacity: 0.95;
-  }
-  100% {
-    transform: translateX(-140%);
-    opacity: 0.95;
-  }
-}
-
-@keyframes pulseGlow {
-  0%,
-  100% {
-    opacity: 1;
-    transform: scale(1);
-  }
-  50% {
-    opacity: 0.65;
-    transform: scale(1.06);
-  }
-}
-
-/* Custom utility classes for responsive grid & layout */
 .app-shell {
   min-height: 100vh;
   display: flex;
@@ -71,85 +50,49 @@ textarea {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(7, 9, 15, 0.9);
+  background: rgba(9, 11, 16, 0.88);
   backdrop-filter: blur(16px);
   border-bottom: 1px solid var(--border-subtle);
 }
 
 .header-inner {
-  max-width: 1400px;
+  max-width: 1360px;
   margin: 0 auto;
-  padding: 0.85rem 1.25rem;
+  padding: 0.85rem 1.5rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  flex-wrap: wrap;
-}
-
-.nav-tabs {
-  display: flex;
-  gap: 0.5rem;
-  overflow-x: auto;
-  padding-bottom: 2px;
-}
-
-.nav-tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.45rem;
-  padding: 0.55rem 1rem;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(20, 27, 45, 0.75);
-  color: var(--text-secondary);
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: all 0.2s ease;
-}
-
-.nav-tab-btn:hover {
-  background: var(--bg-card-hover);
-  color: #fff;
-}
-
-.nav-tab-btn.active {
-  background: linear-gradient(135deg, #f59e0b 0%, #ea580c 100%);
-  color: #07090f;
-  border-color: transparent;
-  font-weight: 700;
-  box-shadow: 0 4px 18px rgba(245, 158, 11, 0.35);
 }
 
 .main-container {
-  max-width: 1400px;
+  max-width: 1360px;
   width: 100%;
   margin: 0 auto;
-  padding: 1.5rem 1.25rem 4rem;
+  padding: 1.5rem 1.5rem 4rem;
+  flex: 1;
 }
 
-.theater-grid {
+.watch-layout {
   display: grid;
-  grid-template-columns: 1fr 410px;
-  gap: 1.5rem;
+  grid-template-columns: 1fr 350px;
+  gap: 1.75rem;
   align-items: start;
 }
 
 .programs-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
   gap: 1.25rem;
 }
 
 .two-col-grid {
   display: grid;
-  grid-template-columns: 1.1fr 0.9fr;
+  grid-template-columns: 1fr 1fr;
   gap: 1.5rem;
 }
 
-.three-col-grid {
+.kpi-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 1.15rem;
@@ -164,12 +107,29 @@ textarea {
 .card-panel {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 16px;
+  border-radius: 14px;
   padding: 1.35rem;
 }
 
-@media (max-width: 1100px) {
-  .theater-grid,
+.site-footer {
+  border-top: 1px solid var(--border-subtle);
+  background: #06070b;
+  padding: 2rem 1.5rem;
+  margin-top: auto;
+}
+
+.footer-inner {
+  max-width: 1360px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
+@media (max-width: 1080px) {
+  .watch-layout,
   .two-col-grid {
     grid-template-columns: 1fr;
   }
@@ -179,14 +139,14 @@ textarea {
 }
 
 @media (max-width: 720px) {
-  .three-col-grid,
+  .kpi-grid,
   .four-step-grid {
     grid-template-columns: 1fr;
   }
   .header-inner {
-    padding: 0.75rem 0.9rem;
+    padding: 0.75rem 1rem;
   }
   .main-container {
-    padding: 1rem 0.9rem 3.5rem;
+    padding: 1rem 1rem 3rem;
   }
 }

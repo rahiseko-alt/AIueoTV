@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import { PlatformProvider } from "@/context/PlatformContext";
 
 export const metadata: Metadata = {
-  title: "アイウエオTV | みんなで盛り上げて、みんなでチャンスを作る配信プラットフォーム",
+  title: "アイウエオTV | インディーズ番組・動画見放題",
   description:
-    "まだ広く知られていない・売れていないプレイヤーたちが、自分たちと紹介者の力で視聴者を呼び込み、呼んだ分・見られた分がそのまま収益（60% / 20% / 20%）になる動画・番組配信プラットフォーム",
+    "みんなで盛り上げて、みんなでチャンスを作る動画・番組配信サービス。月額1,000円で見放題。",
 };
 
 export default function RootLayout({
@@ -14,7 +15,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="ja">
-      <body>{children}</body>
+      <body>
+        <PlatformProvider>{children}</PlatformProvider>
+      </body>
     </html>
   );
 }
