@@ -10,18 +10,24 @@ import {
   ReferralRecord,
 } from "@/data/platformData";
 
+interface RegisterProgramInput {
+  title: string;
+  subtitle: string;
+  durationMinutes: number;
+  durationTimestamp: string;
+  videoUrl?: string;
+  thumbnailUrl?: string;
+}
+
 interface PlatformContextValue {
   programs: ProgramItem[];
   players: PlayerProfile[];
+  currentPlayer: PlayerProfile;
+  setCurrentPlayerId: (id: string) => void;
   referralRecords: ReferralRecord[];
   viewerWatchMap: Record<string, number>;
   addWatchMinutes: (programId: string, mins: number) => void;
-  registerProgram: (
-    prog: Pick<
-      ProgramItem,
-      "title" | "subtitle" | "playerId" | "playerName" | "playerRole" | "category" | "durationMinutes" | "previewHook"
-    >
-  ) => ProgramItem;
+  registerProgram: (prog: RegisterProgramInput) => ProgramItem;
   addReferralConversion: (programId: string, referrerType: "only_referrer" | "player_referrer") => void;
   addComment: (programId: string, text: string) => void;
 }
@@ -31,6 +37,7 @@ const PlatformContext = createContext<PlatformContextValue | null>(null);
 export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [programs, setPrograms] = useState<ProgramItem[]>(INITIAL_PROGRAMS);
   const [players] = useState<PlayerProfile[]>(INITIAL_PLAYERS);
+  const [currentPlayerId, setCurrentPlayerId] = useState<string>(INITIAL_PLAYERS[0].id);
   const [referralRecords, setReferralRecords] = useState<ReferralRecord[]>(INITIAL_REFERRAL_RECORDS);
   const [viewerWatchMap, setViewerWatchMap] = useState<Record<string, number>>({
     "prog-01": 24,
@@ -39,6 +46,11 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     "prog-04": 10,
     "prog-05": 0,
   });
+
+  const currentPlayer = useMemo(
+    () => players.find((p) => p.id === currentPlayerId) || players[0],
+    [players, currentPlayerId]
+  );
 
   const addWatchMinutes = (programId: string, mins: number) => {
     setViewerWatchMap((prev) => ({
@@ -52,29 +64,42 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  // Pulls player name & ID automatically from the logged-in account, and duration from the attached video file
   const registerProgram: PlatformContextValue["registerProgram"] = (input) => {
     const newId = `prog-0${programs.length + 1}`;
+    const thumb =
+      input.thumbnailUrl ||
+      "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85";
     const newProg: ProgramItem = {
-      ...input,
       id: newId,
-      englishLogoTitle: "NEW CHALLENGER ORIGINAL",
-      durationTimestamp: `${String(input.durationMinutes).padStart(2, "0")}:00`,
+      title: input.title,
+      englishLogoTitle: input.title.slice(0, 18).toUpperCase(),
+      subtitle: input.subtitle,
+      playerId: currentPlayer.id,
+      playerName: currentPlayer.name,
+      playerRole: currentPlayer.roleTitle,
+      category: "バラエティ・企画",
+      durationMinutes: input.durationMinutes,
+      durationTimestamp: input.durationTimestamp,
       seasonsCount: "1 season",
+      previewHook: input.subtitle,
       completionRate: 95,
-      totalWatchMinutes: 15,
-      thumbnailUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85",
-      posterUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=700&q=85",
-      heroBannerUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=1800&q=85",
-      videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+      totalWatchMinutes: 1,
+      thumbnailUrl: thumb,
+      posterUrl: thumb,
+      heroBannerUrl: thumb,
+      videoUrl:
+        input.videoUrl ||
+        "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
       gradientBg: "linear-gradient(135deg, #141414 0%, #262626 100%)",
       accentColor: "#feea3b",
       tags: ["New"],
-      danmuSamples: ["新番組きた！", "めっちゃ面白い", "応援してます！"],
+      danmuSamples: ["新着待ってました！", "面白い！"],
       isNewChallenger: true,
       hasNewEpisodeBadge: true,
     };
     setPrograms((prev) => [newProg, ...prev]);
-    setViewerWatchMap((prev) => ({ ...prev, [newId]: 15 }));
+    setViewerWatchMap((prev) => ({ ...prev, [newId]: 1 }));
     return newProg;
   };
 
@@ -89,7 +114,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         referrerType === "player_referrer"
           ? `${targetProg.playerName}（プレイヤー兼紹介）`
           : "鈴木 アオイ（紹介パートナー）",
-      joinedDate: "2026-11-30",
+      joinedDate: "2026-12-01",
       status: "今月新規",
       monthlyFee: 1000,
       playerPoolCut: 600,
@@ -114,6 +139,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     () => ({
       programs,
       players,
+      currentPlayer,
+      setCurrentPlayerId,
       referralRecords,
       viewerWatchMap,
       addWatchMinutes,
@@ -121,7 +148,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       addReferralConversion,
       addComment,
     }),
-    [programs, players, referralRecords, viewerWatchMap]
+    [programs, players, currentPlayer, referralRecords, viewerWatchMap]
   );
 
   return <PlatformContext.Provider value={value}>{children}</PlatformContext.Provider>;

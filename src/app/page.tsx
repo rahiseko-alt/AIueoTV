@@ -2,45 +2,95 @@
 
 import React, { useState, useMemo } from "react";
 import Link from "next/link";
+import { Search, X } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { ProgramItem } from "@/data/platformData";
+
+const POPULAR_SEARCH_KEYWORDS = [
+  "24時間テレビ",
+  "劇団ノーネーム・タカシ",
+  "高円寺",
+  "深夜ラジオのミナミ",
+  "鉄と火花",
+  "150円",
+  "ハルカ",
+  "マジック",
+  "即興コント",
+  "特殊メイク",
+  "脱出ゲーム",
+];
 
 export default function DropoutStyleBrowsePage() {
   const { programs, addWatchMinutes, addComment } = usePlatform();
 
   const [showPromoBanner, setShowPromoBanner] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
-  const [activeNav, setActiveNav] = useState<string>("BROWSE");
-  const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchSort, setSearchSort] = useState<"relevance" | "newest" | "watchtime">("relevance");
   const [activeVideoProgram, setActiveVideoProgram] = useState<ProgramItem | null>(null);
-  const [videoMode, setVideoMode] = useState<"preview30" | "full">("full");
   const [commentText, setCommentText] = useState("");
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [row1Offset, setRow1Offset] = useState(0);
 
   const heroProgram = programs[heroIndex % programs.length] || programs[0];
+  const isSearching = searchQuery.trim().length > 0;
 
-  const filteredBySearch = useMemo(() => {
-    if (!searchQuery.trim()) return programs;
-    const q = searchQuery.toLowerCase();
-    return programs.filter(
-      (p) =>
-        p.title.toLowerCase().includes(q) ||
-        p.playerName.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
-    );
-  }, [programs, searchQuery]);
+  // Multi-keyword full-text search across title, subtitle, hook/description, player name, and comments
+  const searchResults = useMemo(() => {
+    const raw = searchQuery.trim().toLowerCase();
+    if (!raw) return programs;
+    const tokens = raw.split(/\s+/).filter(Boolean);
+
+    const matched = programs
+      .map((p) => {
+        const haystack = [
+          p.title,
+          p.englishLogoTitle || "",
+          p.subtitle,
+          p.previewHook,
+          p.playerName,
+          p.playerRole,
+          ...p.tags,
+          ...p.danmuSamples,
+        ]
+          .join(" ")
+          .toLowerCase();
+
+        const matchesAll = tokens.every((tk) => haystack.includes(tk));
+        if (!matchesAll) return null;
+
+        // Relevance score: title match > player match > description match
+        let score = 0;
+        for (const tk of tokens) {
+          if (p.title.toLowerCase().includes(tk)) score += 10;
+          if (p.playerName.toLowerCase().includes(tk)) score += 8;
+          if (p.subtitle.toLowerCase().includes(tk) || p.previewHook.toLowerCase().includes(tk)) score += 4;
+        }
+        return { program: p, score };
+      })
+      .filter((item): item is { program: ProgramItem; score: number } => item !== null);
+
+    if (searchSort === "watchtime") {
+      return matched.sort((a, b) => b.program.totalWatchMinutes - a.program.totalWatchMinutes).map((x) => x.program);
+    }
+    if (searchSort === "newest") {
+      return matched.map((x) => x.program);
+    }
+    return matched.sort((a, b) => b.score - a.score).map((x) => x.program);
+  }, [programs, searchQuery, searchSort]);
 
   const row1Programs = useMemo(() => {
-    const list = [...filteredBySearch];
+    const list = [...programs];
     if (list.length <= 4) return list;
     const rotated = [...list.slice(row1Offset % list.length), ...list.slice(0, row1Offset % list.length)];
     return rotated.slice(0, 4);
-  }, [filteredBySearch, row1Offset]);
+  }, [programs, row1Offset]);
 
   const trendingPosters = useMemo(() => programs.slice(0, 4), [programs]);
-  const challengerOriginals = useMemo(() => programs.slice(4, 8).concat(programs.slice(0, 2)).slice(0, 4), [programs]);
+  const challengerOriginals = useMemo(
+    () => programs.slice(4, 8).concat(programs.slice(0, 2)).slice(0, 4),
+    [programs]
+  );
 
   const handleOpenPlayer = (prog: ProgramItem) => {
     setActiveVideoProgram(prog);
@@ -84,50 +134,85 @@ export default function DropoutStyleBrowsePage() {
         </div>
       )}
 
-      {/* Pure Black Sticky Header */}
-      <header className="dropout-header">
-        <div className="dropout-header-inner">
-          <div style={{ display: "flex", alignItems: "center", minWidth: 0 }}>
+      {/* Pure Black Sticky Header with Prominent Built-in Search Engine */}
+      <header className="dropout-header" style={{ height: "auto", minHeight: "66px", padding: "10px 0" }}>
+        <div className="dropout-header-inner" style={{ gap: "20px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "24px" }}>
             <Link
               href="/"
               className="dropout-logo"
+              style={{ marginRight: 0 }}
               onClick={() => {
-                setActiveNav("BROWSE");
-                setSearchOpen(false);
+                setSearchQuery("");
                 setActiveVideoProgram(null);
               }}
             >
               :AIUEOTV
             </Link>
 
-            <nav className="dropout-nav-links" aria-label="Primary">
-              {[
-                { key: "BROWSE", label: "BROWSE" },
-                { key: "CHALLENGERS", label: "CHALLENGERS" },
-                { key: "LIVE247", label: "AIUEO 24/7" },
-                { key: "SEARCH", label: "SEARCH" },
-                { key: "SERIES", label: "SERIES" },
-              ].map((item) => (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    setActiveNav(item.key);
-                    if (item.key === "SEARCH") {
-                      setSearchOpen((prev) => !prev);
-                    } else {
-                      setSearchOpen(false);
-                    }
-                    if (item.key === "LIVE247") {
-                      handleOpenPlayer(programs[0]);
-                    }
-                  }}
-                  className={`dropout-nav-item ${activeNav === item.key ? "active" : ""}`}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </nav>
+            <button
+              type="button"
+              onClick={() => {
+                setSearchQuery("");
+                setActiveVideoProgram(null);
+              }}
+              className={`dropout-nav-item ${!isSearching ? "active" : ""}`}
+            >
+              BROWSE
+            </button>
+          </div>
+
+          {/* Center: Always-Visible Powerful Instant Search Bar */}
+          <div style={{ flex: "1 1 380px", maxWidth: "680px", position: "relative" }}>
+            <Search
+              size={17}
+              color="#feea3b"
+              style={{
+                position: "absolute",
+                left: "14px",
+                top: "50%",
+                transform: "translateY(-50%)",
+                pointerEvents: "none",
+              }}
+            />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="番組タイトル・プレイヤー名・企画キーワードで検索（スペース区切りでAND検索）..."
+              aria-label="サイト内検索"
+              style={{
+                width: "100%",
+                padding: "9px 38px 9px 40px",
+                backgroundColor: "#181818",
+                border: isSearching ? "1.5px solid #feea3b" : "1px solid #383838",
+                color: "#ffffff",
+                fontSize: "14px",
+                fontWeight: 600,
+                outline: "none",
+              }}
+            />
+            {isSearching && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="検索をクリア"
+                style={{
+                  position: "absolute",
+                  right: "10px",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "transparent",
+                  border: "none",
+                  color: "#bebebb",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                }}
+              >
+                <X size={16} />
+              </button>
+            )}
           </div>
 
           <div className="dropout-header-right">
@@ -146,36 +231,53 @@ export default function DropoutStyleBrowsePage() {
         </div>
       </header>
 
-      {/* Instant Search Bar Overlay */}
-      {searchOpen && (
+      {/* Quick Search Keyword Bar (Always accessible below header for 1-click search discovery) */}
+      <div
+        style={{
+          backgroundColor: "#0c0c0c",
+          borderBottom: "1px solid #242424",
+          padding: "8px 32px",
+        }}
+      >
         <div
           style={{
-            backgroundColor: "#0a0a0a",
-            borderBottom: "1px solid #2e2e2e",
-            padding: "16px 46px",
+            maxWidth: "1376px",
+            margin: "0 auto",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px",
+            overflowX: "auto",
+            whiteSpace: "nowrap",
           }}
         >
-          <div style={{ maxWidth: "1348px", margin: "0 auto", display: "flex", gap: "12px" }}>
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="番組タイトル・プレイヤー名・ジャンルで検索..."
-              autoFocus
-              style={{
-                width: "100%",
-                padding: "10px 16px",
-                backgroundColor: "#1c1c1c",
-                border: "1px solid #3a3a3a",
-                color: "#ffffff",
-                fontSize: "15px",
-              }}
-            />
-          </div>
+          <span style={{ fontSize: "12px", color: "#7c7c7c", fontWeight: 700, marginRight: "4px" }}>
+            急上昇ワード:
+          </span>
+          {POPULAR_SEARCH_KEYWORDS.map((kw) => {
+            const active = searchQuery.toLowerCase() === kw.toLowerCase();
+            return (
+              <button
+                key={kw}
+                type="button"
+                onClick={() => setSearchQuery(active ? "" : kw)}
+                style={{
+                  padding: "3px 11px",
+                  backgroundColor: active ? "#feea3b" : "#1c1c1c",
+                  color: active ? "#000000" : "#bebebb",
+                  border: active ? "1px solid #feea3b" : "1px solid #2e2e2e",
+                  fontSize: "12px",
+                  fontWeight: 700,
+                  cursor: "pointer",
+                }}
+              >
+                #{kw}
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
-      {/* Active HTML5 Video Player Theater Modal (when a show is clicked) */}
+      {/* Active HTML5 Video Player Theater (No 30s preview toggle — plays full program directly) */}
       {activeVideoProgram && (
         <div
           style={{
@@ -208,7 +310,11 @@ export default function DropoutStyleBrowsePage() {
                 >
                   NOW PLAYING
                 </span>
-                <span style={{ color: "#feea3b", fontSize: "14px", fontWeight: 700 }}>
+                <span
+                  onClick={() => setSearchQuery(activeVideoProgram.playerName)}
+                  style={{ color: "#feea3b", fontSize: "14px", fontWeight: 700, cursor: "pointer" }}
+                  title="このプレイヤーの番組を検索"
+                >
                   {activeVideoProgram.playerName}
                 </span>
                 <span style={{ color: "#7c7c7c", fontSize: "13px" }}>
@@ -219,44 +325,14 @@ export default function DropoutStyleBrowsePage() {
               <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
                 <button
                   type="button"
-                  onClick={() => setVideoMode("preview30")}
-                  style={{
-                    padding: "5px 12px",
-                    backgroundColor: videoMode === "preview30" ? "#feea3b" : "#262626",
-                    color: videoMode === "preview30" ? "#000" : "#fff",
-                    border: "none",
-                    fontSize: "12.5px",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  30秒無料予告
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVideoMode("full")}
-                  style={{
-                    padding: "5px 12px",
-                    backgroundColor: videoMode === "full" ? "#feea3b" : "#262626",
-                    color: videoMode === "full" ? "#000" : "#fff",
-                    border: "none",
-                    fontSize: "12.5px",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  本編フル再生
-                </button>
-                <button
-                  type="button"
                   onClick={() => handleShare(activeVideoProgram)}
                   style={{
                     padding: "5px 14px",
-                    backgroundColor: "#323232",
-                    color: "#fff",
-                    border: "1px solid #4a4a4a",
+                    backgroundColor: "#feea3b",
+                    color: "#000",
+                    border: "none",
                     fontSize: "12.5px",
-                    fontWeight: 700,
+                    fontWeight: 800,
                     cursor: "pointer",
                   }}
                 >
@@ -302,7 +378,6 @@ export default function DropoutStyleBrowsePage() {
                 alignItems: "start",
               }}
             >
-              {/* Real HTML5 Video Element */}
               <div>
                 <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000" }}>
                   <video
@@ -324,7 +399,6 @@ export default function DropoutStyleBrowsePage() {
                 </p>
               </div>
 
-              {/* Episode Comments Rail */}
               <div
                 style={{
                   backgroundColor: "#141414",
@@ -402,201 +476,85 @@ export default function DropoutStyleBrowsePage() {
         </div>
       )}
 
-      {/* Dropout.tv Framed Hero Billboard Carousel */}
-      <section className="dropout-hero-outer">
-        <div
-          className="dropout-hero-stage"
-          onClick={() => handleOpenPlayer(heroProgram)}
-        >
-          <img
-            src={heroProgram.heroBannerUrl}
-            alt={heroProgram.title}
-            className="dropout-hero-img"
-          />
-          <div className="dropout-hero-gradient" />
-
-          {/* Left Carousel Arrow */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setHeroIndex((prev) => (prev - 1 + programs.length) % programs.length);
-            }}
-            aria-label="Previous slide"
-            style={{
-              position: "absolute",
-              left: "14px",
-              top: "50%",
-              transform: "translateY(-50%)",
-              background: "transparent",
-              border: "none",
-              color: "rgba(255,255,255,0.55)",
-              fontSize: "38px",
-              cursor: "pointer",
-              zIndex: 10,
-            }}
-          >
-            &#8249;
-          </button>
-
-          {/* Right Carousel Arrow */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              setHeroIndex((prev) => (prev + 1) % programs.length);
-            }}
-            aria-label="Next slide"
-            style={{
-              position: "absolute",
-              right: "14px",
-              top: "50%",
-              transform: "translateY(-50%)",
-              background: "transparent",
-              border: "none",
-              color: "rgba(255,255,255,0.55)",
-              fontSize: "38px",
-              cursor: "pointer",
-              zIndex: 10,
-            }}
-          >
-            &#8250;
-          </button>
-
-          {/* Left Typography Overlay (A :AIUEOTV ORIGINAL + Serif Giant Title) */}
+      {/* =====================================================================
+          SEARCH RESULTS VIEW (When user is searching by keyword)
+         ===================================================================== */}
+      {isSearching ? (
+        <main className="dropout-browse-main">
           <div
             style={{
-              position: "absolute",
-              left: "5%",
-              top: "26%",
-              maxWidth: "660px",
-              zIndex: 5,
-            }}
-          >
-            <div
-              style={{
-                fontSize: "clamp(14px, 1.5vw, 21px)",
-                letterSpacing: "0.1em",
-                fontWeight: 600,
-                color: "#ffffff",
-                marginBottom: "4px",
-              }}
-            >
-              A <span style={{ color: "#feea3b", fontWeight: 900 }}>:AIUEOTV</span> ORIGINAL
-            </div>
-
-            <div
-              style={{
-                fontFamily: "'Playfair Display', Georgia, serif",
-                fontStyle: "italic",
-                fontSize: "clamp(32px, 5.2vw, 72px)",
-                fontWeight: 700,
-                lineHeight: 0.98,
-                letterSpacing: "-0.02em",
-                color: "#ffffff",
-                textShadow: "0 6px 24px rgba(0,0,0,0.45)",
-              }}
-            >
-              {heroProgram.englishLogoTitle || "SMARTYPANTS"}
-            </div>
-
-            <div
-              style={{
-                marginTop: "14px",
-                fontSize: "clamp(14px, 1.3vw, 18px)",
-                fontWeight: 700,
-                color: "#f3f4f6",
-              }}
-            >
-              {heroProgram.title} — {heroProgram.playerName}
-            </div>
-          </div>
-
-          {/* Bottom-Left :D / :A Signature Mark + Release Cadence */}
-          <div
-            style={{
-              position: "absolute",
-              left: "3.2%",
-              bottom: "24px",
               display: "flex",
               alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
               gap: "12px",
-              zIndex: 5,
+              marginBottom: "24px",
+              paddingBottom: "14px",
+              borderBottom: "1px solid #2e2e2e",
             }}
           >
-            <span
-              style={{
-                color: "#feea3b",
-                fontSize: "clamp(34px, 3.6vw, 52px)",
-                fontWeight: 900,
-                lineHeight: 1,
-                letterSpacing: "-0.03em",
-              }}
-            >
-              :A
-            </span>
-            <div style={{ lineHeight: 1.15 }}>
-              <div style={{ fontSize: "clamp(15px, 1.4vw, 21px)", fontWeight: 700, color: "#ffffff" }}>
-                new episodes
-              </div>
-              <div style={{ fontSize: "clamp(15px, 1.4vw, 21px)", fontWeight: 400, color: "#e5e5e5" }}>
-                every other Friday
-              </div>
+            <div>
+              <h1 style={{ fontSize: "24px", fontWeight: 800 }}>
+                「<span style={{ color: "#feea3b" }}>{searchQuery}</span>」の検索結果（{searchResults.length}件）
+              </h1>
+              <p style={{ fontSize: "13px", color: "#8c8c8c", marginTop: "2px" }}>
+                番組タイトル・プレイヤー名・番組概要・コメントから一致する番組を表示しています
+              </p>
+            </div>
+
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <span style={{ fontSize: "12.5px", color: "#8c8c8c" }}>並び替え:</span>
+              {[
+                { key: "relevance", label: "関連度順" },
+                { key: "watchtime", label: "視聴時間順" },
+                { key: "newest", label: "新着順" },
+              ].map((s) => (
+                <button
+                  key={s.key}
+                  type="button"
+                  onClick={() => setSearchSort(s.key as "relevance" | "newest" | "watchtime")}
+                  style={{
+                    padding: "5px 12px",
+                    backgroundColor: searchSort === s.key ? "#feea3b" : "#1f1f1f",
+                    color: searchSort === s.key ? "#000" : "#fff",
+                    border: "1px solid #323232",
+                    fontSize: "12.5px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
           </div>
 
-          {/* Bottom-Center Pagination Dots */}
-          <div
-            style={{
-              position: "absolute",
-              bottom: "18px",
-              left: "50%",
-              transform: "translateX(-50%)",
-              display: "flex",
-              gap: "8px",
-              zIndex: 6,
-            }}
-          >
-            {programs.map((p, idx) => (
+          {searchResults.length === 0 ? (
+            <div style={{ padding: "64px 20px", textAlign: "center", color: "#8c8c8c" }}>
+              <div style={{ fontSize: "18px", fontWeight: 700, color: "#fff", marginBottom: "8px" }}>
+                「{searchQuery}」に一致する番組が見つかりませんでした
+              </div>
+              <p style={{ fontSize: "14px", marginBottom: "18px" }}>
+                別のキーワードまたは上の急上昇ワードでお試しください。
+              </p>
               <button
-                key={p.id}
                 type="button"
-                aria-label={`Slide ${idx + 1}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setHeroIndex(idx);
-                }}
+                onClick={() => setSearchQuery("")}
                 style={{
-                  width: "8px",
-                  height: "8px",
-                  borderRadius: "50%",
+                  padding: "8px 18px",
+                  backgroundColor: "#feea3b",
+                  color: "#000",
                   border: "none",
-                  backgroundColor: idx === heroIndex % programs.length ? "#ffffff" : "rgba(255,255,255,0.4)",
+                  fontWeight: 800,
                   cursor: "pointer",
                 }}
-              />
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* Main Swimlanes Container */}
-      <main className="dropout-browse-main">
-        {/* ROW 1: New Releases (4-Column 16:9 Landscape Row) */}
-        <section className="dropout-row-section">
-          <div className="dropout-row-header">
-            <h2 className="dropout-row-title">New Releases</h2>
-            <span
-              className="dropout-view-all"
-              onClick={() => setRow1Offset((prev) => prev + 1)}
-            >
-              View all
-            </span>
-          </div>
-
-          <div className="dropout-row-track-wrap">
+              >
+                すべての番組を表示
+              </button>
+            </div>
+          ) : (
             <div className="dropout-grid-16-9">
-              {row1Programs.map((prog) => (
+              {searchResults.map((prog) => (
                 <div
                   key={prog.id}
                   className="dropout-card-16-9"
@@ -605,7 +563,7 @@ export default function DropoutStyleBrowsePage() {
                   <div className="dropout-thumb-16-9">
                     <img src={prog.thumbnailUrl} alt={prog.title} loading="lazy" />
                     {prog.isNewChallenger && <span className="dropout-badge-new">New</span>}
-                    <span className="dropout-badge-lock" title="月額1,000円見放題対象">
+                    <span className="dropout-badge-lock">
                       <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
                         <path d="M10 5H9V3.5C9 1.84 7.66 0.5 6 0.5C4.34 0.5 3 1.84 3 3.5V5H2C1.17 5 0.5 5.67 0.5 6.5V12C0.5 12.83 1.17 13.5 2 13.5H10C10.83 13.5 11.5 12.83 11.5 12V6.5C11.5 5.67 10.83 5 10 5ZM4.5 3.5C4.5 2.67 5.17 2 6 2C6.83 2 7.5 2.67 7.5 3.5V5H4.5V3.5Z" />
                       </svg>
@@ -613,134 +571,360 @@ export default function DropoutStyleBrowsePage() {
                     <span className="dropout-badge-duration">{prog.durationTimestamp}</span>
                   </div>
                   <div className="dropout-card-title">{prog.title}</div>
-                </div>
-              ))}
-            </div>
-
-            {/* Right Row Carousel Arrow */}
-            <button
-              type="button"
-              onClick={() => setRow1Offset((prev) => prev + 1)}
-              aria-label="Next items"
-              style={{
-                position: "absolute",
-                right: "-34px",
-                top: "38%",
-                transform: "translateY(-50%)",
-                background: "transparent",
-                border: "none",
-                color: "#ffffff",
-                fontSize: "34px",
-                cursor: "pointer",
-              }}
-            >
-              &#8250;
-            </button>
-          </div>
-        </section>
-
-        {/* ROW 2: Trending (4-Column 2:3 Tall Vertical Posters with Hover Popover) */}
-        <section className="dropout-row-section">
-          <div className="dropout-row-header">
-            <h2 className="dropout-row-title">Trending</h2>
-            <span className="dropout-view-all">View all</span>
-          </div>
-
-          <div className="dropout-row-track-wrap">
-            <div className="dropout-grid-2-3">
-              {trendingPosters.map((prog) => (
-                <div
-                  key={prog.id}
-                  className="dropout-card-2-3"
-                  onClick={() => handleOpenPlayer(prog)}
-                >
-                  <div className="dropout-poster-2-3">
-                    <img src={prog.posterUrl} alt={prog.title} loading="lazy" />
-
-                    {/* Dark Poster Vignette & Stylized Show Title at bottom of poster */}
-                    <div
-                      style={{
-                        position: "absolute",
-                        inset: 0,
-                        background:
-                          "linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.1) 50%, rgba(0,0,0,0.88) 100%)",
-                        display: "flex",
-                        flexDirection: "column",
-                        justifyContent: "flex-end",
-                        padding: "20px 16px",
-                      }}
-                    >
-                      <div
-                        style={{
-                          fontFamily: "'Playfair Display', Georgia, serif",
-                          fontSize: "24px",
-                          fontWeight: 700,
-                          lineHeight: 1.05,
-                          letterSpacing: "0.02em",
-                          color: "#ffffff",
-                          textTransform: "uppercase",
-                          textAlign: "center",
-                        }}
-                      >
-                        {prog.englishLogoTitle}
-                      </div>
-                    </div>
-
-                    {prog.hasNewEpisodeBadge && (
-                      <span className="dropout-badge-new-episode">New Episode</span>
-                    )}
-
-                    {/* White Hover Popover Card (matches Dropout.tv Trending hover card) */}
-                    <div className="dropout-poster-hover-popover">
-                      <div style={{ fontSize: "15px", fontWeight: 700, marginBottom: "4px", color: "#141414" }}>
-                        {prog.title}
-                      </div>
-                      <p style={{ fontSize: "12.5px", lineHeight: 1.4, color: "#323232", fontWeight: 600 }}>
-                        {prog.previewHook}
-                      </p>
-                    </div>
+                  <div style={{ fontSize: "13px", color: "#feea3b", marginTop: "3px", fontWeight: 700 }}>
+                    {prog.playerName}
                   </div>
-
-                  <div className="dropout-card-title">{prog.title}</div>
-                  <div className="dropout-seasons-meta">{prog.seasonsCount || "1 season"}</div>
+                  <div style={{ fontSize: "12.5px", color: "#8c8c8c", marginTop: "2px" }}>
+                    {prog.subtitle}
+                  </div>
                 </div>
               ))}
             </div>
-          </div>
-        </section>
+          )}
+        </main>
+      ) : (
+        /* =====================================================================
+           DEFAULT BROWSE VIEW (Dropout.tv Hero + Swimlanes)
+           ===================================================================== */
+        <>
+          {/* Dropout.tv Framed Hero Billboard Carousel */}
+          <section className="dropout-hero-outer">
+            <div
+              className="dropout-hero-stage"
+              onClick={() => handleOpenPlayer(heroProgram)}
+            >
+              <img
+                src={heroProgram.heroBannerUrl}
+                alt={heroProgram.title}
+                className="dropout-hero-img"
+              />
+              <div className="dropout-hero-gradient" />
 
-        {/* ROW 3: Challenger Originals (4-Column 16:9 Landscape Row) */}
-        <section className="dropout-row-section">
-          <div className="dropout-row-header">
-            <h2 className="dropout-row-title">Challenger Originals</h2>
-            <span className="dropout-view-all">View all</span>
-          </div>
-
-          <div className="dropout-grid-16-9">
-            {challengerOriginals.map((prog) => (
-              <div
-                key={`orig-${prog.id}`}
-                className="dropout-card-16-9"
-                onClick={() => handleOpenPlayer(prog)}
+              {/* Left Carousel Arrow */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setHeroIndex((prev) => (prev - 1 + programs.length) % programs.length);
+                }}
+                aria-label="Previous slide"
+                style={{
+                  position: "absolute",
+                  left: "14px",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "transparent",
+                  border: "none",
+                  color: "rgba(255,255,255,0.55)",
+                  fontSize: "38px",
+                  cursor: "pointer",
+                  zIndex: 10,
+                }}
               >
-                <div className="dropout-thumb-16-9">
-                  <img src={prog.heroBannerUrl} alt={prog.title} loading="lazy" />
-                  <span className="dropout-badge-new">New</span>
-                  <span className="dropout-badge-lock">
-                    <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
-                      <path d="M10 5H9V3.5C9 1.84 7.66 0.5 6 0.5C4.34 0.5 3 1.84 3 3.5V5H2C1.17 5 0.5 5.67 0.5 6.5V12C0.5 12.83 1.17 13.5 2 13.5H10C10.83 13.5 11.5 12.83 11.5 12V6.5C11.5 5.67 10.83 5 10 5ZM4.5 3.5C4.5 2.67 5.17 2 6 2C6.83 2 7.5 2.67 7.5 3.5V5H4.5V3.5Z" />
-                    </svg>
-                  </span>
-                  <span className="dropout-badge-duration">{prog.durationTimestamp}</span>
-                </div>
-                <div className="dropout-card-title">{prog.title}</div>
-              </div>
-            ))}
-          </div>
-        </section>
-      </main>
+                &#8249;
+              </button>
 
-      {/* Dropout.tv Minimal Dark Footer with Separate Links to /studio, /partner, /admin */}
+              {/* Right Carousel Arrow */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setHeroIndex((prev) => (prev + 1) % programs.length);
+                }}
+                aria-label="Next slide"
+                style={{
+                  position: "absolute",
+                  right: "14px",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: "transparent",
+                  border: "none",
+                  color: "rgba(255,255,255,0.55)",
+                  fontSize: "38px",
+                  cursor: "pointer",
+                  zIndex: 10,
+                }}
+              >
+                &#8250;
+              </button>
+
+              {/* Left Typography Overlay */}
+              <div
+                style={{
+                  position: "absolute",
+                  left: "5%",
+                  top: "26%",
+                  maxWidth: "660px",
+                  zIndex: 5,
+                }}
+              >
+                <div
+                  style={{
+                    fontSize: "clamp(14px, 1.5vw, 21px)",
+                    letterSpacing: "0.1em",
+                    fontWeight: 600,
+                    color: "#ffffff",
+                    marginBottom: "4px",
+                  }}
+                >
+                  A <span style={{ color: "#feea3b", fontWeight: 900 }}>:AIUEOTV</span> ORIGINAL
+                </div>
+
+                <div
+                  style={{
+                    fontFamily: "'Playfair Display', Georgia, serif",
+                    fontStyle: "italic",
+                    fontSize: "clamp(32px, 5.2vw, 72px)",
+                    fontWeight: 700,
+                    lineHeight: 0.98,
+                    letterSpacing: "-0.02em",
+                    color: "#ffffff",
+                    textShadow: "0 6px 24px rgba(0,0,0,0.45)",
+                  }}
+                >
+                  {heroProgram.englishLogoTitle || "SMARTYPANTS"}
+                </div>
+
+                <div
+                  style={{
+                    marginTop: "14px",
+                    fontSize: "clamp(14px, 1.3vw, 18px)",
+                    fontWeight: 700,
+                    color: "#f3f4f6",
+                  }}
+                >
+                  {heroProgram.title} — {heroProgram.playerName}
+                </div>
+              </div>
+
+              {/* Bottom-Left :A Signature Mark + Release Cadence */}
+              <div
+                style={{
+                  position: "absolute",
+                  left: "3.2%",
+                  bottom: "24px",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "12px",
+                  zIndex: 5,
+                }}
+              >
+                <span
+                  style={{
+                    color: "#feea3b",
+                    fontSize: "clamp(34px, 3.6vw, 52px)",
+                    fontWeight: 900,
+                    lineHeight: 1,
+                    letterSpacing: "-0.03em",
+                  }}
+                >
+                  :A
+                </span>
+                <div style={{ lineHeight: 1.15 }}>
+                  <div style={{ fontSize: "clamp(15px, 1.4vw, 21px)", fontWeight: 700, color: "#ffffff" }}>
+                    new episodes
+                  </div>
+                  <div style={{ fontSize: "clamp(15px, 1.4vw, 21px)", fontWeight: 400, color: "#e5e5e5" }}>
+                    every other Friday
+                  </div>
+                </div>
+              </div>
+
+              {/* Bottom-Center Pagination Dots */}
+              <div
+                style={{
+                  position: "absolute",
+                  bottom: "18px",
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  display: "flex",
+                  gap: "8px",
+                  zIndex: 6,
+                }}
+              >
+                {programs.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-label={`Slide ${idx + 1}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setHeroIndex(idx);
+                    }}
+                    style={{
+                      width: "8px",
+                      height: "8px",
+                      borderRadius: "50%",
+                      border: "none",
+                      backgroundColor: idx === heroIndex % programs.length ? "#ffffff" : "rgba(255,255,255,0.4)",
+                      cursor: "pointer",
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+
+          {/* Main Swimlanes Container */}
+          <main className="dropout-browse-main">
+            {/* ROW 1: New Releases (4-Column 16:9 Landscape Row) */}
+            <section className="dropout-row-section">
+              <div className="dropout-row-header">
+                <h2 className="dropout-row-title">New Releases</h2>
+                <span
+                  className="dropout-view-all"
+                  onClick={() => setRow1Offset((prev) => prev + 1)}
+                >
+                  View all
+                </span>
+              </div>
+
+              <div className="dropout-row-track-wrap">
+                <div className="dropout-grid-16-9">
+                  {row1Programs.map((prog) => (
+                    <div
+                      key={prog.id}
+                      className="dropout-card-16-9"
+                      onClick={() => handleOpenPlayer(prog)}
+                    >
+                      <div className="dropout-thumb-16-9">
+                        <img src={prog.thumbnailUrl} alt={prog.title} loading="lazy" />
+                        {prog.isNewChallenger && <span className="dropout-badge-new">New</span>}
+                        <span className="dropout-badge-lock" title="月額1,000円見放題対象">
+                          <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+                            <path d="M10 5H9V3.5C9 1.84 7.66 0.5 6 0.5C4.34 0.5 3 1.84 3 3.5V5H2C1.17 5 0.5 5.67 0.5 6.5V12C0.5 12.83 1.17 13.5 2 13.5H10C10.83 13.5 11.5 12.83 11.5 12V6.5C11.5 5.67 10.83 5 10 5ZM4.5 3.5C4.5 2.67 5.17 2 6 2C6.83 2 7.5 2.67 7.5 3.5V5H4.5V3.5Z" />
+                          </svg>
+                        </span>
+                        <span className="dropout-badge-duration">{prog.durationTimestamp}</span>
+                      </div>
+                      <div className="dropout-card-title">{prog.title}</div>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setRow1Offset((prev) => prev + 1)}
+                  aria-label="Next items"
+                  style={{
+                    position: "absolute",
+                    right: "-34px",
+                    top: "38%",
+                    transform: "translateY(-50%)",
+                    background: "transparent",
+                    border: "none",
+                    color: "#ffffff",
+                    fontSize: "34px",
+                    cursor: "pointer",
+                  }}
+                >
+                  &#8250;
+                </button>
+              </div>
+            </section>
+
+            {/* ROW 2: Trending (4-Column 2:3 Tall Vertical Posters with Hover Popover) */}
+            <section className="dropout-row-section">
+              <div className="dropout-row-header">
+                <h2 className="dropout-row-title">Trending</h2>
+                <span className="dropout-view-all">View all</span>
+              </div>
+
+              <div className="dropout-row-track-wrap">
+                <div className="dropout-grid-2-3">
+                  {trendingPosters.map((prog) => (
+                    <div
+                      key={prog.id}
+                      className="dropout-card-2-3"
+                      onClick={() => handleOpenPlayer(prog)}
+                    >
+                      <div className="dropout-poster-2-3">
+                        <img src={prog.posterUrl} alt={prog.title} loading="lazy" />
+
+                        <div
+                          style={{
+                            position: "absolute",
+                            inset: 0,
+                            background:
+                              "linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.1) 50%, rgba(0,0,0,0.88) 100%)",
+                            display: "flex",
+                            flexDirection: "column",
+                            justifyContent: "flex-end",
+                            padding: "20px 16px",
+                          }}
+                        >
+                          <div
+                            style={{
+                              fontFamily: "'Playfair Display', Georgia, serif",
+                              fontSize: "24px",
+                              fontWeight: 700,
+                              lineHeight: 1.05,
+                              letterSpacing: "0.02em",
+                              color: "#ffffff",
+                              textTransform: "uppercase",
+                              textAlign: "center",
+                            }}
+                          >
+                            {prog.englishLogoTitle}
+                          </div>
+                        </div>
+
+                        {prog.hasNewEpisodeBadge && (
+                          <span className="dropout-badge-new-episode">New Episode</span>
+                        )}
+
+                        <div className="dropout-poster-hover-popover">
+                          <div style={{ fontSize: "15px", fontWeight: 700, marginBottom: "4px", color: "#141414" }}>
+                            {prog.title}
+                          </div>
+                          <p style={{ fontSize: "12.5px", lineHeight: 1.4, color: "#323232", fontWeight: 600 }}>
+                            {prog.previewHook}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="dropout-card-title">{prog.title}</div>
+                      <div className="dropout-seasons-meta">{prog.seasonsCount || "1 season"}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+
+            {/* ROW 3: Challenger Originals */}
+            <section className="dropout-row-section">
+              <div className="dropout-row-header">
+                <h2 className="dropout-row-title">Challenger Originals</h2>
+                <span className="dropout-view-all">View all</span>
+              </div>
+
+              <div className="dropout-grid-16-9">
+                {challengerOriginals.map((prog) => (
+                  <div
+                    key={`orig-${prog.id}`}
+                    className="dropout-card-16-9"
+                    onClick={() => handleOpenPlayer(prog)}
+                  >
+                    <div className="dropout-thumb-16-9">
+                      <img src={prog.heroBannerUrl} alt={prog.title} loading="lazy" />
+                      <span className="dropout-badge-new">New</span>
+                      <span className="dropout-badge-lock">
+                        <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
+                          <path d="M10 5H9V3.5C9 1.84 7.66 0.5 6 0.5C4.34 0.5 3 1.84 3 3.5V5H2C1.17 5 0.5 5.67 0.5 6.5V12C0.5 12.83 1.17 13.5 2 13.5H10C10.83 13.5 11.5 12.83 11.5 12V6.5C11.5 5.67 10.83 5 10 5ZM4.5 3.5C4.5 2.67 5.17 2 6 2C6.83 2 7.5 2.67 7.5 3.5V5H4.5V3.5Z" />
+                        </svg>
+                      </span>
+                      <span className="dropout-badge-duration">{prog.durationTimestamp}</span>
+                    </div>
+                    <div className="dropout-card-title">{prog.title}</div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </main>
+        </>
+      )}
+
+      {/* Minimal Dark Footer */}
       <footer
         style={{
           borderTop: "1px solid #2e2e2e",

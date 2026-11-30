@@ -1,50 +1,115 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useRef } from "react";
 import Link from "next/link";
-import {
-  Film,
-  PlusCircle,
-  ArrowLeft,
-  Clock,
-  Coins,
-  CheckCircle2,
-  Share2,
-} from "lucide-react";
+import { Upload, CheckCircle2, ArrowLeft, Film, Trash2 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
-import { ProgramItem } from "@/data/platformData";
+
+function formatSecondsToTimestamp(totalSec: number): { timestamp: string; minutes: number } {
+  const sec = Math.max(1, Math.round(totalSec));
+  const mins = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  return {
+    timestamp: `${String(mins).padStart(2, "0")}:${String(remSec).padStart(2, "0")}`,
+    minutes: Math.max(1, Math.round(sec / 60)),
+  };
+}
 
 export default function PlayerStudioPage() {
-  const { programs, registerProgram } = usePlatform();
+  const { programs, players, currentPlayer, setCurrentPlayerId, registerProgram } = usePlatform();
 
   const [newTitle, setNewTitle] = useState("");
-  const [newSubtitle, setNewSubtitle] = useState("");
-  const [newPlayerName, setNewPlayerName] = useState("劇団ノーネーム・タカシ");
-  const [newCategory, setNewCategory] = useState<ProgramItem["category"]>("バラエティ・企画");
-  const [newDuration, setNewDuration] = useState(20);
-  const [newPreviewHook, setNewPreviewHook] = useState(
-    "「最初の30秒で笑わせられなければ、そこで再生を止めてください」"
-  );
+  const [newDescription, setNewDescription] = useState("");
+  const [attachedFileName, setAttachedFileName] = useState<string | null>(null);
+  const [attachedVideoUrl, setAttachedVideoUrl] = useState<string | null>(null);
+  const [autoThumbnailUrl, setAutoThumbnailUrl] = useState<string | null>(null);
+  const [autoDurationTimestamp, setAutoDurationTimestamp] = useState<string | null>(null);
+  const [autoDurationMinutes, setAutoDurationMinutes] = useState<number>(0);
+  const [isReadingMeta, setIsReadingMeta] = useState<boolean>(false);
   const [toast, setToast] = useState<string | null>(null);
 
-  const totalWatchMinutes = programs.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const myPrograms = programs.filter((p) => p.playerId === currentPlayer.id);
+  const myTotalWatchMinutes = myPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
+
+  // Extract duration & thumbnail frame automatically from attached video file
+  const handleVideoFileChange = (file: File | undefined) => {
+    if (!file) return;
+    setIsReadingMeta(true);
+    setAttachedFileName(file.name);
+    const objectUrl = URL.createObjectURL(file);
+    setAttachedVideoUrl(objectUrl);
+
+    const tempVideo = document.createElement("video");
+    tempVideo.preload = "metadata";
+    tempVideo.src = objectUrl;
+    tempVideo.muted = true;
+    tempVideo.playsInline = true;
+
+    tempVideo.onloadedmetadata = () => {
+      const dur = Number.isFinite(tempVideo.duration) && tempVideo.duration > 0 ? tempVideo.duration : 120;
+      const { timestamp, minutes } = formatSecondsToTimestamp(dur);
+      setAutoDurationTimestamp(timestamp);
+      setAutoDurationMinutes(minutes);
+
+      // Seek to 1 second (or 10% of duration) to auto-capture thumbnail frame
+      tempVideo.currentTime = Math.min(1, dur * 0.1);
+    };
+
+    tempVideo.onseeked = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = tempVideo.videoWidth || 640;
+        canvas.height = tempVideo.videoHeight || 360;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(tempVideo, 0, 0, canvas.width, canvas.height);
+          setAutoThumbnailUrl(canvas.toDataURL("image/jpeg", 0.82));
+        }
+      } catch {
+        // Fallback thumbnail if cross-origin/codec blocks canvas capture
+      } finally {
+        setIsReadingMeta(false);
+      }
+    };
+
+    tempVideo.onerror = () => {
+      // Fallback if a dummy/non-video file was selected during testing
+      setAutoDurationTimestamp("15:00");
+      setAutoDurationMinutes(15);
+      setIsReadingMeta(false);
+    };
+  };
+
+  const handleClearAttachment = () => {
+    setAttachedFileName(null);
+    setAttachedVideoUrl(null);
+    setAutoThumbnailUrl(null);
+    setAutoDurationTimestamp(null);
+    setAutoDurationMinutes(0);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim()) return;
+    if (!newTitle.trim() || !attachedFileName) return;
+
     const created = registerProgram({
       title: newTitle.trim(),
-      subtitle: newSubtitle.trim() || "第1話：新着エピソード",
-      playerId: "pl-custom",
-      playerName: newPlayerName.trim() || "参加プレイヤー",
-      playerRole: "プレイヤー",
-      category: newCategory,
-      durationMinutes: Number(newDuration) || 15,
-      previewHook: newPreviewHook.trim(),
+      subtitle: newDescription.trim() || `${currentPlayer.name} の新着番組`,
+      durationMinutes: autoDurationMinutes || 15,
+      durationTimestamp: autoDurationTimestamp || "15:00",
+      videoUrl: attachedVideoUrl || undefined,
+      thumbnailUrl: autoThumbnailUrl || undefined,
     });
+
     setNewTitle("");
-    setNewSubtitle("");
-    setToast(`番組「${created.title}」を公開しました（一般視聴ページに反映済み）`);
+    setNewDescription("");
+    handleClearAttachment();
+    setToast(`「${created.title}」（尺 ${created.durationTimestamp}）を公開しました`);
     setTimeout(() => setToast(null), 4000);
   };
 
@@ -57,10 +122,10 @@ export default function PlayerStudioPage() {
             bottom: "1.5rem",
             right: "1.5rem",
             zIndex: 100,
-            background: "#10b981",
-            color: "#090b10",
+            background: "#feea3b",
+            color: "#000000",
             padding: "0.8rem 1.2rem",
-            borderRadius: "10px",
+            borderRadius: "4px",
             fontWeight: 800,
             fontSize: "0.86rem",
             display: "flex",
@@ -73,262 +138,235 @@ export default function PlayerStudioPage() {
         </div>
       )}
 
-      <header className="top-header">
-        <div className="header-inner">
-          <div style={{ display: "flex", alignItems: "center", gap: "0.85rem" }}>
-            <Film size={22} color="#f59e0b" />
-            <div>
-              <div style={{ fontWeight: 900, fontSize: "1.08rem" }}>
-                アイウエオTV プレイヤー・スタジオ
-              </div>
-              <div style={{ fontSize: "0.75rem", color: "var(--text-muted)" }}>
-                番組の登録・視聴時間・プレイヤー分配収益（60%枠）の管理画面
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: "flex", gap: "0.65rem" }}>
-            <Link
-              href="/partner"
+      {/* Header with Logged-In Player Account */}
+      <header className="dropout-header">
+        <div className="dropout-header-inner">
+          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
+            <Link href="/" className="dropout-logo" style={{ marginRight: "8px" }}>
+              :AIUEOTV
+            </Link>
+            <span
               style={{
-                padding: "0.45rem 0.9rem",
-                borderRadius: "8px",
-                border: "1px solid var(--border-subtle)",
-                background: "var(--bg-card)",
-                fontSize: "0.8rem",
-                fontWeight: 600,
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "0.35rem",
+                fontSize: "13px",
+                fontWeight: 700,
+                color: "#bebebb",
+                borderLeft: "1px solid #2e2e2e",
+                paddingLeft: "16px",
               }}
             >
-              <Share2 size={14} color="#10b981" />
-              <span>紹介者ポータルへ</span>
-            </Link>
+              PLAYER STUDIO
+            </span>
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "14px", flexWrap: "wrap" }}>
+            {/* Logged-in Player Account Selector (Account pulls player name automatically) */}
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px" }}>
+              <span style={{ color: "#7c7c7c" }}>ログイン中アカウント:</span>
+              <select
+                value={currentPlayer.id}
+                onChange={(e) => setCurrentPlayerId(e.target.value)}
+                aria-label="ログイン中プレイヤーアカウント"
+                style={{
+                  backgroundColor: "#1c1c1c",
+                  color: "#feea3b",
+                  border: "1px solid #323232",
+                  padding: "5px 10px",
+                  fontSize: "13px",
+                  fontWeight: 700,
+                }}
+              >
+                {players.map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.name} ({pl.handle})
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <Link
               href="/"
               style={{
-                padding: "0.45rem 0.9rem",
-                borderRadius: "8px",
-                border: "1px solid var(--border-subtle)",
-                background: "var(--bg-card)",
-                fontSize: "0.8rem",
+                padding: "6px 14px",
+                border: "1px solid #323232",
+                backgroundColor: "#1c1c1c",
+                fontSize: "13px",
                 fontWeight: 700,
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "0.35rem",
+                gap: "6px",
               }}
             >
               <ArrowLeft size={14} />
-              <span>視聴ページ（トップ）へ戻る</span>
+              <span>視聴トップへ</span>
             </Link>
           </div>
         </div>
       </header>
 
-      <main className="main-container">
-        {/* KPI Summary Cards */}
-        <div className="kpi-grid" style={{ marginBottom: "1.5rem" }}>
-          <div className="card-panel">
-            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontWeight: 700 }}>
-              登録済み番組数
-            </div>
-            <div style={{ fontSize: "1.8rem", fontWeight: 900, marginTop: "0.25rem" }}>
-              {programs.length} 番組
-            </div>
-            <div style={{ fontSize: "0.76rem", color: "#fbbf24", marginTop: "0.2rem" }}>
-              オンデマンド配信＋30秒予告
-            </div>
-          </div>
-
-          <div className="card-panel">
-            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontWeight: 700 }}>
-              累計総視聴時間
-            </div>
-            <div style={{ fontSize: "1.8rem", fontWeight: 900, marginTop: "0.25rem" }}>
-              {totalWatchMinutes.toLocaleString()} 分
-            </div>
-            <div style={{ fontSize: "0.76rem", color: "#34d399", marginTop: "0.2rem" }}>
-              視聴者ごとの視聴時間シェアで60%（600円）を按分
-            </div>
-          </div>
-
-          <div className="card-panel">
-            <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontWeight: 700 }}>
-              プレイヤー収益還元率
-            </div>
-            <div style={{ fontSize: "1.8rem", fontWeight: 900, marginTop: "0.25rem", color: "#fbbf24" }}>
-              60%（600円/人）
-            </div>
-            <div style={{ fontSize: "0.76rem", color: "var(--text-secondary)", marginTop: "0.2rem" }}>
-              ※自分で紹介した視聴者なら＋紹介20%＝最大80%（800円/人）
-            </div>
-          </div>
-        </div>
-
+      <main className="main-container" style={{ maxWidth: "1180px" }}>
         <div className="two-col-grid">
-          {/* Left: Upload / Register Program Form */}
+          {/* Left: Minimal, Zero-Waste Program Upload Form */}
           <div className="card-panel">
-            <h2
-              style={{
-                fontSize: "1.08rem",
-                fontWeight: 800,
-                marginBottom: "1rem",
-                display: "flex",
-                alignItems: "center",
-                gap: "0.5rem",
-              }}
-            >
-              <PlusCircle size={19} color="#f59e0b" />
-              <span>新しい番組を登録する</span>
-            </h2>
+            <div style={{ marginBottom: "1.1rem" }}>
+              <h1 style={{ fontSize: "1.2rem", fontWeight: 800 }}>番組をアップロード</h1>
+              <p style={{ fontSize: "0.82rem", color: "#8c8c8c", marginTop: "0.2rem" }}>
+                プレイヤー名（<strong style={{ color: "#feea3b" }}>{currentPlayer.name}</strong>
+                ）はアカウントから自動連携され、動画尺も添付ファイルから自動取得されます。
+              </p>
+            </div>
 
-            <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "0.9rem" }}>
+            <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: "1.1rem" }}>
+              {/* 1. Video File Attachment (Auto-extracts duration & frame) */}
               <div>
-                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.3rem" }}>
-                  プレイヤー名（出演・提供者）
+                <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.4rem" }}>
+                  1. 動画ファイル添付（動画尺を自動取得）
                 </label>
+
                 <input
-                  type="text"
-                  value={newPlayerName}
-                  onChange={(e) => setNewPlayerName(e.target.value)}
-                  required
-                  style={{
-                    width: "100%",
-                    padding: "0.65rem 0.85rem",
-                    borderRadius: "9px",
-                    border: "1px solid var(--border-subtle)",
-                    background: "var(--bg-secondary)",
-                    color: "#fff",
-                    fontSize: "0.86rem",
-                  }}
+                  ref={fileInputRef}
+                  type="file"
+                  accept="video/*"
+                  onChange={(e) => handleVideoFileChange(e.target.files?.[0])}
+                  style={{ display: "none" }}
                 />
+
+                {!attachedFileName ? (
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleVideoFileChange(e.dataTransfer.files?.[0]);
+                    }}
+                    style={{
+                      border: "1.5px dashed #4a4a4a",
+                      backgroundColor: "#141414",
+                      padding: "2rem 1.2rem",
+                      textAlign: "center",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Upload size={26} color="#feea3b" style={{ margin: "0 auto 0.5rem" }} />
+                    <div style={{ fontSize: "0.9rem", fontWeight: 700 }}>
+                      クリックまたはドラッグ＆ドロップで動画を選択
+                    </div>
+                    <div style={{ fontSize: "0.76rem", color: "#7c7c7c", marginTop: "0.25rem" }}>
+                      MP4 / WebM / MOV 対応 — ファイル添付時に動画尺を自動解析します
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      border: "1px solid #323232",
+                      backgroundColor: "#141414",
+                      padding: "0.9rem 1rem",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "1rem",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", minWidth: 0 }}>
+                      <Film size={20} color="#feea3b" style={{ flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div
+                          style={{
+                            fontSize: "0.86rem",
+                            fontWeight: 700,
+                            whiteSpace: "nowrap",
+                            overflow: "hidden",
+                            textOverflow: "ellipsis",
+                          }}
+                        >
+                          {attachedFileName}
+                        </div>
+                        <div style={{ fontSize: "0.78rem", color: "#feea3b", fontWeight: 700, marginTop: "2px" }}>
+                          {isReadingMeta
+                            ? "動画尺を解析中..."
+                            : `自動取得された動画尺: ${autoDurationTimestamp}`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleClearAttachment}
+                      style={{
+                        background: "transparent",
+                        border: "1px solid #323232",
+                        color: "#bebebb",
+                        padding: "0.35rem 0.65rem",
+                        fontSize: "0.75rem",
+                        cursor: "pointer",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        flexShrink: 0,
+                      }}
+                    >
+                      <Trash2 size={13} />
+                      <span>変更</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
+              {/* 2. Program Title */}
               <div>
-                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.3rem" }}>
-                  番組タイトル
+                <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.35rem" }}>
+                  2. 番組タイトル
                 </label>
                 <input
                   type="text"
                   value={newTitle}
                   onChange={(e) => setNewTitle(e.target.value)}
-                  placeholder="番組タイトルを入力..."
+                  placeholder="番組タイトルを入力"
                   required
                   style={{
                     width: "100%",
-                    padding: "0.65rem 0.85rem",
-                    borderRadius: "9px",
-                    border: "1px solid var(--border-subtle)",
-                    background: "var(--bg-secondary)",
-                    color: "#fff",
-                    fontSize: "0.86rem",
+                    padding: "0.7rem 0.9rem",
+                    border: "1px solid #323232",
+                    backgroundColor: "#141414",
+                    color: "#ffffff",
+                    fontSize: "0.9rem",
                   }}
                 />
               </div>
 
+              {/* 3. Description / Search Keywords */}
               <div>
-                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.3rem" }}>
-                  サブタイトル・エピソード概要
+                <label style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.35rem" }}>
+                  3. 番組内容・検索キーワード（視聴者がサイト内検索で探す際の対象になります）
                 </label>
-                <input
-                  type="text"
-                  value={newSubtitle}
-                  onChange={(e) => setNewSubtitle(e.target.value)}
-                  placeholder="例：第1話：観客3人のライブハウスからの挑戦"
+                <textarea
+                  rows={3}
+                  value={newDescription}
+                  onChange={(e) => setNewDescription(e.target.value)}
+                  placeholder="出演者、企画内容、検索されたいキーワードを入力..."
                   style={{
                     width: "100%",
-                    padding: "0.65rem 0.85rem",
-                    borderRadius: "9px",
-                    border: "1px solid var(--border-subtle)",
-                    background: "var(--bg-secondary)",
-                    color: "#fff",
-                    fontSize: "0.86rem",
-                  }}
-                />
-              </div>
-
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 120px", gap: "0.75rem" }}>
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.3rem" }}>
-                    カテゴリ
-                  </label>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value as ProgramItem["category"])}
-                    style={{
-                      width: "100%",
-                      padding: "0.65rem 0.85rem",
-                      borderRadius: "9px",
-                      border: "1px solid var(--border-subtle)",
-                      background: "var(--bg-secondary)",
-                      color: "#fff",
-                      fontSize: "0.86rem",
-                    }}
-                  >
-                    <option value="バラエティ・企画">バラエティ・企画</option>
-                    <option value="ドキュメンタリー">ドキュメンタリー</option>
-                    <option value="音楽・パフォーマンス">音楽・パフォーマンス</option>
-                    <option value="スキル・実践">スキル・実践</option>
-                    <option value="トーク・深掘り">トーク・深掘り</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.3rem" }}>
-                    動画尺（分）
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={180}
-                    value={newDuration}
-                    onChange={(e) => setNewDuration(Number(e.target.value))}
-                    style={{
-                      width: "100%",
-                      padding: "0.65rem 0.85rem",
-                      borderRadius: "9px",
-                      border: "1px solid var(--border-subtle)",
-                      background: "var(--bg-secondary)",
-                      color: "#fff",
-                      fontSize: "0.86rem",
-                    }}
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label style={{ display: "block", fontSize: "0.8rem", fontWeight: 700, marginBottom: "0.3rem" }}>
-                  30秒予告の見どころテキスト
-                </label>
-                <input
-                  type="text"
-                  value={newPreviewHook}
-                  onChange={(e) => setNewPreviewHook(e.target.value)}
-                  style={{
-                    width: "100%",
-                    padding: "0.65rem 0.85rem",
-                    borderRadius: "9px",
-                    border: "1px solid var(--border-subtle)",
-                    background: "var(--bg-secondary)",
-                    color: "#fff",
-                    fontSize: "0.86rem",
+                    padding: "0.7rem 0.9rem",
+                    border: "1px solid #323232",
+                    backgroundColor: "#141414",
+                    color: "#ffffff",
+                    fontSize: "0.88rem",
+                    resize: "vertical",
                   }}
                 />
               </div>
 
               <button
                 type="submit"
+                disabled={!attachedFileName || !newTitle.trim() || isReadingMeta}
                 style={{
-                  marginTop: "0.4rem",
-                  padding: "0.75rem 1.2rem",
-                  borderRadius: "10px",
+                  padding: "0.8rem 1.2rem",
                   border: "none",
-                  background: "#f59e0b",
-                  color: "#090b10",
+                  backgroundColor:
+                    !attachedFileName || !newTitle.trim() || isReadingMeta ? "#323232" : "#feea3b",
+                  color: !attachedFileName || !newTitle.trim() || isReadingMeta ? "#7c7c7c" : "#000000",
                   fontWeight: 800,
-                  fontSize: "0.9rem",
-                  cursor: "pointer",
+                  fontSize: "0.92rem",
+                  cursor: !attachedFileName || !newTitle.trim() || isReadingMeta ? "not-allowed" : "pointer",
                 }}
               >
                 番組を公開する
@@ -336,52 +374,102 @@ export default function PlayerStudioPage() {
             </form>
           </div>
 
-          {/* Right: Registered Programs & Watch Share */}
+          {/* Right: Current Player's Uploaded Programs & Performance */}
           <div className="card-panel">
-            <h2
+            <div
               style={{
-                fontSize: "1.08rem",
-                fontWeight: 800,
-                marginBottom: "1rem",
                 display: "flex",
-                alignItems: "center",
-                gap: "0.5rem",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                marginBottom: "1rem",
+                borderBottom: "1px solid #2e2e2e",
+                paddingBottom: "0.75rem",
               }}
             >
-              <Coins size={19} color="#10b981" />
-              <span>公開中の番組と視聴実績</span>
-            </h2>
+              <div>
+                <div style={{ fontSize: "0.76rem", color: "#7c7c7c" }}>アカウント</div>
+                <h2 style={{ fontSize: "1.08rem", fontWeight: 800, color: "#feea3b" }}>
+                  {currentPlayer.name}
+                </h2>
+              </div>
+              <div style={{ textAlign: "right" }}>
+                <div style={{ fontSize: "0.76rem", color: "#7c7c7c" }}>累計視聴時間（60%分配基準）</div>
+                <div style={{ fontSize: "1.2rem", fontWeight: 900 }}>
+                  {myTotalWatchMinutes.toLocaleString()} 分
+                </div>
+              </div>
+            </div>
+
+            <div style={{ fontSize: "0.82rem", fontWeight: 700, marginBottom: "0.65rem", color: "#bebebb" }}>
+              あなたの公開番組（{myPrograms.length}件）
+            </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
-              {programs.map((prog) => {
-                const sharePct =
-                  totalWatchMinutes > 0
-                    ? Math.round((prog.totalWatchMinutes / totalWatchMinutes) * 100)
-                    : 0;
-                return (
+              {myPrograms.map((prog) => (
+                <div
+                  key={prog.id}
+                  style={{
+                    display: "flex",
+                    gap: "0.85rem",
+                    padding: "0.75rem",
+                    backgroundColor: "#141414",
+                    border: "1px solid #2e2e2e",
+                    alignItems: "center",
+                  }}
+                >
                   <div
-                    key={prog.id}
                     style={{
-                      padding: "0.85rem 1rem",
-                      borderRadius: "10px",
-                      background: "var(--bg-secondary)",
-                      border: "1px solid var(--border-subtle)",
+                      width: "110px",
+                      aspectRatio: "16 / 9",
+                      backgroundColor: "#000",
+                      position: "relative",
+                      flexShrink: 0,
+                      overflow: "hidden",
                     }}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.5rem" }}>
-                      <span style={{ fontSize: "0.76rem", color: "#fbbf24", fontWeight: 700 }}>
-                        {prog.playerName}
-                      </span>
-                      <span style={{ fontSize: "0.76rem", color: "#34d399", fontWeight: 700 }}>
-                        視聴シェア {sharePct}% ({prog.totalWatchMinutes.toLocaleString()}分)
-                      </span>
-                    </div>
-                    <div style={{ fontWeight: 800, fontSize: "0.9rem", marginTop: "0.2rem" }}>
+                    <img
+                      src={prog.thumbnailUrl}
+                      alt={prog.title}
+                      style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                    />
+                    <span
+                      style={{
+                        position: "absolute",
+                        bottom: "4px",
+                        right: "4px",
+                        backgroundColor: "rgba(0,0,0,0.85)",
+                        color: "#fff",
+                        fontSize: "10.5px",
+                        fontWeight: 700,
+                        padding: "1px 5px",
+                      }}
+                    >
+                      {prog.durationTimestamp}
+                    </span>
+                  </div>
+
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontWeight: 700, fontSize: "0.9rem", color: "#ffffff" }}>
                       {prog.title}
                     </div>
+                    <div
+                      style={{
+                        fontSize: "0.78rem",
+                        color: "#8c8c8c",
+                        marginTop: "2px",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                      }}
+                    >
+                      {prog.subtitle}
+                    </div>
+                    <div style={{ fontSize: "0.76rem", color: "#feea3b", fontWeight: 700, marginTop: "4px" }}>
+                      視聴時間: {prog.totalWatchMinutes.toLocaleString()}分
+                    </div>
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           </div>
         </div>
