@@ -16,7 +16,12 @@ interface PlatformContextValue {
   referralRecords: ReferralRecord[];
   viewerWatchMap: Record<string, number>;
   addWatchMinutes: (programId: string, mins: number) => void;
-  registerProgram: (prog: Omit<ProgramItem, "id" | "completionRate" | "totalWatchMinutes" | "gradientBg" | "accentColor" | "tags" | "danmuSamples">) => ProgramItem;
+  registerProgram: (
+    prog: Pick<
+      ProgramItem,
+      "title" | "subtitle" | "playerId" | "playerName" | "playerRole" | "category" | "durationMinutes" | "previewHook"
+    >
+  ) => ProgramItem;
   addReferralConversion: (programId: string, referrerType: "only_referrer" | "player_referrer") => void;
   addComment: (programId: string, text: string) => void;
 }
@@ -52,13 +57,21 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     const newProg: ProgramItem = {
       ...input,
       id: newId,
+      englishLogoTitle: "NEW CHALLENGER ORIGINAL",
+      durationTimestamp: `${String(input.durationMinutes).padStart(2, "0")}:00`,
+      seasonsCount: "1 season",
       completionRate: 95,
       totalWatchMinutes: 15,
-      gradientBg: "linear-gradient(135deg, #31102F 0%, #9D174D 50%, #F43F5E 100%)",
-      accentColor: "#F43F5E",
-      tags: ["新着", "チャレンジャー"],
+      thumbnailUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85",
+      posterUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=700&q=85",
+      heroBannerUrl: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=1800&q=85",
+      videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+      gradientBg: "linear-gradient(135deg, #141414 0%, #262626 100%)",
+      accentColor: "#feea3b",
+      tags: ["New"],
       danmuSamples: ["新番組きた！", "めっちゃ面白い", "応援してます！"],
       isNewChallenger: true,
+      hasNewEpisodeBadge: true,
     };
     setPrograms((prev) => [newProg, ...prev]);
     setViewerWatchMap((prev) => ({ ...prev, [newId]: 15 }));

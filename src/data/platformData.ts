@@ -5,27 +5,35 @@ export interface PlayerProfile {
   roleTitle: string;
   avatarColor: string;
   bio: string;
-  followerCount: number; // まだ売れていない段階のリアルな数値
+  followerCount: number;
   joinedStep: string;
 }
 
 export interface ProgramItem {
   id: string;
   title: string;
+  englishLogoTitle?: string;
   subtitle: string;
   playerId: string;
   playerName: string;
   playerRole: string;
   category: "バラエティ・企画" | "トーク・深掘り" | "音楽・パフォーマンス" | "ドキュメンタリー" | "スキル・実践";
   durationMinutes: number;
+  durationTimestamp: string; // e.g. "40:08"
+  seasonsCount?: string; // e.g. "3 seasons"
   previewHook: string;
-  completionRate: number; // 完走率（無名でも面白い番組を発掘する指標）
+  completionRate: number;
   totalWatchMinutes: number;
+  thumbnailUrl: string; // 16:9 real photographic thumbnail
+  posterUrl: string; // 2:3 tall vertical poster thumbnail
+  heroBannerUrl: string; // Wide hero banner photograph
+  videoUrl: string; // Real playable HTML5 MP4 video
   gradientBg: string;
   accentColor: string;
   tags: string[];
   danmuSamples: string[];
   isNewChallenger?: boolean;
+  hasNewEpisodeBadge?: boolean;
 }
 
 export interface ReferralRecord {
@@ -36,10 +44,10 @@ export interface ReferralRecord {
   referrerName: string;
   joinedDate: string;
   status: "継続課金中" | "今月新規";
-  monthlyFee: number; // 1000
-  playerPoolCut: number; // 600
-  referrerCut: number; // 200
-  operatorCut: number; // 200
+  monthlyFee: number;
+  playerPoolCut: number;
+  referrerCut: number;
+  operatorCut: number;
   monthsActive: number;
 }
 
@@ -49,7 +57,7 @@ export const INITIAL_PLAYERS: PlayerProfile[] = [
     name: "劇団ノーネーム・タカシ",
     handle: "@takashi_noname",
     roleTitle: "小劇場コント作家 / プレイヤー",
-    avatarColor: "#FF4D4D",
+    avatarColor: "#feea3b",
     bio: "下北沢で観客15人のコントライブを続ける31歳。テレビには出られない尖った企画コントを週2本配信中。",
     followerCount: 142,
     joinedStep: "第1期チャレンジャー",
@@ -99,115 +107,234 @@ export const INITIAL_PLAYERS: PlayerProfile[] = [
 export const INITIAL_PROGRAMS: ProgramItem[] = [
   {
     id: "prog-01",
-    title: "売れない芸人3人が予算3,000円で24時間テレビを完全再現してみた",
+    title: "予算3,000円の24時間テレビ完全再現",
+    englishLogoTitle: "SMARTYPANTS // 6畳間の武道館",
     subtitle: "第1話：マラソンランナーが開始15分で銭湯に入った理由",
     playerId: "pl-01",
     playerName: "劇団ノーネーム・タカシ",
     playerRole: "小劇場コント作家",
     category: "バラエティ・企画",
-    durationMinutes: 24,
-    previewHook: "「武道館は借りられないので、アパートの6畳間を黄色いTシャツで埋め尽くしました」",
+    durationMinutes: 40,
+    durationTimestamp: "40:08",
+    seasonsCount: "3 seasons",
+    previewHook: "売れない芸人3人がアパートの6畳間を黄色いTシャツで埋め尽くし、予算3,000円で24時間生耐久企画に挑む。",
     completionRate: 94,
     totalWatchMinutes: 1840,
-    gradientBg: "linear-gradient(135deg, #1e1b4b 0%, #7f1d1d 55%, #f97316 100%)",
-    accentColor: "#F97316",
-    tags: ["インディーズ企画", "完走率94%", "30秒無料プレビュー"],
+    thumbnailUrl: "https://images.unsplash.com/photo-1514306191717-452ec28c7814?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1507676184212-d03ab07a01bf?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+    gradientBg: "linear-gradient(135deg, #5c191e 0%, #7d2329 100%)",
+    accentColor: "#feea3b",
+    tags: ["New", "オリジナル企画"],
     danmuSamples: [
       "開始30秒で腹筋崩壊したwww",
       "これで月額1000円の元とれた",
       "紹介リンクで友達3人呼んできた！",
-      "600円枠ぜんぶタカシさんに届け！",
-      "地上波より攻めてて最高",
     ],
     isNewChallenger: true,
+    hasNewEpisodeBadge: true,
   },
   {
     id: "prog-02",
-    title: "終電後の高円寺で「今年一番の後悔」を100人に聞く夜",
+    title: "終電後の高円寺で「今年一番の後悔」を聞く夜",
+    englishLogoTitle: "MIDNIGHT CONFESSIONS",
     subtitle: "EP.04：夢を諦める前夜のバンドマンが語った本音",
     playerId: "pl-02",
     playerName: "深夜ラジオのミナミ",
     playerRole: "インディーズ語り手",
     category: "ドキュメンタリー",
     durationMinutes: 18,
-    previewHook: "「最後にステージに立つ明日、客席には誰も来ないかもしれない。でも…」",
+    durationTimestamp: "18:16",
+    seasonsCount: "2 seasons",
+    previewHook: "終電を逃した高円寺の路地裏。まだ何者でもない若者たちにマイクを向け、誰にも言えなかった本音を記録する。",
     completionRate: 91,
     totalWatchMinutes: 1420,
-    gradientBg: "linear-gradient(135deg, #090d16 0%, #0f172a 50%, #0284c7 100%)",
-    accentColor: "#38BDF8",
-    tags: ["深夜ドキュメンタリー", "高完走率", "作業用にも"],
+    thumbnailUrl: "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+    gradientBg: "linear-gradient(135deg, #090d16 0%, #0f172a 100%)",
+    accentColor: "#feea3b",
+    tags: ["New", "深夜ドキュメント"],
     danmuSamples: [
       "声が良すぎる、深夜2時に刺さる",
       "無名の人たちの熱量がリアル",
-      "こういう番組が見たかった",
-      "ミナミさんの番組もっと伸びろ！",
     ],
     isNewChallenger: true,
+    hasNewEpisodeBadge: true,
   },
   {
     id: "prog-03",
-    title: "旋盤と溶接の火花だけでBPM140のロック曲を作る密着ドキュメント",
+    title: "旋盤と溶接の火花だけでBPM140のロックを作る",
+    englishLogoTitle: "IRON & SPARKS",
     subtitle: "工場長にバレずに夜間工場でMV撮影までやり切る3日間",
     playerId: "pl-03",
     playerName: "町工場バンド『鉄と火花』",
     playerRole: "実演ライブ＆制作密着",
     category: "音楽・パフォーマンス",
-    durationMinutes: 21,
-    previewHook: "「鉄を削るキーンという高音、実はF#のコードに完璧にハモるんです」",
+    durationMinutes: 42,
+    durationTimestamp: "42:38",
+    seasonsCount: "1 season",
+    previewHook: "東大阪の町工場。鉄を削る旋盤の高音とプレス機の重低音だけをサンプリングしてロックナンバーを完成させる。",
     completionRate: 89,
     totalWatchMinutes: 1650,
-    gradientBg: "linear-gradient(135deg, #1c1917 0%, #78350f 55%, #f59e0b 100%)",
-    accentColor: "#F59E0B",
-    tags: ["音楽制作", "東大阪発", "熱量MAX"],
+    thumbnailUrl: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+    gradientBg: "linear-gradient(135deg, #1c1917 0%, #78350f 100%)",
+    accentColor: "#feea3b",
+    tags: ["New", "音楽密着"],
     danmuSamples: [
       "工場の音が楽器になる瞬間鳥肌！！",
       "サビの疾走感えぐい",
-      "Xで紹介リンク貼ったら2人入会してくれた！",
-      "日本のインディーズまだ捨てたもんじゃない",
     ],
+    isNewChallenger: true,
+    hasNewEpisodeBadge: false,
   },
   {
     id: "prog-04",
-    title: "所持金150円・コンビニ食材3つで『ミシュラン風コース料理』錬金術",
+    title: "所持金150円・コンビニ食材3つで三ツ星フレンチ",
+    englishLogoTitle: "150 YEN BISTRO",
     subtitle: "第2回：うまい棒と豆腐がフレンチの前菜に化ける瞬間",
     playerId: "pl-04",
     playerName: "料理研究見習い・ハルカ",
     playerRole: "限界突破レシピ",
     category: "スキル・実践",
     durationMinutes: 15,
-    previewHook: "「まず、うまい棒を粉砕して焦がしバターで炒めます。笑わないで見ててください！」",
+    durationTimestamp: "15:29",
+    seasonsCount: "5 seasons",
+    previewHook: "原価150円以内・コンビニで買える食材3つだけを使い、本格フレンチのコース前菜をノーカットで再現する。",
     completionRate: 96,
     totalWatchMinutes: 980,
-    gradientBg: "linear-gradient(135deg, #064e3b 0%, #047857 50%, #34d399 100%)",
-    accentColor: "#10B981",
-    tags: ["参加初月チャレンジャー", "完走率No.1", "今すぐ試せる"],
+    thumbnailUrl: "https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1577219491135-ce391730fb2c?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerJoy.mp4",
+    gradientBg: "linear-gradient(135deg, #064e3b 0%, #047857 100%)",
+    accentColor: "#feea3b",
+    tags: ["完走率No.1"],
     danmuSamples: [
       "本当に美味そうで夜中に飯テロされた",
       "ハルカちゃん喋りのテンポ最高！",
-      "フォロワー60人とは思えないクオリティ",
     ],
-    isNewChallenger: true,
+    isNewChallenger: false,
+    hasNewEpisodeBadge: true,
   },
   {
     id: "prog-05",
-    title: "初対面の観客から借りたレシートの合計金額を1円単位で書き換える夜",
+    title: "観客のレシート合計金額を1円単位で書き換える夜",
+    englishLogoTitle: "CROWD CONTROL MAGIC",
     subtitle: "仕込みゼロ・1カメノーカットで挑む居酒屋ストリート奇術",
     playerId: "pl-05",
     playerName: "路地裏マジック・KEN",
     playerRole: "クロースアップ奇術",
     category: "トーク・深掘り",
-    durationMinutes: 19,
-    previewHook: "「0.5倍速で再生しても構いません。どの瞬間にインクが変わったか当ててみてください」",
+    durationMinutes: 27,
+    durationTimestamp: "27:44",
+    seasonsCount: "2 seasons",
+    previewHook: "0.5倍速再生歓迎。居酒屋で隣り合った初対面の客から借りたレシートの印字を、目の前で書き換える。",
     completionRate: 92,
     totalWatchMinutes: 1310,
-    gradientBg: "linear-gradient(135deg, #2e1065 0%, #581c87 55%, #c084fc 100%)",
-    accentColor: "#C084FC",
-    tags: ["ノーカット1カメ", "リピート視聴率1位", "SNS拡散向き"],
+    thumbnailUrl: "https://images.unsplash.com/photo-1517457373958-b7bdd4587205?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerMeltdowns.mp4",
+    gradientBg: "linear-gradient(135deg, #2e1065 0%, #581c87 100%)",
+    accentColor: "#feea3b",
+    tags: ["ノーカット1カメ"],
     danmuSamples: [
       "3回巻き戻したけど全く分からん！？",
       "これ30秒プレビューだけで友達釣れるぞ",
-      "紹介コンバージョン率一番高い番組！",
     ],
+    isNewChallenger: true,
+    hasNewEpisodeBadge: true,
+  },
+  {
+    id: "prog-06",
+    title: "台本なし・小道具100個だけで即興コント10本勝負",
+    englishLogoTitle: "MAKE SOME NOISE JP",
+    subtitle: "お題が出た3秒後に幕が開く、若手コント師4人の極限バトル",
+    playerId: "pl-01",
+    playerName: "劇団ノーネーム・タカシ",
+    playerRole: "小劇場コント作家",
+    category: "バラエティ・企画",
+    durationMinutes: 34,
+    durationTimestamp: "34:12",
+    seasonsCount: "4 seasons",
+    previewHook: "事前打ち合わせ一切なし。ステージ上に置かれた謎の小道具とお題だけで即興コントを成立させられるか。",
+    completionRate: 95,
+    totalWatchMinutes: 1590,
+    thumbnailUrl: "https://images.unsplash.com/photo-1527224857830-43a7acc85260?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1485846234645-a62644f84728?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1527224857830-43a7acc85260?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4",
+    gradientBg: "linear-gradient(135deg, #141414 0%, #262626 100%)",
+    accentColor: "#feea3b",
+    tags: ["New", "即興コント"],
+    danmuSamples: [
+      "3本目のオチが天才すぎる",
+      "毎週これのために契約してる",
+    ],
+    isNewChallenger: true,
+    hasNewEpisodeBadge: false,
+  },
+  {
+    id: "prog-07",
+    title: "特殊メイクで変身した自分が誰なのか当てる密室インタビュー",
+    englishLogoTitle: "VERY IMPORTANT PEOPLE",
+    subtitle: "鏡を見せないまま2時間の特殊メイクを施された芸人が、即興でキャラを演じ切る",
+    playerId: "pl-02",
+    playerName: "深夜ラジオのミナミ",
+    playerRole: "インディーズ語り手",
+    category: "バラエティ・企画",
+    durationMinutes: 22,
+    durationTimestamp: "22:05",
+    seasonsCount: "2 seasons",
+    previewHook: "自分がどんな姿にメイクされたか知らない状態でインタビュー開始。質問のヒントから自分の正体を推理しながらボケ倒す。",
+    completionRate: 93,
+    totalWatchMinutes: 1210,
+    thumbnailUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerEscapes.mp4",
+    gradientBg: "linear-gradient(135deg, #141414 0%, #262626 100%)",
+    accentColor: "#feea3b",
+    tags: ["New"],
+    danmuSamples: [
+      "鏡を見た瞬間のリアクション最高www",
+    ],
+    isNewChallenger: true,
+    hasNewEpisodeBadge: true,
+  },
+  {
+    id: "prog-08",
+    title: "毎回ルールが変わる脱出ゲーム型クイズショー",
+    englishLogoTitle: "GAME CHANGER TOKYO",
+    subtitle: "プレイヤーは開始するまでゲームのルールを知らない。唯一の攻略法はやりながら気づくこと",
+    playerId: "pl-05",
+    playerName: "路地裏マジック・KEN",
+    playerRole: "クロースアップ奇術",
+    category: "トーク・深掘り",
+    durationMinutes: 38,
+    durationTimestamp: "38:50",
+    seasonsCount: "6 seasons",
+    previewHook: "ブザーを押すと減点？正解すると退場？開始0秒までルール非公開の心理戦バラエティ。",
+    completionRate: 97,
+    totalWatchMinutes: 2100,
+    thumbnailUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=900&q=85",
+    posterUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=700&q=85",
+    heroBannerUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=1800&q=85",
+    videoUrl: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerFun.mp4",
+    gradientBg: "linear-gradient(135deg, #141414 0%, #262626 100%)",
+    accentColor: "#feea3b",
+    tags: ["New"],
+    danmuSamples: [
+      "ルールに気づいた瞬間の鳥肌やばい",
+    ],
+    isNewChallenger: false,
+    hasNewEpisodeBadge: true,
   },
 ];
 
@@ -215,7 +342,7 @@ export const INITIAL_REFERRAL_RECORDS: ReferralRecord[] = [
   {
     id: "ref-101",
     viewerName: "佐藤 健太（視聴者）",
-    entryProgramTitle: "売れない芸人3人が予算3,000円で24時間テレビを完全再現してみた",
+    entryProgramTitle: "予算3,000円の24時間テレビ完全再現",
     referrerId: "intro-suzuki",
     referrerName: "鈴木 アオイ（紹介専門メンバー）",
     joinedDate: "2026-11-02",
@@ -229,7 +356,7 @@ export const INITIAL_REFERRAL_RECORDS: ReferralRecord[] = [
   {
     id: "ref-102",
     viewerName: "高橋 翔（視聴者）",
-    entryProgramTitle: "旋盤と溶接の火花だけでBPM140のロック曲を作る密着ドキュメント",
+    entryProgramTitle: "旋盤と溶接の火花だけでBPM140のロックを作る",
     referrerId: "pl-03",
     referrerName: "町工場バンド『鉄と火花』（プレイヤー兼紹介者）",
     joinedDate: "2026-11-10",
@@ -243,7 +370,7 @@ export const INITIAL_REFERRAL_RECORDS: ReferralRecord[] = [
   {
     id: "ref-103",
     viewerName: "伊藤 美咲（視聴者）",
-    entryProgramTitle: "終電後の高円寺で「今年一番の後悔」を100人に聞く夜",
+    entryProgramTitle: "終電後の高円寺で「今年一番の後悔」を聞く夜",
     referrerId: "intro-suzuki",
     referrerName: "鈴木 アオイ（紹介専門メンバー）",
     joinedDate: "2026-11-18",
@@ -257,7 +384,7 @@ export const INITIAL_REFERRAL_RECORDS: ReferralRecord[] = [
   {
     id: "ref-104",
     viewerName: "渡辺 裕太（視聴者）",
-    entryProgramTitle: "初対面の観客から借りたレシートの合計金額を1円単位で書き換える夜",
+    entryProgramTitle: "観客のレシート合計金額を1円単位で書き換える夜",
     referrerId: "intro-tanaka",
     referrerName: "田中 キュレーター（紹介専門メンバー）",
     joinedDate: "2026-11-24",
@@ -272,12 +399,21 @@ export const INITIAL_REFERRAL_RECORDS: ReferralRecord[] = [
 
 export const GLOBAL_BENCHMARKS = [
   {
+    name: "Dropout.tv (旧CollegeHumor)",
+    country: "アメリカ",
+    category: "インディーズ番組SVOD（UI/UX完全ベンチマーク）",
+    metric: "広告費ほぼゼロで有料会員100万人突破（月額$6.99）",
+    insight:
+      "#141414のダーク背景に#FEEA3Bのシグネチャーイエロー、フルワイドのオリジナル番組ビルボード、16:9の新着エピソード棚と2:3の縦型シリーズポスター棚を組み合わせたOTT標準UI。",
+    appliedTo: "トップ画面（/）のビジュアルデザイン・配色・番組棚レイアウト全般",
+  },
+  {
     name: "SoundCloud (Fan-Powered Royalties)",
     country: "ドイツ / アメリカ",
     category: "UCPS（ユーザー単位収益分配）",
     metric: "無名〜中堅層の収益 +20〜30%（最大2倍）",
     insight:
-      "全会員の会費を1つの巨大な釜（Pro-Rata）に入れると、有名人が無名プレイヤーのファンの会費まで吸い上げてしまう。視聴者1人ごとの600円を『その視聴者が見た番組の視聴時間比率』だけで分けるUCPS方式が、無名プレイヤーが自力でファンを呼ぶ最強の動機になる。",
+      "視聴者1人ごとの600円を『その視聴者が見た番組の視聴時間比率』だけで分けるUCPS方式により、無名プレイヤーが自力でファンを呼ぶ動機を最大化。",
     appliedTo: "プレイヤー60%（600円）の分配アルゴリズム",
   },
   {
@@ -286,17 +422,8 @@ export const GLOBAL_BENCHMARKS = [
     category: "インディーズ共同サブスク配信",
     metric: "有料会員65万人超・売上50%を視聴時間按分",
     insight:
-      "YouTubeのアルゴリズムや広告審査に頼らず、クリエイター同士が共同で『場』を持ち、視聴時間（Watch Time）ベースでサブスク収益を分配。再生回数ではなく『視聴時間』を基準にすることで釣りサムネを排除。",
+      "再生回数（クリック数）ではなく『視聴時間（Watch Time）』ベースでサブスク収益を分配し、釣りサムネを排除。",
     appliedTo: "視聴履歴の記録単位（秒・分単位の視聴時間計測）",
-  },
-  {
-    name: "Dropout.tv (旧CollegeHumor)",
-    country: "アメリカ",
-    category: "インディーズ番組SVOD＋切り抜き導線",
-    metric: "広告費ほぼゼロで有料会員100万人突破（月額$6.99）",
-    insight:
-      "無名番組が新規客を獲得する最大の武器は『30〜60秒の無料ハイライト（Clip Economy）』。SNSで30秒の無料プレビューを見せて笑わせ、そのまま紹介リンク付きで月額本編へ誘導する導線で爆発的に成長。",
-    appliedTo: "30秒無料プレビュー再生＋紹介リンク一体型プレイヤーUI",
   },
   {
     name: "Whop & Skool",
@@ -304,16 +431,7 @@ export const GLOBAL_BENCHMARKS = [
     category: "ネイティブ紹介ループ＆継続報酬",
     metric: "紹介継続報酬 20〜40%・1クリック紹介リンク生成",
     insight:
-      "外部アフィリエイトASPを使わず、プラットフォーム標準機能として全番組カードに『1タップで紹介リンク発行（毎月20%継続）』を内蔵。番組を持たない紹介専門メンバーも、プレイヤー自身も即座に集客エンジンになれる。",
-    appliedTo: "紹介者20%（200円）のワンタップ紹介リンク＆継続報酬台帳",
-  },
-  {
-    name: "Bilibili（ビリビリ）",
-    country: "中国",
-    category: "録画番組先行＋弾幕による過疎感ゼロUI",
-    metric: "MAU 3.4億人・新人クリエイター発掘率トップクラス",
-    insight:
-      "まだ売れていない人がいきなり生配信をすると『同時視聴0人』の過疎部屋になり心が折れる。まずは『録画番組（オンデマンド）』として棚を揃え、画面上に応援コメント（弾幕）が流れるUIにすることで、少人数でも圧倒的な熱量と盛り上がりを作れる。",
-    appliedTo: "立ち上げステップ3『番組を揃えてから客を呼ぶ』録画先行＋弾幕UI",
+      "プラットフォーム標準機能として『1タップで紹介リンク発行（毎月20%継続）』を内蔵。番組を持たない紹介専門メンバーも即座に集客エンジンになれる。",
+    appliedTo: "紹介者ポータル（/partner）の20%（200円）継続報酬システム",
   },
 ];

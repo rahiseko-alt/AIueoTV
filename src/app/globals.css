@@ -1,15 +1,18 @@
+@import url("https://fonts.googleapis.com/css2?family=Titillium+Web:wght@400;600;700;900&family=Playfair+Display:ital,wght@0,700;1,400;1,700&display=swap");
+
 :root {
-  --bg-primary: #090b10;
-  --bg-secondary: #11151f;
-  --bg-card: #161b26;
-  --bg-card-hover: #1e2534;
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --text-primary: #f8fafc;
-  --text-secondary: #cbd5e1;
-  --text-muted: #8b9bb4;
-  --accent: #f59e0b;
-  --emerald: #10b981;
-  --sky: #38bdf8;
+  --site-bg: #141414;
+  --header-bg: #030000;
+  --primary-yellow: #feea3b;
+  --primary-yellow-hover: #d8c732;
+  --text-primary: #ffffff;
+  --text-secondary: #bebebb;
+  --text-muted: #7c7c7c;
+  --border-color: #2e2e2e;
+  --bg-primary: #141414;
+  --bg-secondary: #1c1c1c;
+  --bg-card: #1f1f1f;
+  --border-subtle: #2e2e2e;
 }
 
 * {
@@ -20,10 +23,11 @@
 
 html,
 body {
-  background-color: var(--bg-primary);
+  background-color: var(--site-bg);
   color: var(--text-primary);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
-  line-height: 1.55;
+  font-family: "Titillium Web", -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif;
+  font-weight: 600;
+  line-height: 1.45;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
@@ -40,19 +44,365 @@ textarea {
   font-family: inherit;
 }
 
+/* Dropout.tv Top Promo Banner */
+.dropout-promo-banner {
+  background-color: var(--primary-yellow);
+  color: #000000;
+  padding: 11px 44px 11px 16px;
+  text-align: center;
+  position: relative;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.dropout-promo-code-box {
+  background-color: #ffffff;
+  color: #000000;
+  padding: 1px 7px;
+  font-weight: 700;
+  display: inline-block;
+  margin: 0 3px;
+}
+
+.dropout-promo-close {
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #666;
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+/* Dropout.tv Pure Black Navigation Header */
+.dropout-header {
+  background-color: var(--header-bg);
+  border-bottom: 1px solid var(--border-color);
+  height: 66px;
+  display: flex;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 60;
+}
+
+.dropout-header-inner {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 0 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dropout-logo {
+  color: var(--primary-yellow);
+  font-size: 23px;
+  font-weight: 900;
+  letter-spacing: 0.03em;
+  display: inline-flex;
+  align-items: center;
+  margin-right: 34px;
+  white-space: nowrap;
+}
+
+.dropout-nav-links {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  overflow-x: auto;
+}
+
+.dropout-nav-item {
+  color: #ffffff;
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 4px 0;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s ease;
+}
+
+.dropout-nav-item:hover {
+  opacity: 0.72;
+}
+
+.dropout-nav-item.active {
+  border-bottom: 2px solid #ffffff;
+}
+
+.dropout-header-right {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  white-space: nowrap;
+}
+
+/* Dropout.tv Hero Billboard */
+.dropout-hero-outer {
+  width: 100%;
+  max-width: 1440px;
+  margin: 0 auto;
+  background-color: #dcd1cd;
+  padding: 12px;
+}
+
+.dropout-hero-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(320px, 38vw, 520px);
+  overflow: hidden;
+  background-color: #5d191e;
+  cursor: pointer;
+}
+
+.dropout-hero-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  filter: brightness(0.78) contrast(1.06);
+  transition: transform 0.6s ease;
+}
+
+.dropout-hero-stage:hover .dropout-hero-img {
+  transform: scale(1.02);
+}
+
+.dropout-hero-gradient {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    rgba(72, 16, 22, 0.94) 0%,
+    rgba(95, 24, 31, 0.78) 45%,
+    rgba(20, 20, 20, 0.25) 100%
+  );
+}
+
+/* Browse Content Container & Swimlanes */
+.dropout-browse-main {
+  max-width: 1440px;
+  margin: 0 auto;
+  padding: 28px 46px 64px;
+}
+
+.dropout-row-section {
+  padding: 24px 0 30px;
+}
+
+.dropout-row-section + .dropout-row-section {
+  border-top: 1px solid #262626;
+}
+
+.dropout-row-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.dropout-row-title {
+  font-size: 23px;
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: -0.01em;
+}
+
+.dropout-view-all {
+  font-size: 13.5px;
+  color: #8c8c8c;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dropout-view-all:hover {
+  color: #ffffff;
+}
+
+/* 4-Column Landscape 16:9 Grid */
+.dropout-row-track-wrap {
+  position: relative;
+}
+
+.dropout-grid-16-9 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+
+.dropout-card-16-9 {
+  cursor: pointer;
+}
+
+.dropout-thumb-16-9 {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background-color: #0a0a0a;
+  overflow: hidden;
+}
+
+.dropout-thumb-16-9 img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.25s ease, filter 0.25s ease;
+}
+
+.dropout-card-16-9:hover .dropout-thumb-16-9 img {
+  transform: scale(1.04);
+  filter: brightness(1.08);
+}
+
+.dropout-badge-new {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  background-color: var(--primary-yellow);
+  color: #000000;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 11px;
+  border-radius: 14px;
+  z-index: 2;
+}
+
+.dropout-badge-lock {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 4px;
+  background-color: rgba(20, 20, 20, 0.82);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #e5e5e5;
+  z-index: 2;
+}
+
+.dropout-badge-duration {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  background-color: rgba(20, 20, 20, 0.82);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  z-index: 2;
+}
+
+.dropout-card-title {
+  margin-top: 9px;
+  font-size: 15.5px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.3;
+}
+
+/* 4-Column Vertical 2:3 Poster Grid (Trending) */
+.dropout-grid-2-3 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+}
+
+.dropout-card-2-3 {
+  cursor: pointer;
+  position: relative;
+}
+
+.dropout-poster-2-3 {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  background-color: #0a0a0a;
+  overflow: hidden;
+  border: 2px solid transparent;
+  transition: border-color 0.18s ease;
+}
+
+.dropout-card-2-3:hover .dropout-poster-2-3 {
+  border-color: #ffffff;
+}
+
+.dropout-poster-2-3 img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dropout-badge-new-episode {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  background-color: #000000;
+  color: var(--primary-yellow);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 11px;
+  border-radius: 14px;
+  z-index: 3;
+}
+
+.dropout-poster-hover-popover {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  right: 14px;
+  background-color: #ffffff;
+  color: #141414;
+  padding: 14px 16px;
+  border-radius: 4px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  z-index: 5;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.dropout-card-2-3:hover .dropout-poster-hover-popover {
+  opacity: 1;
+}
+
+.dropout-seasons-meta {
+  font-size: 13px;
+  color: #9e9e9e;
+  margin-top: 2px;
+}
+
+/* Shared subpage utility classes (/studio, /partner, /admin) */
 .app-shell {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  background-color: var(--site-bg);
 }
 
 .top-header {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(9, 11, 16, 0.88);
-  backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--border-subtle);
+  background: #030000;
+  border-bottom: 1px solid #2e2e2e;
 }
 
 .header-inner {
@@ -71,19 +421,6 @@ textarea {
   margin: 0 auto;
   padding: 1.5rem 1.5rem 4rem;
   flex: 1;
-}
-
-.watch-layout {
-  display: grid;
-  grid-template-columns: 1fr 350px;
-  gap: 1.75rem;
-  align-items: start;
-}
-
-.programs-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
-  gap: 1.25rem;
 }
 
 .two-col-grid {
@@ -105,48 +442,37 @@ textarea {
 }
 
 .card-panel {
-  background: var(--bg-card);
-  border: 1px solid var(--border-subtle);
-  border-radius: 14px;
+  background: #1c1c1c;
+  border: 1px solid #2e2e2e;
+  border-radius: 6px;
   padding: 1.35rem;
 }
 
-.site-footer {
-  border-top: 1px solid var(--border-subtle);
-  background: #06070b;
-  padding: 2rem 1.5rem;
-  margin-top: auto;
-}
-
-.footer-inner {
-  max-width: 1360px;
-  margin: 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 1rem;
-}
-
-@media (max-width: 1080px) {
-  .watch-layout,
-  .two-col-grid {
-    grid-template-columns: 1fr;
-  }
-  .four-step-grid {
+@media (max-width: 1024px) {
+  .dropout-grid-16-9,
+  .dropout-grid-2-3 {
     grid-template-columns: repeat(2, 1fr);
   }
-}
-
-@media (max-width: 720px) {
-  .kpi-grid,
+  .two-col-grid,
   .four-step-grid {
     grid-template-columns: 1fr;
   }
-  .header-inner {
-    padding: 0.75rem 1rem;
+  .dropout-browse-main {
+    padding: 20px 20px 48px;
   }
-  .main-container {
-    padding: 1rem 1rem 3rem;
+}
+
+@media (max-width: 640px) {
+  .dropout-grid-16-9 {
+    grid-template-columns: 1fr;
+  }
+  .dropout-grid-2-3 {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .kpi-grid {
+    grid-template-columns: 1fr;
+  }
+  .dropout-header-inner {
+    padding: 0 14px;
   }
 }
