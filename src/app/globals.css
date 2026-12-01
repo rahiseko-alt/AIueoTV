@@ -448,17 +448,40 @@ textarea {
   padding: 1.35rem;
 }
 
+.dropout-keyword-bar {
+  background-color: #0c0c0c;
+  border-bottom: 1px solid #242424;
+  padding: 8px 32px;
+}
+
+.dropout-theater-wrap {
+  background-color: #030000;
+  border-bottom: 1px solid #2e2e2e;
+  padding: 24px 46px 32px;
+}
+
+.dropout-theater-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 24px;
+  align-items: start;
+}
+
 @media (max-width: 1024px) {
   .dropout-grid-16-9,
   .dropout-grid-2-3 {
     grid-template-columns: repeat(2, 1fr);
   }
   .two-col-grid,
-  .four-step-grid {
+  .four-step-grid,
+  .dropout-theater-grid {
     grid-template-columns: 1fr;
   }
   .dropout-browse-main {
     padding: 20px 20px 48px;
+  }
+  .dropout-theater-wrap {
+    padding: 18px 20px 28px;
   }
 }
 
@@ -474,5 +497,11 @@ textarea {
   }
   .dropout-header-inner {
     padding: 0 14px;
+  }
+  .dropout-keyword-bar {
+    padding: 8px 14px;
+  }
+  .dropout-theater-wrap {
+    padding: 14px 14px 24px;
   }
 }

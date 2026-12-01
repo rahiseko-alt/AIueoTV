@@ -232,13 +232,7 @@ export default function DropoutStyleBrowsePage() {
       </header>
 
       {/* Quick Search Keyword Bar (Always accessible below header for 1-click search discovery) */}
-      <div
-        style={{
-          backgroundColor: "#0c0c0c",
-          borderBottom: "1px solid #242424",
-          padding: "8px 32px",
-        }}
-      >
+      <div className="dropout-keyword-bar">
         <div
           style={{
             maxWidth: "1376px",
@@ -279,13 +273,7 @@ export default function DropoutStyleBrowsePage() {
 
       {/* Active HTML5 Video Player Theater (No 30s preview toggle — plays full program directly) */}
       {activeVideoProgram && (
-        <div
-          style={{
-            backgroundColor: "#030000",
-            borderBottom: "1px solid #2e2e2e",
-            padding: "24px 46px 32px",
-          }}
-        >
+        <div className="dropout-theater-wrap">
           <div style={{ maxWidth: "1348px", margin: "0 auto" }}>
             <div
               style={{
@@ -297,7 +285,7 @@ export default function DropoutStyleBrowsePage() {
                 gap: "10px",
               }}
             >
-              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                 <span
                   style={{
                     backgroundColor: "#feea3b",
@@ -306,6 +294,8 @@ export default function DropoutStyleBrowsePage() {
                     borderRadius: "12px",
                     fontSize: "12px",
                     fontWeight: 800,
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
                   }}
                 >
                   NOW PLAYING
@@ -317,12 +307,12 @@ export default function DropoutStyleBrowsePage() {
                 >
                   {activeVideoProgram.playerName}
                 </span>
-                <span style={{ color: "#7c7c7c", fontSize: "13px" }}>
+                <span style={{ color: "#7c7c7c", fontSize: "13px", whiteSpace: "nowrap" }}>
                   ({activeVideoProgram.durationTimestamp})
                 </span>
               </div>
 
-              <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
                 <button
                   type="button"
                   onClick={() => handleShare(activeVideoProgram)}
@@ -334,6 +324,7 @@ export default function DropoutStyleBrowsePage() {
                     fontSize: "12.5px",
                     fontWeight: 800,
                     cursor: "pointer",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   友達に紹介リンクをシェア
@@ -348,6 +339,7 @@ export default function DropoutStyleBrowsePage() {
                     border: "1px solid #323232",
                     fontSize: "12.5px",
                     cursor: "pointer",
+                    whiteSpace: "nowrap",
                   }}
                 >
                   閉じる &times;
@@ -364,21 +356,15 @@ export default function DropoutStyleBrowsePage() {
                   color: "#000",
                   fontSize: "13px",
                   fontWeight: 700,
+                  wordBreak: "break-all",
                 }}
               >
                 {shareMsg}
               </div>
             )}
 
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 340px",
-                gap: "24px",
-                alignItems: "start",
-              }}
-            >
-              <div>
+            <div className="dropout-theater-grid">
+              <div style={{ minWidth: 0 }}>
                 <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000" }}>
                   <video
                     key={activeVideoProgram.videoUrl}
@@ -391,10 +377,10 @@ export default function DropoutStyleBrowsePage() {
                     style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                   />
                 </div>
-                <h2 style={{ fontSize: "22px", fontWeight: 700, marginTop: "14px" }}>
+                <h2 style={{ fontSize: "clamp(18px, 3vw, 22px)", fontWeight: 700, marginTop: "14px", lineHeight: 1.35 }}>
                   {activeVideoProgram.title}
                 </h2>
-                <p style={{ fontSize: "14px", color: "#bebebb", marginTop: "4px" }}>
+                <p style={{ fontSize: "14px", color: "#bebebb", marginTop: "6px", lineHeight: 1.6 }}>
                   {activeVideoProgram.subtitle} — {activeVideoProgram.previewHook}
                 </p>
               </div>
