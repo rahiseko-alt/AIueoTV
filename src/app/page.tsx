@@ -363,100 +363,59 @@ export default function DropoutStyleBrowsePage() {
               </div>
             )}
 
-            <div className="dropout-theater-grid">
-              <div style={{ minWidth: 0 }}>
-                <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000" }}>
-                  <video
-                    key={activeVideoProgram.videoUrl}
-                    src={activeVideoProgram.videoUrl}
-                    poster={activeVideoProgram.heroBannerUrl}
-                    controls
-                    autoPlay
-                    muted
-                    playsInline
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
-                </div>
-                <h2 style={{ fontSize: "clamp(18px, 3vw, 22px)", fontWeight: 700, marginTop: "14px", lineHeight: 1.35 }}>
-                  {activeVideoProgram.title}
-                </h2>
-                <p style={{ fontSize: "14px", color: "#bebebb", marginTop: "6px", lineHeight: 1.6 }}>
-                  {activeVideoProgram.subtitle} — {activeVideoProgram.previewHook}
-                </p>
+            <div style={{ maxWidth: "960px", margin: "0 auto" }}>
+              <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000" }}>
+                <video
+                  key={activeVideoProgram.videoUrl}
+                  src={activeVideoProgram.videoUrl}
+                  poster={activeVideoProgram.heroBannerUrl}
+                  controls
+                  autoPlay
+                  muted
+                  playsInline
+                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                />
               </div>
+              <h2 style={{ fontSize: "clamp(18px, 3vw, 22px)", fontWeight: 700, marginTop: "14px", lineHeight: 1.35 }}>
+                {activeVideoProgram.title}
+              </h2>
+              <p style={{ fontSize: "14px", color: "#bebebb", marginTop: "6px", lineHeight: 1.6 }}>
+                {activeVideoProgram.subtitle} — {activeVideoProgram.previewHook}
+              </p>
 
-              <div
-                style={{
-                  backgroundColor: "#141414",
-                  border: "1px solid #2e2e2e",
-                  padding: "16px",
-                  height: "100%",
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "space-between",
-                }}
-              >
-                <div>
-                  <div
-                    style={{
-                      fontSize: "14px",
-                      fontWeight: 700,
-                      color: "#feea3b",
-                      marginBottom: "12px",
-                      textTransform: "uppercase",
-                    }}
-                  >
-                    Episode Comments ({activeVideoProgram.danmuSamples.length})
-                  </div>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "8px", maxHeight: "280px", overflowY: "auto" }}>
-                    {activeVideoProgram.danmuSamples.map((c, idx) => (
-                      <div
-                        key={idx}
-                        style={{
-                          padding: "8px 10px",
-                          backgroundColor: "#1f1f1f",
-                          fontSize: "13px",
-                          color: "#e5e5e5",
-                          borderLeft: "2px solid #feea3b",
-                        }}
-                      >
-                        {c}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <form onSubmit={handleCommentSubmit} style={{ display: "flex", gap: "6px", marginTop: "14px" }}>
-                  <input
-                    type="text"
-                    value={commentText}
-                    onChange={(e) => setCommentText(e.target.value)}
-                    placeholder="コメントを投稿..."
-                    style={{
-                      flex: 1,
-                      padding: "8px 10px",
-                      backgroundColor: "#0a0a0a",
-                      border: "1px solid #323232",
-                      color: "#fff",
-                      fontSize: "13px",
-                    }}
-                  />
-                  <button
-                    type="submit"
-                    style={{
-                      padding: "8px 14px",
-                      backgroundColor: "#feea3b",
-                      color: "#000",
-                      border: "none",
-                      fontWeight: 700,
-                      fontSize: "13px",
-                      cursor: "pointer",
-                    }}
-                  >
-                    送信
-                  </button>
-                </form>
-              </div>
+              <form onSubmit={handleCommentSubmit} style={{ display: "flex", gap: "8px", marginTop: "16px" }}>
+                <input
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder="コメントを入力..."
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    padding: "10px 12px",
+                    backgroundColor: "#141414",
+                    border: "1px solid #323232",
+                    color: "#ffffff",
+                    fontSize: "14px",
+                  }}
+                />
+                <button
+                  type="submit"
+                  style={{
+                    padding: "10px 18px",
+                    backgroundColor: "#feea3b",
+                    color: "#000000",
+                    border: "none",
+                    fontWeight: 800,
+                    fontSize: "13.5px",
+                    cursor: "pointer",
+                    whiteSpace: "nowrap",
+                    flexShrink: 0,
+                  }}
+                >
+                  送信
+                </button>
+              </form>
             </div>
           </div>
         </div>
