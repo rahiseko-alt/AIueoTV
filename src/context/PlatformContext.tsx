@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useMemo } from "react";
+import React, { createContext, useContext, useState, useMemo, useEffect } from "react";
 import {
   INITIAL_PROGRAMS,
   INITIAL_PLAYERS,
@@ -9,6 +9,13 @@ import {
   PlayerProfile,
   ReferralRecord,
 } from "@/data/platformData";
+import {
+  INITIAL_ACCOUNTS,
+  UserAccount,
+  SubscriptionStatus,
+} from "@/lib/rbac";
+
+const STORAGE_USER_KEY = "aiueo_tv_current_user_id";
 
 interface RegisterProgramInput {
   title: string;
@@ -20,6 +27,15 @@ interface RegisterProgramInput {
 }
 
 interface PlatformContextValue {
+  // Unified CRM & RBAC accounts
+  accounts: UserAccount[];
+  currentUser: UserAccount | null;
+  loginAs: (userId: string) => void;
+  loginByEmail: (email: string) => UserAccount | null;
+  logout: () => void;
+  toggleUserRole: (userId: string, role: "isPlayer" | "isReferrer" | "isAdmin") => void;
+  setSubscriptionStatus: (userId: string, status: SubscriptionStatus) => void;
+  // Programs & players
   programs: ProgramItem[];
   players: PlayerProfile[];
   currentPlayer: PlayerProfile;
@@ -28,17 +44,18 @@ interface PlatformContextValue {
   viewerWatchMap: Record<string, number>;
   addWatchMinutes: (programId: string, mins: number) => void;
   registerProgram: (prog: RegisterProgramInput) => ProgramItem;
-  addReferralConversion: (programId: string, referrerType: "only_referrer" | "player_referrer") => void;
   addComment: (programId: string, text: string) => void;
 }
 
 const PlatformContext = createContext<PlatformContextValue | null>(null);
 
 export function PlatformProvider({ children }: { children: React.ReactNode }) {
+  const [accounts, setAccounts] = useState<UserAccount[]>(INITIAL_ACCOUNTS);
+  const [currentUserId, setCurrentUserId] = useState<string | null>("usr-admin-01");
   const [programs, setPrograms] = useState<ProgramItem[]>(INITIAL_PROGRAMS);
   const [players] = useState<PlayerProfile[]>(INITIAL_PLAYERS);
   const [currentPlayerId, setCurrentPlayerId] = useState<string>(INITIAL_PLAYERS[0].id);
-  const [referralRecords, setReferralRecords] = useState<ReferralRecord[]>(INITIAL_REFERRAL_RECORDS);
+  const [referralRecords] = useState<ReferralRecord[]>(INITIAL_REFERRAL_RECORDS);
   const [viewerWatchMap, setViewerWatchMap] = useState<Record<string, number>>({
     "prog-01": 24,
     "prog-02": 12,
@@ -47,10 +64,84 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     "prog-05": 0,
   });
 
-  const currentPlayer = useMemo(
-    () => players.find((p) => p.id === currentPlayerId) || players[0],
-    [players, currentPlayerId]
+  // Restore persisted session on client mount
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_USER_KEY);
+      if (saved === "__LOGGED_OUT__") {
+        setCurrentUserId(null);
+      } else if (saved && INITIAL_ACCOUNTS.some((a) => a.id === saved)) {
+        setCurrentUserId(saved);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
+
+  const currentUser = useMemo(
+    () => (currentUserId ? accounts.find((a) => a.id === currentUserId) || null : null),
+    [accounts, currentUserId]
   );
+
+  // Sync active player profile with logged-in player account when applicable
+  const currentPlayer = useMemo(() => {
+    if (currentUser?.playerProfileId) {
+      const linked = players.find((p) => p.id === currentUser.playerProfileId);
+      if (linked) return linked;
+    }
+    return players.find((p) => p.id === currentPlayerId) || players[0];
+  }, [currentUser, players, currentPlayerId]);
+
+  const loginAs = (userId: string) => {
+    setCurrentUserId(userId);
+    try {
+      window.localStorage.setItem(STORAGE_USER_KEY, userId);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const loginByEmail = (email: string): UserAccount | null => {
+    const normalized = email.trim().toLowerCase();
+    const found = accounts.find((a) => a.email.toLowerCase() === normalized) || null;
+    if (found) {
+      loginAs(found.id);
+    }
+    return found;
+  };
+
+  const logout = () => {
+    setCurrentUserId(null);
+    try {
+      window.localStorage.setItem(STORAGE_USER_KEY, "__LOGGED_OUT__");
+    } catch {
+      // Ignore
+    }
+  };
+
+  const toggleUserRole = (userId: string, role: "isPlayer" | "isReferrer" | "isAdmin") => {
+    setAccounts((prev) =>
+      prev.map((acc) => {
+        if (acc.id !== userId) return acc;
+        const nextVal = !acc[role];
+        const nextReferralCode =
+          role === "isReferrer" && nextVal && !acc.referralCode
+            ? `ref-${acc.crmCode.toLowerCase()}`
+            : acc.referralCode;
+        return {
+          ...acc,
+          [role]: nextVal,
+          referralCode: nextReferralCode,
+        };
+      })
+    );
+  };
+
+  const setSubscriptionStatus = (userId: string, status: SubscriptionStatus) => {
+    setAccounts((prev) =>
+      prev.map((acc) => (acc.id === userId ? { ...acc, subscriptionStatus: status } : acc))
+    );
+  };
 
   const addWatchMinutes = (programId: string, mins: number) => {
     setViewerWatchMap((prev) => ({
@@ -62,21 +153,32 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         p.id === programId ? { ...p, totalWatchMinutes: p.totalWatchMinutes + mins } : p
       )
     );
+    if (currentUserId) {
+      setAccounts((prev) =>
+        prev.map((acc) =>
+          acc.id === currentUserId
+            ? { ...acc, monthlyWatchMinutes: acc.monthlyWatchMinutes + mins }
+            : acc
+        )
+      );
+    }
   };
 
-  // Pulls player name & ID automatically from the logged-in account, and duration from the attached video file
   const registerProgram: PlatformContextValue["registerProgram"] = (input) => {
     const newId = `prog-0${programs.length + 1}`;
     const thumb =
       input.thumbnailUrl ||
       "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85";
+    const ownerName = currentUser?.isPlayer ? currentUser.name : currentPlayer.name;
+    const ownerId = currentUser?.playerProfileId || currentPlayer.id;
+
     const newProg: ProgramItem = {
       id: newId,
       title: input.title,
       englishLogoTitle: input.title.slice(0, 18).toUpperCase(),
       subtitle: input.subtitle,
-      playerId: currentPlayer.id,
-      playerName: currentPlayer.name,
+      playerId: ownerId,
+      playerName: ownerName,
       playerRole: currentPlayer.roleTitle,
       category: "バラエティ・企画",
       durationMinutes: input.durationMinutes,
@@ -94,35 +196,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       gradientBg: "linear-gradient(135deg, #141414 0%, #262626 100%)",
       accentColor: "#feea3b",
       tags: ["New"],
-      danmuSamples: ["新着待ってました！", "面白い！"],
+      danmuSamples: [],
       isNewChallenger: true,
       hasNewEpisodeBadge: true,
     };
     setPrograms((prev) => [newProg, ...prev]);
     setViewerWatchMap((prev) => ({ ...prev, [newId]: 1 }));
     return newProg;
-  };
-
-  const addReferralConversion = (programId: string, referrerType: "only_referrer" | "player_referrer") => {
-    const targetProg = programs.find((p) => p.id === programId) || programs[0];
-    const newRecord: ReferralRecord = {
-      id: `ref-${Date.now().toString().slice(-3)}`,
-      viewerName: `新規会員 #${referralRecords.length + 101}`,
-      entryProgramTitle: targetProg.title,
-      referrerId: referrerType === "player_referrer" ? targetProg.playerId : "intro-suzuki",
-      referrerName:
-        referrerType === "player_referrer"
-          ? `${targetProg.playerName}（プレイヤー兼紹介）`
-          : "鈴木 アオイ（紹介パートナー）",
-      joinedDate: "2026-12-01",
-      status: "今月新規",
-      monthlyFee: 1000,
-      playerPoolCut: 600,
-      referrerCut: 200,
-      operatorCut: 200,
-      monthsActive: 1,
-    };
-    setReferralRecords((prev) => [newRecord, ...prev]);
   };
 
   const addComment = (programId: string, text: string) => {
@@ -137,6 +217,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
 
   const value = useMemo(
     () => ({
+      accounts,
+      currentUser,
+      loginAs,
+      loginByEmail,
+      logout,
+      toggleUserRole,
+      setSubscriptionStatus,
       programs,
       players,
       currentPlayer,
@@ -145,10 +232,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       viewerWatchMap,
       addWatchMinutes,
       registerProgram,
-      addReferralConversion,
       addComment,
     }),
-    [programs, players, currentPlayer, referralRecords, viewerWatchMap]
+    [accounts, currentUser, programs, players, currentPlayer, referralRecords, viewerWatchMap]
   );
 
   return <PlatformContext.Provider value={value}>{children}</PlatformContext.Provider>;

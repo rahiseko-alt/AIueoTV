@@ -1,198 +1,65 @@
 "use client";
 
 import React, { useState, useMemo } from "react";
+import Link from "next/link";
 import {
   Users,
-  Film,
-  Share2,
+  ShieldCheck,
+  PieChart,
   CreditCard,
   Search,
   Download,
   ExternalLink,
 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
+import { RoleGuard } from "@/components/RoleGuard";
 
-type CrmModule = "customers" | "players" | "referrers" | "ledger";
+type CrmModule = "customers" | "permissions" | "payouts" | "ledger";
 
-interface CustomerCrmRow {
-  id: string;
-  name: string;
-  email: string;
-  inflow: "紹介経由" | "直接流入";
-  referrerName: string;
-  watchMinutes: number;
-  status: "継続中" | "解約済";
-  joinedDate: string;
-  fee: number;
-  playerCut: number;
-  referrerCut: number;
-  operatorCut: number;
-}
-
-const INITIAL_CRM_CUSTOMERS: CustomerCrmRow[] = [
-  {
-    id: "CUS-1001",
-    name: "佐藤 健太",
-    email: "k.sato@example.jp",
-    inflow: "紹介経由",
-    referrerName: "鈴木 アオイ",
-    watchMinutes: 142,
-    status: "継続中",
-    joinedDate: "2026-09-02",
-    fee: 1000,
-    playerCut: 600,
-    referrerCut: 200,
-    operatorCut: 200,
-  },
-  {
-    id: "CUS-1002",
-    name: "高橋 翔",
-    email: "sho.takahashi@example.jp",
-    inflow: "紹介経由",
-    referrerName: "町工場バンド『鉄と火花』",
-    watchMinutes: 98,
-    status: "継続中",
-    joinedDate: "2026-10-10",
-    fee: 1000,
-    playerCut: 600,
-    referrerCut: 200,
-    operatorCut: 200,
-  },
-  {
-    id: "CUS-1003",
-    name: "山本 彩花",
-    email: "ayaka.y@example.jp",
-    inflow: "直接流入",
-    referrerName: "—",
-    watchMinutes: 215,
-    status: "継続中",
-    joinedDate: "2026-10-19",
-    fee: 1000,
-    playerCut: 600,
-    referrerCut: 0,
-    operatorCut: 400,
-  },
-  {
-    id: "CUS-1004",
-    name: "伊藤 美咲",
-    email: "misaki.ito@example.jp",
-    inflow: "紹介経由",
-    referrerName: "鈴木 アオイ",
-    watchMinutes: 64,
-    status: "継続中",
-    joinedDate: "2026-11-18",
-    fee: 1000,
-    playerCut: 600,
-    referrerCut: 200,
-    operatorCut: 200,
-  },
-  {
-    id: "CUS-1005",
-    name: "渡辺 裕太",
-    email: "y.watanabe@example.jp",
-    inflow: "紹介経由",
-    referrerName: "田中 キュレーター",
-    watchMinutes: 110,
-    status: "継続中",
-    joinedDate: "2026-11-24",
-    fee: 1000,
-    playerCut: 600,
-    referrerCut: 200,
-    operatorCut: 200,
-  },
-  {
-    id: "CUS-1006",
-    name: "中村 恒一",
-    email: "k.nakamura@example.jp",
-    inflow: "直接流入",
-    referrerName: "—",
-    watchMinutes: 85,
-    status: "継続中",
-    joinedDate: "2026-11-29",
-    fee: 1000,
-    playerCut: 600,
-    referrerCut: 0,
-    operatorCut: 400,
-  },
-  {
-    id: "CUS-1007",
-    name: "小林 直樹",
-    email: "n.kobayashi@example.jp",
-    inflow: "紹介経由",
-    referrerName: "鈴木 アオイ",
-    watchMinutes: 12,
-    status: "解約済",
-    joinedDate: "2026-08-14",
-    fee: 0,
-    playerCut: 0,
-    referrerCut: 0,
-    operatorCut: 0,
-  },
-];
-
-interface ReferrerCrmRow {
-  id: string;
-  name: string;
-  type: "紹介専用" | "プレイヤー兼任";
-  totalInvited: number;
-  activeCount: number;
-  churnedCount: number;
-  monthlyPayout: number;
-  bankStatus: "登録済" | "未登録";
-}
-
-const INITIAL_CRM_REFERRERS: ReferrerCrmRow[] = [
-  {
-    id: "REF-01",
-    name: "鈴木 アオイ",
-    type: "紹介専用",
-    totalInvited: 3,
-    activeCount: 2,
-    churnedCount: 1,
-    monthlyPayout: 400,
-    bankStatus: "登録済",
-  },
-  {
-    id: "REF-02",
-    name: "田中 キュレーター",
-    type: "紹介専用",
-    totalInvited: 1,
-    activeCount: 1,
-    churnedCount: 0,
-    monthlyPayout: 200,
-    bankStatus: "登録済",
-  },
-  {
-    id: "PL-03",
-    name: "町工場バンド『鉄と火花』",
-    type: "プレイヤー兼任",
-    totalInvited: 1,
-    activeCount: 1,
-    churnedCount: 0,
-    monthlyPayout: 200,
-    bankStatus: "登録済",
-  },
-];
-
-const NAV_ITEMS: { key: CrmModule; label: string; shortLabel: string; icon: React.ComponentType<{ size?: number }> }[] = [
+const NAV_ITEMS: {
+  key: CrmModule;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ size?: number }>;
+}[] = [
   { key: "customers", label: "顧客管理", shortLabel: "顧客", icon: Users },
-  { key: "players", label: "プレイヤー分配", shortLabel: "プレイヤー", icon: Film },
-  { key: "referrers", label: "紹介者報酬", shortLabel: "紹介者", icon: Share2 },
+  { key: "permissions", label: "権限管理", shortLabel: "権限", icon: ShieldCheck },
+  { key: "payouts", label: "分配管理", shortLabel: "分配", icon: PieChart },
   { key: "ledger", label: "月次仕訳", shortLabel: "仕訳", icon: CreditCard },
 ];
 
-export default function OperatorCrmSystemPage() {
-  const { programs, players } = usePlatform();
+function OperatorCrmContent() {
+  const {
+    accounts,
+    programs,
+    toggleUserRole,
+    setSubscriptionStatus,
+  } = usePlatform();
 
   const [activeModule, setActiveModule] = useState<CrmModule>("customers");
-  const [customerSearch, setCustomerSearch] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
   const [inflowFilter, setInflowFilter] = useState<"ALL" | "紹介経由" | "直接流入">("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "継続中" | "解約済">("ALL");
   const [exportNotice, setExportNotice] = useState<string | null>(null);
 
-  const activeCustomers = INITIAL_CRM_CUSTOMERS.filter((c) => c.status === "継続中");
-  const referredActiveCount = activeCustomers.filter((c) => c.inflow === "紹介経由").length;
-  const directActiveCount = activeCustomers.filter((c) => c.inflow === "直接流入").length;
+  const accountById = useMemo(() => {
+    const map = new Map(accounts.map((a) => [a.id, a]));
+    return map;
+  }, [accounts]);
+
+  // Paid / Churned Customer Accounts (CRM)
+  const customerAccounts = useMemo(
+    () => accounts.filter((a) => a.subscriptionStatus !== "未契約"),
+    [accounts]
+  );
+
+  const activeCustomers = useMemo(
+    () => customerAccounts.filter((c) => c.subscriptionStatus === "継続中"),
+    [customerAccounts]
+  );
+
+  const referredActiveCount = activeCustomers.filter((c) => c.referredByUserId !== null).length;
+  const directActiveCount = activeCustomers.filter((c) => c.referredByUserId === null).length;
 
   const totalRevenue = activeCustomers.length * 1000;
   const totalPlayerPool = activeCustomers.length * 600;
@@ -200,41 +67,70 @@ export default function OperatorCrmSystemPage() {
   const totalOperatorPool = referredActiveCount * 200 + directActiveCount * 400;
 
   const filteredCustomers = useMemo(() => {
-    const q = customerSearch.trim().toLowerCase();
-    return INITIAL_CRM_CUSTOMERS.filter((c) => {
-      if (inflowFilter !== "ALL" && c.inflow !== inflowFilter) return false;
-      if (statusFilter !== "ALL" && c.status !== statusFilter) return false;
+    const q = searchQuery.trim().toLowerCase();
+    return customerAccounts.filter((c) => {
+      const inflow = c.referredByUserId ? "紹介経由" : "直接流入";
+      if (inflowFilter !== "ALL" && inflow !== inflowFilter) return false;
+      if (statusFilter !== "ALL" && c.subscriptionStatus !== statusFilter) return false;
       if (!q) return true;
+      const refName = c.referredByUserId ? accountById.get(c.referredByUserId)?.name || "" : "";
       return (
-        c.id.toLowerCase().includes(q) ||
+        c.crmCode.toLowerCase().includes(q) ||
         c.name.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
-        c.referrerName.toLowerCase().includes(q)
+        refName.toLowerCase().includes(q)
       );
     });
-  }, [customerSearch, inflowFilter, statusFilter]);
+  }, [customerAccounts, searchQuery, inflowFilter, statusFilter, accountById]);
 
-  const totalPlatformWatchMinutes = programs.reduce((acc, p) => acc + p.totalWatchMinutes, 0) || 1;
+  // Referrer Payout Rows (Live from unified accounts)
+  const referrerPayoutRows = useMemo(() => {
+    return accounts
+      .filter((a) => a.isReferrer)
+      .map((ref) => {
+        const invited = accounts.filter((u) => u.referredByUserId === ref.id);
+        const activeCount = invited.filter((u) => u.subscriptionStatus === "継続中").length;
+        const churnedCount = invited.filter((u) => u.subscriptionStatus === "解約済").length;
+        return {
+          id: ref.id,
+          name: ref.name,
+          type: ref.isPlayer ? "プレイヤー兼任" : "紹介専用",
+          activeCount,
+          churnedCount,
+          monthlyPayout: activeCount * 200,
+          bankStatus: ref.bankStatus,
+        };
+      });
+  }, [accounts]);
+
+  // Player 60% Pool Payout Rows (Live from unified accounts & programs)
+  const totalPlatformWatchMinutes =
+    programs.reduce((acc, p) => acc + p.totalWatchMinutes, 0) || 1;
+
   const playerPayoutRows = useMemo(() => {
-    return players.map((pl) => {
-      const plPrograms = programs.filter((p) => p.playerId === pl.id);
-      const watchMins = plPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
-      const shareRatio = watchMins / totalPlatformWatchMinutes;
-      const watchPayout = Math.round(totalPlayerPool * shareRatio);
-      const selfRefRow = INITIAL_CRM_REFERRERS.find((r) => r.name === pl.name);
-      const selfRefPayout = selfRefRow ? selfRefRow.monthlyPayout : 0;
-      return {
-        id: pl.id,
-        name: pl.name,
-        programCount: plPrograms.length,
-        watchMinutes: watchMins,
-        sharePct: (shareRatio * 100).toFixed(1),
-        watchPayout,
-        selfRefPayout,
-        totalPayout: watchPayout + selfRefPayout,
-      };
-    });
-  }, [players, programs, totalPlatformWatchMinutes, totalPlayerPool]);
+    return accounts
+      .filter((a) => a.isPlayer)
+      .map((pl) => {
+        const plPrograms = programs.filter(
+          (p) => p.playerId === pl.playerProfileId || p.playerName === pl.name
+        );
+        const watchMins = plPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
+        const shareRatio = watchMins / totalPlatformWatchMinutes;
+        const watchPayout = Math.round(totalPlayerPool * shareRatio);
+        const refRow = referrerPayoutRows.find((r) => r.id === pl.id);
+        const selfRefPayout = refRow ? refRow.monthlyPayout : 0;
+        return {
+          id: pl.id,
+          name: pl.name,
+          programCount: plPrograms.length,
+          watchMinutes: watchMins,
+          sharePct: (shareRatio * 100).toFixed(1),
+          watchPayout,
+          selfRefPayout,
+          totalPayout: watchPayout + selfRefPayout,
+        };
+      });
+  }, [accounts, programs, totalPlatformWatchMinutes, totalPlayerPool, referrerPayoutRows]);
 
   const handleCsvExport = () => {
     setExportNotice("CSVを出力しました");
@@ -302,7 +198,7 @@ export default function OperatorCrmSystemPage() {
             </div>
             <div>
               <div style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>AIUEO CRM</div>
-              <div style={{ fontSize: "11px", color: "#94a3b8" }}>運営管理</div>
+              <div style={{ fontSize: "11px", color: "#94a3b8" }}>運営・権限管理</div>
             </div>
           </div>
 
@@ -339,25 +235,42 @@ export default function OperatorCrmSystemPage() {
           </nav>
         </div>
 
-        <a
-          href="/"
-          target="_blank"
-          rel="noopener noreferrer"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "9px 12px",
-            borderRadius: "6px",
-            border: "1px solid #334155",
-            color: "#cbd5e1",
-            fontSize: "12px",
-            fontWeight: 600,
-          }}
-        >
-          <span>配信サイト</span>
-          <ExternalLink size={13} />
-        </a>
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+          <Link
+            href="/login?next=/admin"
+            style={{
+              display: "block",
+              padding: "8px 12px",
+              borderRadius: "6px",
+              border: "1px solid #334155",
+              color: "#cbd5e1",
+              fontSize: "12px",
+              fontWeight: 600,
+              textAlign: "center",
+            }}
+          >
+            アカウント切替
+          </Link>
+          <a
+            href="/"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "8px 12px",
+              borderRadius: "6px",
+              border: "1px solid #334155",
+              color: "#cbd5e1",
+              fontSize: "12px",
+              fontWeight: 600,
+            }}
+          >
+            <span>配信サイト</span>
+            <ExternalLink size={13} />
+          </a>
+        </div>
       </aside>
 
       {/* Mobile Top Header & Tab Bar (< 1024px) */}
@@ -387,25 +300,40 @@ export default function OperatorCrmSystemPage() {
             <span style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>AIUEO CRM</span>
           </div>
 
-          <a
-            href="/"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "4px",
-              fontSize: "12px",
-              fontWeight: 600,
-              color: "#cbd5e1",
-              padding: "4px 9px",
-              borderRadius: "5px",
-              border: "1px solid #334155",
-            }}
-          >
-            <span>配信サイト</span>
-            <ExternalLink size={12} />
-          </a>
+          <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+            <Link
+              href="/login?next=/admin"
+              style={{
+                fontSize: "11.5px",
+                fontWeight: 600,
+                color: "#cbd5e1",
+                padding: "4px 8px",
+                borderRadius: "5px",
+                border: "1px solid #334155",
+              }}
+            >
+              切替
+            </Link>
+            <a
+              href="/"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                fontSize: "11.5px",
+                fontWeight: 600,
+                color: "#cbd5e1",
+                padding: "4px 8px",
+                borderRadius: "5px",
+                border: "1px solid #334155",
+              }}
+            >
+              <span>サイト</span>
+              <ExternalLink size={11} />
+            </a>
+          </div>
         </div>
 
         <div
@@ -577,7 +505,7 @@ export default function OperatorCrmSystemPage() {
             </div>
           </div>
 
-          {/* 1. 顧客管理 */}
+          {/* 1. 顧客管理（契約ステータス切替で /partner と仕訳が即連動） */}
           {activeModule === "customers" && (
             <section
               style={{
@@ -610,8 +538,8 @@ export default function OperatorCrmSystemPage() {
                   />
                   <input
                     type="search"
-                    value={customerSearch}
-                    onChange={(e) => setCustomerSearch(e.target.value)}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
                     placeholder="名前・ID・紹介者で検索"
                     style={{
                       width: "100%",
@@ -666,7 +594,7 @@ export default function OperatorCrmSystemPage() {
                     <tr>
                       <th style={thStyle}>ID</th>
                       <th style={thStyle}>顧客名</th>
-                      <th style={thStyle}>状態</th>
+                      <th style={thStyle}>契約状態（クリック切替）</th>
                       <th style={thStyle}>経路</th>
                       <th style={thStyle}>紹介者</th>
                       <th style={thStyle}>視聴</th>
@@ -674,55 +602,70 @@ export default function OperatorCrmSystemPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredCustomers.map((c) => (
-                      <tr key={c.id}>
-                        <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>{c.id}</td>
-                        <td style={{ ...tdStyle, fontWeight: 700 }}>{c.name}</td>
-                        <td style={tdStyle}>
-                          <span
-                            style={{
-                              padding: "2px 8px",
-                              borderRadius: "999px",
-                              fontSize: "11.5px",
-                              fontWeight: 700,
-                              backgroundColor: c.status === "継続中" ? "#dcfce7" : "#f1f5f9",
-                              color: c.status === "継続中" ? "#166534" : "#64748b",
-                            }}
-                          >
-                            {c.status}
-                          </span>
-                        </td>
-                        <td style={tdStyle}>
-                          <span
-                            style={{
-                              padding: "2px 8px",
-                              borderRadius: "4px",
-                              fontSize: "11.5px",
-                              fontWeight: 700,
-                              backgroundColor: c.inflow === "紹介経由" ? "#eff6ff" : "#fef3c7",
-                              color: c.inflow === "紹介経由" ? "#1d4ed8" : "#92400e",
-                            }}
-                          >
-                            {c.inflow}
-                          </span>
-                        </td>
-                        <td style={tdStyle}>{c.referrerName}</td>
-                        <td style={{ ...tdStyle, fontWeight: 700 }}>{c.watchMinutes}分</td>
-                        <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: "12px" }}>
-                          {c.status === "継続中"
-                            ? `¥${c.playerCut} / ¥${c.referrerCut} / ¥${c.operatorCut}`
-                            : "—"}
-                        </td>
-                      </tr>
-                    ))}
+                    {filteredCustomers.map((c) => {
+                      const isActive = c.subscriptionStatus === "継続中";
+                      const isRef = c.referredByUserId !== null;
+                      const refName = c.referredByUserId
+                        ? accountById.get(c.referredByUserId)?.name || "—"
+                        : "—";
+                      return (
+                        <tr key={c.id}>
+                          <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
+                            {c.crmCode}
+                          </td>
+                          <td style={{ ...tdStyle, fontWeight: 700 }}>{c.name}</td>
+                          <td style={tdStyle}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSubscriptionStatus(c.id, isActive ? "解約済" : "継続中")
+                              }
+                              style={{
+                                padding: "3px 10px",
+                                borderRadius: "999px",
+                                border: "none",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                backgroundColor: isActive ? "#dcfce7" : "#f1f5f9",
+                                color: isActive ? "#166534" : "#64748b",
+                              }}
+                            >
+                              {c.subscriptionStatus}
+                            </button>
+                          </td>
+                          <td style={tdStyle}>
+                            <span
+                              style={{
+                                padding: "2px 8px",
+                                borderRadius: "4px",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                backgroundColor: isRef ? "#eff6ff" : "#fef3c7",
+                                color: isRef ? "#1d4ed8" : "#92400e",
+                              }}
+                            >
+                              {isRef ? "紹介経由" : "直接流入"}
+                            </span>
+                          </td>
+                          <td style={tdStyle}>{refName}</td>
+                          <td style={{ ...tdStyle, fontWeight: 700 }}>{c.monthlyWatchMinutes}分</td>
+                          <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: "12px" }}>
+                            {isActive
+                              ? `¥600 / ¥${isRef ? 200 : 0} / ¥${isRef ? 200 : 400}`
+                              : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
             </section>
           )}
 
-          {/* 2. プレイヤー分配 */}
-          {activeModule === "players" && (
+          {/* 2. 権限管理（1ID・マルチロール RBAC制御） */}
+          {activeModule === "permissions" && (
             <section
               style={{
                 backgroundColor: "#ffffff",
@@ -732,28 +675,82 @@ export default function OperatorCrmSystemPage() {
               }}
             >
               <div className="crm-table-wrap">
-                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "620px" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "660px" }}>
                   <thead>
                     <tr>
-                      <th style={thStyle}>プレイヤー</th>
-                      <th style={thStyle}>番組数</th>
-                      <th style={thStyle}>視聴時間</th>
-                      <th style={thStyle}>シェア</th>
-                      <th style={thStyle}>60%分配</th>
-                      <th style={thStyle}>紹介20%</th>
-                      <th style={thStyle}>支払計</th>
+                      <th style={thStyle}>ID</th>
+                      <th style={thStyle}>アカウント名</th>
+                      <th style={thStyle}>メール</th>
+                      <th style={thStyle}>プレイヤー (/studio)</th>
+                      <th style={thStyle}>紹介者 (/partner)</th>
+                      <th style={thStyle}>運営 (/admin)</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {playerPayoutRows.map((pl) => (
-                      <tr key={pl.id}>
-                        <td style={{ ...tdStyle, fontWeight: 700 }}>{pl.name}</td>
-                        <td style={tdStyle}>{pl.programCount}本</td>
-                        <td style={tdStyle}>{pl.watchMinutes.toLocaleString()}分</td>
-                        <td style={{ ...tdStyle, fontWeight: 700, color: "#1d4ed8" }}>{pl.sharePct}%</td>
-                        <td style={tdStyle}>¥{pl.watchPayout.toLocaleString()}</td>
-                        <td style={tdStyle}>¥{pl.selfRefPayout.toLocaleString()}</td>
-                        <td style={{ ...tdStyle, fontWeight: 800 }}>¥{pl.totalPayout.toLocaleString()}</td>
+                    {accounts.map((acc) => (
+                      <tr key={acc.id}>
+                        <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
+                          {acc.crmCode}
+                        </td>
+                        <td style={{ ...tdStyle, fontWeight: 700 }}>{acc.name}</td>
+                        <td style={{ ...tdStyle, color: "#64748b", fontSize: "12px" }}>{acc.email}</td>
+                        <td style={tdStyle}>
+                          <button
+                            type="button"
+                            onClick={() => toggleUserRole(acc.id, "isPlayer")}
+                            style={{
+                              padding: "4px 12px",
+                              borderRadius: "6px",
+                              border: "1px solid",
+                              borderColor: acc.isPlayer ? "#2563eb" : "#cbd5e1",
+                              backgroundColor: acc.isPlayer ? "#eff6ff" : "#ffffff",
+                              color: acc.isPlayer ? "#1d4ed8" : "#94a3b8",
+                              fontSize: "12px",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {acc.isPlayer ? "ON" : "OFF"}
+                          </button>
+                        </td>
+                        <td style={tdStyle}>
+                          <button
+                            type="button"
+                            onClick={() => toggleUserRole(acc.id, "isReferrer")}
+                            style={{
+                              padding: "4px 12px",
+                              borderRadius: "6px",
+                              border: "1px solid",
+                              borderColor: acc.isReferrer ? "#0f766e" : "#cbd5e1",
+                              backgroundColor: acc.isReferrer ? "#f0fdfa" : "#ffffff",
+                              color: acc.isReferrer ? "#0f766e" : "#94a3b8",
+                              fontSize: "12px",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {acc.isReferrer ? "ON" : "OFF"}
+                          </button>
+                        </td>
+                        <td style={tdStyle}>
+                          <button
+                            type="button"
+                            onClick={() => toggleUserRole(acc.id, "isAdmin")}
+                            style={{
+                              padding: "4px 12px",
+                              borderRadius: "6px",
+                              border: "1px solid",
+                              borderColor: acc.isAdmin ? "#0f172a" : "#cbd5e1",
+                              backgroundColor: acc.isAdmin ? "#0f172a" : "#ffffff",
+                              color: acc.isAdmin ? "#ffffff" : "#94a3b8",
+                              fontSize: "12px",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            {acc.isAdmin ? "ON" : "OFF"}
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -762,43 +759,113 @@ export default function OperatorCrmSystemPage() {
             </section>
           )}
 
-          {/* 3. 紹介者報酬 */}
-          {activeModule === "referrers" && (
-            <section
-              style={{
-                backgroundColor: "#ffffff",
-                border: "1px solid #e2e8f0",
-                borderRadius: "8px",
-                overflow: "hidden",
-              }}
-            >
-              <div className="crm-table-wrap">
-                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "560px" }}>
-                  <thead>
-                    <tr>
-                      <th style={thStyle}>紹介者</th>
-                      <th style={thStyle}>区分</th>
-                      <th style={thStyle}>継続中</th>
-                      <th style={thStyle}>解約</th>
-                      <th style={thStyle}>当月報酬</th>
-                      <th style={thStyle}>口座</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {INITIAL_CRM_REFERRERS.map((r) => (
-                      <tr key={r.id}>
-                        <td style={{ ...tdStyle, fontWeight: 700 }}>{r.name}</td>
-                        <td style={tdStyle}>{r.type}</td>
-                        <td style={{ ...tdStyle, fontWeight: 800, color: "#166534" }}>{r.activeCount}名</td>
-                        <td style={{ ...tdStyle, color: "#64748b" }}>{r.churnedCount}名</td>
-                        <td style={{ ...tdStyle, fontWeight: 800 }}>¥{r.monthlyPayout.toLocaleString()}</td>
-                        <td style={tdStyle}>{r.bankStatus}</td>
+          {/* 3. 分配管理（プレイヤー60% ＋ 紹介者20%） */}
+          {activeModule === "payouts" && (
+            <div style={{ display: "flex", flexDirection: "column", gap: "18px" }}>
+              <section
+                style={{
+                  backgroundColor: "#ffffff",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: "8px",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    padding: "12px 14px",
+                    borderBottom: "1px solid #e2e8f0",
+                    fontSize: "13px",
+                    fontWeight: 800,
+                    color: "#0f172a",
+                  }}
+                >
+                  プレイヤー分配（60%枠：¥{totalPlayerPool.toLocaleString()}）
+                </div>
+                <div className="crm-table-wrap">
+                  <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "600px" }}>
+                    <thead>
+                      <tr>
+                        <th style={thStyle}>プレイヤー</th>
+                        <th style={thStyle}>番組数</th>
+                        <th style={thStyle}>視聴時間</th>
+                        <th style={thStyle}>シェア</th>
+                        <th style={thStyle}>60%分配</th>
+                        <th style={thStyle}>紹介20%</th>
+                        <th style={thStyle}>支払計</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+                    </thead>
+                    <tbody>
+                      {playerPayoutRows.map((pl) => (
+                        <tr key={pl.id}>
+                          <td style={{ ...tdStyle, fontWeight: 700 }}>{pl.name}</td>
+                          <td style={tdStyle}>{pl.programCount}本</td>
+                          <td style={tdStyle}>{pl.watchMinutes.toLocaleString()}分</td>
+                          <td style={{ ...tdStyle, fontWeight: 700, color: "#1d4ed8" }}>
+                            {pl.sharePct}%
+                          </td>
+                          <td style={tdStyle}>¥{pl.watchPayout.toLocaleString()}</td>
+                          <td style={tdStyle}>¥{pl.selfRefPayout.toLocaleString()}</td>
+                          <td style={{ ...tdStyle, fontWeight: 800 }}>
+                            ¥{pl.totalPayout.toLocaleString()}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+
+              <section
+                style={{
+                  backgroundColor: "#ffffff",
+                  border: "1px solid #e2e8f0",
+                  borderRadius: "8px",
+                  overflow: "hidden",
+                }}
+              >
+                <div
+                  style={{
+                    padding: "12px 14px",
+                    borderBottom: "1px solid #e2e8f0",
+                    fontSize: "13px",
+                    fontWeight: 800,
+                    color: "#0f172a",
+                  }}
+                >
+                  紹介者報酬（20%枠：¥{totalReferrerPool.toLocaleString()}）
+                </div>
+                <div className="crm-table-wrap">
+                  <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "540px" }}>
+                    <thead>
+                      <tr>
+                        <th style={thStyle}>紹介者</th>
+                        <th style={thStyle}>区分</th>
+                        <th style={thStyle}>継続中</th>
+                        <th style={thStyle}>解約</th>
+                        <th style={thStyle}>当月報酬</th>
+                        <th style={thStyle}>口座</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {referrerPayoutRows.map((r) => (
+                        <tr key={r.id}>
+                          <td style={{ ...tdStyle, fontWeight: 700 }}>{r.name}</td>
+                          <td style={tdStyle}>{r.type}</td>
+                          <td style={{ ...tdStyle, fontWeight: 800, color: "#166534" }}>
+                            {r.activeCount}名
+                          </td>
+                          <td style={{ ...tdStyle, color: "#64748b" }}>{r.churnedCount}名</td>
+                          <td style={{ ...tdStyle, fontWeight: 800 }}>
+                            ¥{r.monthlyPayout.toLocaleString()}
+                          </td>
+                          <td style={tdStyle}>{r.bankStatus}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            </div>
           )}
 
           {/* 4. 月次仕訳 */}
@@ -862,5 +929,13 @@ export default function OperatorCrmSystemPage() {
         </main>
       </div>
     </div>
+  );
+}
+
+export default function OperatorCrmSystemPage() {
+  return (
+    <RoleGuard requiredRole="admin" theme="light" nextPath="/admin">
+      <OperatorCrmContent />
+    </RoleGuard>
   );
 }

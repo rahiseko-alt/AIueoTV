@@ -4,18 +4,26 @@ import React, { useState } from "react";
 import Link from "next/link";
 import { Copy, Check, ArrowLeft } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
+import { RoleGuard } from "@/components/RoleGuard";
 
-export default function PartnerPortalPage() {
-  const { referralRecords } = usePlatform();
+function PartnerPortalContent() {
+  const { accounts, currentUser } = usePlatform();
   const [copied, setCopied] = useState(false);
 
-  // 生きてる人（現在継続中・アクティブな会員）のみ
-  const activeInvitees = referralRecords.filter(
-    (r) => r.status === "継続課金中" || r.status === "今月新規"
+  // If operator admin previews /partner, show default referrer account (REF-0001)
+  const activeReferrer =
+    currentUser?.isReferrer
+      ? currentUser
+      : accounts.find((a) => a.isReferrer) || accounts[0];
+
+  // Live sync with CRM: ONLY active ("living") referred members
+  const activeInvitees = accounts.filter(
+    (a) => a.referredByUserId === activeReferrer.id && a.subscriptionStatus === "継続中"
   );
   const monthlyScheduledRevenue = activeInvitees.length * 200;
 
-  const inviteUrl = "https://site-1120.vercel.app/?ref=intro-suzuki";
+  const refCode = activeReferrer.referralCode || `ref-${activeReferrer.crmCode.toLowerCase()}`;
+  const inviteUrl = `https://site-1120.vercel.app/?ref=${refCode}`;
 
   const handleCopy = () => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -53,9 +61,10 @@ export default function PartnerPortalPage() {
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
+            gap: "10px",
           }}
         >
-          <div style={{ fontWeight: 800, fontSize: "16px", color: "#111827" }}>
+          <div style={{ fontWeight: 800, fontSize: "15.5px", color: "#111827" }}>
             アイウエオTV 紹介者ポータル
           </div>
           <Link
@@ -64,13 +73,15 @@ export default function PartnerPortalPage() {
               display: "inline-flex",
               alignItems: "center",
               gap: "6px",
-              fontSize: "13px",
+              fontSize: "12.5px",
               fontWeight: 600,
               color: "#4b5563",
-              padding: "6px 12px",
+              padding: "6px 11px",
               borderRadius: "6px",
               border: "1px solid #e5e7eb",
               backgroundColor: "#f9fafb",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             <ArrowLeft size={14} />
@@ -83,10 +94,10 @@ export default function PartnerPortalPage() {
         style={{
           maxWidth: "760px",
           margin: "0 auto",
-          padding: "28px 20px 64px",
+          padding: "24px 16px 64px",
           display: "flex",
           flexDirection: "column",
-          gap: "24px",
+          gap: "22px",
         }}
       >
         {/* 1. 招待QR */}
@@ -94,7 +105,7 @@ export default function PartnerPortalPage() {
           style={{
             border: "1px solid #e5e7eb",
             borderRadius: "12px",
-            padding: "24px",
+            padding: "22px 18px",
             backgroundColor: "#ffffff",
             textAlign: "center",
           }}
@@ -110,7 +121,6 @@ export default function PartnerPortalPage() {
             招待QR
           </h2>
 
-          {/* Clean Scannable QR Code */}
           <div
             style={{
               width: "180px",
@@ -192,7 +202,7 @@ export default function PartnerPortalPage() {
           style={{
             border: "1px solid #e5e7eb",
             borderRadius: "12px",
-            padding: "24px",
+            padding: "22px 18px",
             backgroundColor: "#ffffff",
           }}
         >
@@ -250,40 +260,64 @@ export default function PartnerPortalPage() {
             <span>{activeInvitees.length}名</span>
           </div>
 
-          <div
-            style={{
-              border: "1px solid #e5e7eb",
-              borderRadius: "8px",
-              overflow: "hidden",
-            }}
-          >
-            {activeInvitees.map((rec, idx) => (
-              <div
-                key={rec.id}
-                style={{
-                  padding: "12px 16px",
-                  backgroundColor: "#ffffff",
-                  borderTop: idx === 0 ? "none" : "1px solid #e5e7eb",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  fontSize: "14px",
-                }}
-              >
-                <div>
-                  <div style={{ fontWeight: 700, color: "#111827" }}>
-                    {rec.viewerName.replace(/（.*）/, "")}
+          {activeInvitees.length === 0 ? (
+            <div
+              style={{
+                padding: "24px",
+                textAlign: "center",
+                fontSize: "13px",
+                color: "#9ca3af",
+                border: "1px dashed #e5e7eb",
+                borderRadius: "8px",
+              }}
+            >
+              現在継続中の招待者はいません
+            </div>
+          ) : (
+            <div
+              style={{
+                border: "1px solid #e5e7eb",
+                borderRadius: "8px",
+                overflow: "hidden",
+              }}
+            >
+              {activeInvitees.map((rec, idx) => (
+                <div
+                  key={rec.id}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    padding: "13px 16px",
+                    borderTop: idx === 0 ? "none" : "1px solid #f3f4f6",
+                    backgroundColor: "#ffffff",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: "14px", fontWeight: 700, color: "#111827" }}>
+                      {rec.name}
+                    </div>
+                    <div style={{ fontSize: "12px", color: "#6b7280", marginTop: "2px" }}>
+                      入会日: {rec.joinedDate}
+                    </div>
                   </div>
-                  <div style={{ fontSize: "12px", color: "#6b7280", marginTop: "2px" }}>
-                    入会日: {rec.joinedDate}
+                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#111827" }}>
+                    ¥200 / 月
                   </div>
                 </div>
-                <div style={{ fontWeight: 800, color: "#111827" }}>¥200 / 月</div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </section>
       </main>
     </div>
+  );
+}
+
+export default function PartnerPortalPage() {
+  return (
+    <RoleGuard requiredRole="referrer" theme="light" nextPath="/partner">
+      <PartnerPortalContent />
+    </RoleGuard>
   );
 }

@@ -4,6 +4,7 @@ import React, { useState, useRef } from "react";
 import Link from "next/link";
 import { Upload, CheckCircle2, ArrowLeft, Film, Trash2 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
+import { RoleGuard } from "@/components/RoleGuard";
 
 function formatSecondsToTimestamp(totalSec: number): { timestamp: string; minutes: number } {
   const sec = Math.max(1, Math.round(totalSec));
@@ -15,7 +16,7 @@ function formatSecondsToTimestamp(totalSec: number): { timestamp: string; minute
   };
 }
 
-export default function PlayerStudioPage() {
+function PlayerStudioContent() {
   const { programs, players, currentPlayer, setCurrentPlayerId, registerProgram } = usePlatform();
 
   const [newTitle, setNewTitle] = useState("");
@@ -444,5 +445,13 @@ export default function PlayerStudioPage() {
         </div>
       </main>
     </div>
+  );
+}
+
+export default function PlayerStudioPage() {
+  return (
+    <RoleGuard requiredRole="player" theme="dark" nextPath="/studio">
+      <PlayerStudioContent />
+    </RoleGuard>
   );
 }

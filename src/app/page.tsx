@@ -224,7 +224,7 @@ export default function DropoutStyleBrowsePage() {
             >
               START FREE TRIAL
             </button>
-            <Link href="/studio" className="dropout-nav-item">
+            <Link href="/login" className="dropout-nav-item">
               SIGN IN
             </Link>
           </div>
