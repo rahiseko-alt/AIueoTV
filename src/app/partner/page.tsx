@@ -213,10 +213,12 @@ export default function PartnerPortalPage() {
               backgroundColor: "#f9fafb",
               border: "1px solid #e5e7eb",
               borderRadius: "10px",
-              padding: "18px 20px",
+              padding: "16px 18px",
               display: "flex",
               alignItems: "baseline",
               justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: "6px",
               marginBottom: "22px",
             }}
           >
@@ -224,10 +226,10 @@ export default function PartnerPortalPage() {
               今月の収益予定
             </span>
             <div>
-              <span style={{ fontSize: "28px", fontWeight: 900, color: "#111827" }}>
+              <span style={{ fontSize: "26px", fontWeight: 900, color: "#111827" }}>
                 ¥{monthlyScheduledRevenue.toLocaleString()}
               </span>
-              <span style={{ fontSize: "12.5px", color: "#6b7280", marginLeft: "8px", fontWeight: 600 }}>
+              <span style={{ fontSize: "12px", color: "#6b7280", marginLeft: "6px", fontWeight: 600 }}>
                 （継続中 {activeInvitees.length}名 × ¥200）
               </span>
             </div>
