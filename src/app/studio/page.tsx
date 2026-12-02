@@ -2,7 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import Link from "next/link";
-import { upload } from "@vercel/blob/client";
+import { uploadPresigned } from "@vercel/blob/client";
 import { Upload, CheckCircle2, ArrowLeft, Film, Trash2 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
@@ -118,8 +118,8 @@ function PlayerStudioContent() {
       const ext = selectedFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "mp4";
       const videoPathname = `videos/${Date.now()}.${ext}`;
 
-      // Direct client-to-Blob multipart upload (supports large videos)
-      const videoBlob = await upload(videoPathname, selectedFile, {
+      // Direct client-to-Blob presigned multipart upload (OIDC native, supports large videos)
+      const videoBlob = await uploadPresigned(videoPathname, selectedFile, {
         access: "public",
         handleUploadUrl: "/api/blob/upload",
         multipart: true,
@@ -132,7 +132,7 @@ function PlayerStudioContent() {
       let uploadedThumbUrl: string | undefined;
       if (thumbnailBlob) {
         try {
-          const thumbResult = await upload(`thumbnails/${Date.now()}.jpg`, thumbnailBlob, {
+          const thumbResult = await uploadPresigned(`thumbnails/${Date.now()}.jpg`, thumbnailBlob, {
             access: "public",
             handleUploadUrl: "/api/blob/upload",
           });

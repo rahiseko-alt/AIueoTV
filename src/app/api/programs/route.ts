@@ -4,10 +4,15 @@ import type { ProgramItem } from "@/data/platformData";
 
 const CATALOG_PATH = "catalog/programs.json";
 
+export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+function hasBlobConfig(): boolean {
+  return Boolean(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);
+}
+
 async function readStoredPrograms(): Promise<ProgramItem[]> {
-  if (!process.env.BLOB_READ_WRITE_TOKEN) {
+  if (!hasBlobConfig()) {
     return [];
   }
   try {
@@ -38,7 +43,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Invalid program payload" }, { status: 400 });
     }
 
-    if (!process.env.BLOB_READ_WRITE_TOKEN) {
+    if (!hasBlobConfig()) {
       return NextResponse.json({ program: newProgram, persisted: false });
     }
 

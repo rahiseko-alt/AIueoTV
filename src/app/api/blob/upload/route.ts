@@ -1,38 +1,40 @@
-import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
+import { issueSignedToken } from "@vercel/blob";
+import { handleUploadPresigned, type HandleUploadPresignedBody } from "@vercel/blob/client";
 import { NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const ALLOWED_CONTENT_TYPES = [
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "video/x-m4v",
+  "video/mpeg",
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+];
+
 export async function POST(request: Request): Promise<NextResponse> {
   try {
-    const token = process.env.BLOB_READ_WRITE_TOKEN;
-    if (!token) {
-      return NextResponse.json(
-        { error: "BLOB_READ_WRITE_TOKEN が未設定です（Vercel Storage で site-1120 に Connect してください）" },
-        { status: 500 }
-      );
-    }
+    const body = (await request.json()) as HandleUploadPresignedBody;
 
-    const body = (await request.json()) as HandleUploadBody;
-
-    const jsonResponse = await handleUpload({
-      token,
+    const jsonResponse = await handleUploadPresigned({
       body,
       request,
-      onBeforeGenerateToken: async () => {
+      getSignedToken: async (pathname) => {
+        const token = await issueSignedToken({
+          pathname,
+          operations: ["put"],
+          allowedContentTypes: ALLOWED_CONTENT_TYPES,
+        });
         return {
-          allowedContentTypes: [
-            "video/mp4",
-            "video/quicktime",
-            "video/webm",
-            "video/x-m4v",
-            "video/mpeg",
-            "image/jpeg",
-            "image/png",
-            "image/webp",
-          ],
-          addRandomSuffix: true,
+          token,
+          urlOptions: {
+            access: "public",
+            addRandomSuffix: true,
+          },
         };
       },
     });
