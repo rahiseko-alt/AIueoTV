@@ -376,16 +376,33 @@ export default function DropoutStyleBrowsePage() {
 
             <div style={{ maxWidth: "960px", margin: "0 auto" }}>
               <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000" }}>
-                <video
-                  key={activeVideoProgram.videoUrl}
-                  src={activeVideoProgram.videoUrl}
-                  poster={activeVideoProgram.heroBannerUrl}
-                  controls
-                  autoPlay
-                  muted
-                  playsInline
-                  style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                />
+                {activeVideoProgram.videoUrl.includes("iframe.mediadelivery.net") ? (
+                  <iframe
+                    key={activeVideoProgram.videoUrl}
+                    src={activeVideoProgram.videoUrl}
+                    loading="eager"
+                    allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
+                    allowFullScreen
+                    style={{
+                      border: 0,
+                      position: "absolute",
+                      inset: 0,
+                      width: "100%",
+                      height: "100%",
+                    }}
+                  />
+                ) : (
+                  <video
+                    key={activeVideoProgram.videoUrl}
+                    src={activeVideoProgram.videoUrl}
+                    poster={activeVideoProgram.heroBannerUrl}
+                    controls
+                    autoPlay
+                    muted
+                    playsInline
+                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                  />
+                )}
               </div>
               <h2 style={{ fontSize: "clamp(18px, 3vw, 22px)", fontWeight: 700, marginTop: "14px", lineHeight: 1.35 }}>
                 {activeVideoProgram.title}

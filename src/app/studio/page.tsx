@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import Link from "next/link";
+import * as tus from "tus-js-client";
 import { uploadPresigned } from "@vercel/blob/client";
 import { Upload, CheckCircle2, ArrowLeft, Film, Trash2 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
@@ -115,30 +116,64 @@ function PlayerStudioContent() {
     setUploadError(null);
 
     try {
-      const ext = selectedFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "mp4";
-      const videoPathname = `videos/${Date.now()}.${ext}`;
-
-      // Direct client-to-Blob presigned multipart upload (OIDC native, supports large videos)
-      const videoBlob = await uploadPresigned(videoPathname, selectedFile, {
-        access: "public",
-        handleUploadUrl: "/api/blob/upload",
-        multipart: true,
-        onUploadProgress: (progress) => {
-          setUploadPercent(Math.round(progress.percentage));
-        },
+      // 1. Create video in Bunny Stream and receive signed TUS upload credentials
+      const initRes = await fetch("/api/bunny/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: newTitle.trim() }),
       });
 
-      // Upload auto-captured thumbnail frame if available
-      let uploadedThumbUrl: string | undefined;
+      const initData = (await initRes.json()) as {
+        libraryId?: string;
+        videoId?: string;
+        expirationTime?: number;
+        signature?: string;
+        embedUrl?: string;
+        thumbnailUrl?: string;
+        error?: string;
+      };
+
+      if (!initRes.ok || !initData.videoId || !initData.signature || !initData.libraryId || !initData.embedUrl) {
+        throw new Error(initData.error || "Bunny Stream の初期化に失敗しました");
+      }
+
+      // 2. Direct browser-to-Bunny TUS upload (supports large files + auto HLS transcoding)
+      await new Promise<void>((resolve, reject) => {
+        const upload = new tus.Upload(selectedFile, {
+          endpoint: "https://video.bunnycdn.com/tusupload",
+          retryDelays: [0, 3000, 5000, 10000],
+          headers: {
+            AuthorizationSignature: initData.signature!,
+            AuthorizationExpire: String(initData.expirationTime!),
+            VideoId: initData.videoId!,
+            LibraryId: initData.libraryId!,
+          },
+          metadata: {
+            filetype: selectedFile.type || "video/mp4",
+            title: newTitle.trim(),
+          },
+          onError: (error) => reject(error),
+          onProgress: (bytesUploaded, bytesTotal) => {
+            if (bytesTotal > 0) {
+              setUploadPercent(Math.round((bytesUploaded / bytesTotal) * 100));
+            }
+          },
+          onSuccess: () => resolve(),
+        });
+        upload.start();
+      });
+
+      // 3. Upload instant thumbnail frame to Blob (prevents blank thumb during initial 10s HLS encode)
+      let finalThumbUrl: string | undefined = initData.thumbnailUrl;
       if (thumbnailBlob) {
         try {
           const thumbResult = await uploadPresigned(`thumbnails/${Date.now()}.jpg`, thumbnailBlob, {
             access: "public",
             handleUploadUrl: "/api/blob/upload",
           });
-          uploadedThumbUrl = thumbResult.url;
+          finalThumbUrl = thumbResult.url;
         } catch {
-          // Optional thumbnail upload fallback
+          // Fallback to Bunny Stream auto-generated thumbnail
         }
       }
 
@@ -147,14 +182,14 @@ function PlayerStudioContent() {
         subtitle: currentPlayer.name,
         durationMinutes: autoDurationMinutes || 1,
         durationTimestamp: autoDurationTimestamp || "01:00",
-        videoUrl: videoBlob.url,
-        thumbnailUrl: uploadedThumbUrl,
+        videoUrl: initData.embedUrl,
+        thumbnailUrl: finalThumbUrl,
       });
 
       setNewTitle("");
       handleClearAttachment();
-      setToast(`公開しました: ${created.title}`);
-      setTimeout(() => setToast(null), 4000);
+      setToast(`公開しました（HLS変換中・数十秒で爆速再生可）: ${created.title}`);
+      setTimeout(() => setToast(null), 5000);
     } catch (err) {
       setUploadError(
         err instanceof Error ? `アップロード失敗: ${err.message}` : "アップロードに失敗しました"
