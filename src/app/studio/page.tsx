@@ -2,6 +2,7 @@
 
 import React, { useState, useRef } from "react";
 import Link from "next/link";
+import { upload } from "@vercel/blob/client";
 import { Upload, CheckCircle2, ArrowLeft, Film, Trash2 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
@@ -20,12 +21,15 @@ function PlayerStudioContent() {
   const { programs, players, currentPlayer, setCurrentPlayerId, registerProgram } = usePlatform();
 
   const [newTitle, setNewTitle] = useState("");
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [attachedFileName, setAttachedFileName] = useState<string | null>(null);
-  const [attachedVideoUrl, setAttachedVideoUrl] = useState<string | null>(null);
-  const [autoThumbnailUrl, setAutoThumbnailUrl] = useState<string | null>(null);
+  const [thumbnailBlob, setThumbnailBlob] = useState<Blob | null>(null);
   const [autoDurationTimestamp, setAutoDurationTimestamp] = useState<string | null>(null);
   const [autoDurationMinutes, setAutoDurationMinutes] = useState<number>(0);
   const [isReadingMeta, setIsReadingMeta] = useState<boolean>(false);
+  const [isUploading, setIsUploading] = useState<boolean>(false);
+  const [uploadPercent, setUploadPercent] = useState<number>(0);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -35,10 +39,11 @@ function PlayerStudioContent() {
 
   const handleVideoFileChange = (file: File | undefined) => {
     if (!file) return;
+    setUploadError(null);
     setIsReadingMeta(true);
+    setSelectedFile(file);
     setAttachedFileName(file.name);
     const objectUrl = URL.createObjectURL(file);
-    setAttachedVideoUrl(objectUrl);
 
     const tempVideo = document.createElement("video");
     tempVideo.preload = "metadata";
@@ -62,51 +67,104 @@ function PlayerStudioContent() {
         const ctx = canvas.getContext("2d");
         if (ctx) {
           ctx.drawImage(tempVideo, 0, 0, canvas.width, canvas.height);
-          setAutoThumbnailUrl(canvas.toDataURL("image/jpeg", 0.82));
+          canvas.toBlob(
+            (blob) => {
+              if (blob) setThumbnailBlob(blob);
+              setIsReadingMeta(false);
+              URL.revokeObjectURL(objectUrl);
+            },
+            "image/jpeg",
+            0.82
+          );
+          return;
         }
       } catch {
-        // Fallback thumbnail if canvas capture is blocked
-      } finally {
-        setIsReadingMeta(false);
+        // Fallback if canvas capture fails
       }
+      setIsReadingMeta(false);
+      URL.revokeObjectURL(objectUrl);
     };
 
     tempVideo.onerror = () => {
-      setAutoDurationTimestamp("15:00");
-      setAutoDurationMinutes(15);
+      setAutoDurationTimestamp("01:00");
+      setAutoDurationMinutes(1);
       setIsReadingMeta(false);
+      URL.revokeObjectURL(objectUrl);
     };
   };
 
   const handleClearAttachment = () => {
+    setSelectedFile(null);
     setAttachedFileName(null);
-    setAttachedVideoUrl(null);
-    setAutoThumbnailUrl(null);
+    setThumbnailBlob(null);
     setAutoDurationTimestamp(null);
     setAutoDurationMinutes(0);
+    setUploadPercent(0);
+    setUploadError(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTitle.trim() || !attachedFileName) return;
+    if (!newTitle.trim() || !selectedFile || isUploading) return;
 
-    const created = registerProgram({
-      title: newTitle.trim(),
-      subtitle: currentPlayer.name,
-      durationMinutes: autoDurationMinutes || 15,
-      durationTimestamp: autoDurationTimestamp || "15:00",
-      videoUrl: attachedVideoUrl || undefined,
-      thumbnailUrl: autoThumbnailUrl || undefined,
-    });
+    setIsUploading(true);
+    setUploadPercent(0);
+    setUploadError(null);
 
-    setNewTitle("");
-    handleClearAttachment();
-    setToast(`公開しました: ${created.title}`);
-    setTimeout(() => setToast(null), 3500);
+    try {
+      const ext = selectedFile.name.split(".").pop()?.replace(/[^a-zA-Z0-9]/g, "") || "mp4";
+      const videoPathname = `videos/${Date.now()}.${ext}`;
+
+      // Direct client-to-Blob multipart upload (supports large videos)
+      const videoBlob = await upload(videoPathname, selectedFile, {
+        access: "public",
+        handleUploadUrl: "/api/blob/upload",
+        multipart: true,
+        onUploadProgress: (progress) => {
+          setUploadPercent(Math.round(progress.percentage));
+        },
+      });
+
+      // Upload auto-captured thumbnail frame if available
+      let uploadedThumbUrl: string | undefined;
+      if (thumbnailBlob) {
+        try {
+          const thumbResult = await upload(`thumbnails/${Date.now()}.jpg`, thumbnailBlob, {
+            access: "public",
+            handleUploadUrl: "/api/blob/upload",
+          });
+          uploadedThumbUrl = thumbResult.url;
+        } catch {
+          // Optional thumbnail upload fallback
+        }
+      }
+
+      const created = registerProgram({
+        title: newTitle.trim(),
+        subtitle: currentPlayer.name,
+        durationMinutes: autoDurationMinutes || 1,
+        durationTimestamp: autoDurationTimestamp || "01:00",
+        videoUrl: videoBlob.url,
+        thumbnailUrl: uploadedThumbUrl,
+      });
+
+      setNewTitle("");
+      handleClearAttachment();
+      setToast(`公開しました: ${created.title}`);
+      setTimeout(() => setToast(null), 4000);
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? `アップロード失敗: ${err.message}` : "アップロードに失敗しました"
+      );
+    } finally {
+      setIsUploading(false);
+    }
   };
+
+  const isSubmitDisabled = !selectedFile || !newTitle.trim() || isReadingMeta || isUploading;
 
   return (
     <div className="app-shell">
@@ -291,26 +349,28 @@ function PlayerStudioContent() {
                       </div>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={handleClearAttachment}
-                      style={{
-                        background: "transparent",
-                        border: "1px solid #323232",
-                        color: "#bebebb",
-                        padding: "0.3rem 0.6rem",
-                        fontSize: "0.75rem",
-                        cursor: "pointer",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: "4px",
-                        flexShrink: 0,
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      <Trash2 size={13} />
-                      <span>変更</span>
-                    </button>
+                    {!isUploading && (
+                      <button
+                        type="button"
+                        onClick={handleClearAttachment}
+                        style={{
+                          background: "transparent",
+                          border: "1px solid #323232",
+                          color: "#bebebb",
+                          padding: "0.3rem 0.6rem",
+                          fontSize: "0.75rem",
+                          cursor: "pointer",
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "4px",
+                          flexShrink: 0,
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        <span>変更</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>
@@ -325,6 +385,7 @@ function PlayerStudioContent() {
                   onChange={(e) => setNewTitle(e.target.value)}
                   placeholder="タイトル"
                   required
+                  disabled={isUploading}
                   style={{
                     width: "100%",
                     padding: "0.7rem 0.85rem",
@@ -336,21 +397,26 @@ function PlayerStudioContent() {
                 />
               </div>
 
+              {uploadError && (
+                <div style={{ fontSize: "0.8rem", color: "#f87171", fontWeight: 700 }}>
+                  {uploadError}
+                </div>
+              )}
+
               <button
                 type="submit"
-                disabled={!attachedFileName || !newTitle.trim() || isReadingMeta}
+                disabled={isSubmitDisabled}
                 style={{
                   padding: "0.78rem 1rem",
                   border: "none",
-                  backgroundColor:
-                    !attachedFileName || !newTitle.trim() || isReadingMeta ? "#323232" : "#feea3b",
-                  color: !attachedFileName || !newTitle.trim() || isReadingMeta ? "#7c7c7c" : "#000000",
+                  backgroundColor: isSubmitDisabled ? "#323232" : "#feea3b",
+                  color: isSubmitDisabled ? "#7c7c7c" : "#000000",
                   fontWeight: 800,
                   fontSize: "0.9rem",
-                  cursor: !attachedFileName || !newTitle.trim() || isReadingMeta ? "not-allowed" : "pointer",
+                  cursor: isSubmitDisabled ? "not-allowed" : "pointer",
                 }}
               >
-                公開
+                {isUploading ? `アップロード中... ${uploadPercent}%` : "公開"}
               </button>
             </form>
           </div>

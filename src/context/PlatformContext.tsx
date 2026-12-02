@@ -64,7 +64,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     "prog-05": 0,
   });
 
-  // Restore persisted session on client mount
+  // Restore persisted session & cloud-uploaded programs on client mount
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_USER_KEY);
@@ -76,6 +76,20 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore storage access errors
     }
+
+    fetch("/api/programs", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { programs?: ProgramItem[] } | null) => {
+        if (data?.programs && data.programs.length > 0) {
+          setPrograms((prev) => {
+            const uploadedIds = new Set(data.programs!.map((p) => p.id));
+            return [...data.programs!, ...prev.filter((p) => !uploadedIds.has(p.id))];
+          });
+        }
+      })
+      .catch(() => {
+        // Fallback to initial programs if offline
+      });
   }, []);
 
   const currentUser = useMemo(
@@ -165,7 +179,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   };
 
   const registerProgram: PlatformContextValue["registerProgram"] = (input) => {
-    const newId = `prog-0${programs.length + 1}`;
+    const newId = `prog-${Date.now()}`;
     const thumb =
       input.thumbnailUrl ||
       "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85";
@@ -202,6 +216,14 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     };
     setPrograms((prev) => [newProg, ...prev]);
     setViewerWatchMap((prev) => ({ ...prev, [newId]: 1 }));
+
+    // Persist to Vercel Blob catalog so all devices see the uploaded program
+    fetch("/api/programs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(newProg),
+    }).catch(() => {});
+
     return newProg;
   };
 
