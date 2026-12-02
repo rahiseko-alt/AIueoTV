@@ -271,10 +271,21 @@ export default function DropoutStyleBrowsePage() {
         </div>
       </div>
 
-      {/* Active HTML5 Video Player Theater (No 30s preview toggle — plays full program directly) */}
+      {/* Active HTML5 Video Player Theater Modal (Opens immediately in viewport on any scroll position) */}
       {activeVideoProgram && (
-        <div className="dropout-theater-wrap">
-          <div style={{ maxWidth: "1348px", margin: "0 auto" }}>
+        <div
+          className="dropout-theater-wrap"
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            backgroundColor: "rgba(3, 0, 0, 0.96)",
+            overflowY: "auto",
+            WebkitOverflowScrolling: "touch",
+            borderBottom: "none",
+          }}
+        >
+          <div style={{ maxWidth: "960px", margin: "0 auto", paddingTop: "8px", paddingBottom: "40px" }}>
             <div
               style={{
                 display: "flex",
