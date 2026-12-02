@@ -1,11 +1,23 @@
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
 import { NextResponse } from "next/server";
 
-export async function POST(request: Request): Promise<NextResponse> {
-  const body = (await request.json()) as HandleUploadBody;
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
+export async function POST(request: Request): Promise<NextResponse> {
   try {
+    const token = process.env.BLOB_READ_WRITE_TOKEN;
+    if (!token) {
+      return NextResponse.json(
+        { error: "BLOB_READ_WRITE_TOKEN が未設定です（Vercel Storage で site-1120 に Connect してください）" },
+        { status: 500 }
+      );
+    }
+
+    const body = (await request.json()) as HandleUploadBody;
+
     const jsonResponse = await handleUpload({
+      token,
       body,
       request,
       onBeforeGenerateToken: async () => {
@@ -23,16 +35,11 @@ export async function POST(request: Request): Promise<NextResponse> {
           addRandomSuffix: true,
         };
       },
-      onUploadCompleted: async () => {
-        // Upload finalized on Vercel Blob (HND1)
-      },
     });
 
     return NextResponse.json(jsonResponse);
   } catch (error) {
-    return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 400 }
-    );
+    const message = error instanceof Error ? error.message : "Unknown upload error";
+    return NextResponse.json({ error: message }, { status: 400 });
   }
 }
