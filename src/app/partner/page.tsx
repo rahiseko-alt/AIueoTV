@@ -10,11 +10,15 @@ function PartnerPortalContent() {
   const { accounts, currentUser } = usePlatform();
   const [copied, setCopied] = useState(false);
 
-  // If operator admin previews /partner, show default referrer account (REF-0001)
+  // If operator admin previews /partner, show default referrer account
   const activeReferrer =
     currentUser?.isReferrer
       ? currentUser
       : accounts.find((a) => a.isReferrer) || accounts[0];
+
+  if (!activeReferrer) {
+    return null;
+  }
 
   // Live sync with CRM: ONLY active ("living") referred members
   const activeInvitees = accounts.filter(
@@ -23,7 +27,7 @@ function PartnerPortalContent() {
   const monthlyScheduledRevenue = activeInvitees.length * 200;
 
   const refCode = activeReferrer.referralCode || `ref-${activeReferrer.crmCode.toLowerCase()}`;
-  const inviteUrl = `https://site-1120.vercel.app/?ref=${refCode}`;
+  const inviteUrl = `https://aiueotv.vercel.app/?ref=${refCode}`;
 
   const handleCopy = () => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -65,7 +69,7 @@ function PartnerPortalContent() {
           }}
         >
           <div style={{ fontWeight: 800, fontSize: "15.5px", color: "#111827" }}>
-            アイウエオTV 紹介者ポータル
+            AIueo TV 紹介者ポータル
           </div>
           <Link
             href="/"

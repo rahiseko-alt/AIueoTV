@@ -21,13 +21,32 @@ const ROLE_LABELS: Record<RequiredRole, string> = {
 };
 
 export function RoleGuard({ requiredRole, theme = "dark", nextPath, children }: RoleGuardProps) {
-  const { currentUser } = usePlatform();
+  const { currentUser, isAuthLoading } = usePlatform();
 
   if (hasRole(currentUser, requiredRole)) {
     return <>{children}</>;
   }
 
   const isLight = theme === "light";
+
+  if (isAuthLoading) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          backgroundColor: isLight ? "#f8fafc" : "#141414",
+          color: isLight ? "#475569" : "#bebebb",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontSize: "14px",
+          fontWeight: 700,
+        }}
+      >
+        読み込み中...
+      </div>
+    );
+  }
 
   return (
     <div

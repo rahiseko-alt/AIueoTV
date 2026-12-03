@@ -40,6 +40,7 @@ interface PlatformContextValue {
   // Unified CRM & RBAC accounts
   accounts: UserAccount[];
   currentUser: UserAccount | null;
+  isAuthLoading: boolean;
   loginAs: (userId: string) => void;
   loginByEmail: (email: string) => UserAccount | null;
   signUpWithEmail: (
@@ -78,8 +79,9 @@ interface PlatformContextValue {
 const PlatformContext = createContext<PlatformContextValue | null>(null);
 
 export function PlatformProvider({ children }: { children: React.ReactNode }) {
-  const [accounts, setAccounts] = useState<UserAccount[]>(INITIAL_ACCOUNTS);
-  const [currentUserId, setCurrentUserId] = useState<string | null>("usr-admin-01");
+  const [accounts, setAccounts] = useState<UserAccount[]>([]);
+  const [currentUserId, setCurrentUserId] = useState<string | null>(null);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [programs, setPrograms] = useState<ProgramItem[]>(INITIAL_PROGRAMS);
   const [players] = useState<PlayerProfile[]>(INITIAL_PLAYERS);
   const [currentPlayerId, setCurrentPlayerId] = useState<string>(INITIAL_PLAYERS[0].id);
@@ -136,25 +138,17 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
 
   // Restore persisted session, Supabase auth/CRM accounts & cloud programs on mount
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(STORAGE_USER_KEY);
-      if (saved === "__LOGGED_OUT__") {
-        setCurrentUserId(null);
-      } else if (saved) {
-        setCurrentUserId(saved);
-      }
-    } catch {
-      // Ignore storage access errors
-    }
-
     fetch("/api/crm/accounts", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then((data: { accounts?: UserAccount[] } | null) => {
-        if (data?.accounts && data.accounts.length > 0) {
+      .then((data: { accounts?: UserAccount[]; source?: string } | null) => {
+        if (data?.source === "supabase") {
+          const dbAccounts = data.accounts || [];
           setAccounts((prev) => {
-            const dbIds = new Set(data.accounts!.map((a) => a.id));
-            return [...data.accounts!, ...prev.filter((a) => !dbIds.has(a.id))];
+            const dbIds = new Set(dbAccounts.map((a) => a.id));
+            return [...dbAccounts, ...prev.filter((a) => isUuid(a.id) && !dbIds.has(a.id))];
           });
+        } else if (data?.source === "mock") {
+          setAccounts(INITIAL_ACCOUNTS);
         }
       })
       .catch(() => {});
@@ -174,17 +168,38 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       });
 
     const supabase = getSupabaseBrowserClient();
-    if (!supabase) return;
-
-    supabase.auth.getSession().then(({ data }) => {
-      if (data.session?.access_token) {
-        void bootstrapSupabaseUser(data.session.access_token);
+    if (!supabase) {
+      try {
+        const saved = window.localStorage.getItem(STORAGE_USER_KEY);
+        if (saved === "__LOGGED_OUT__") {
+          setCurrentUserId(null);
+        } else if (saved) {
+          setCurrentUserId(saved);
+        }
+      } catch {
+        // Ignore storage access errors
       }
-    });
+      setIsAuthLoading(false);
+      return;
+    }
+
+    supabase.auth
+      .getSession()
+      .then(async ({ data }) => {
+        if (data.session?.access_token) {
+          await bootstrapSupabaseUser(data.session.access_token);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        setIsAuthLoading(false);
+      });
 
     const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
       if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED") && session?.access_token) {
         void bootstrapSupabaseUser(session.access_token);
+      } else if (event === "SIGNED_OUT") {
+        setCurrentUserId(null);
       }
     });
 
@@ -482,6 +497,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     () => ({
       accounts,
       currentUser,
+      isAuthLoading,
       loginAs,
       loginByEmail,
       signUpWithEmail,
@@ -500,7 +516,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       deleteProgram,
       addComment,
     }),
-    [accounts, currentUser, programs, players, currentPlayer, referralRecords, viewerWatchMap]
+    [accounts, currentUser, isAuthLoading, programs, players, currentPlayer, referralRecords, viewerWatchMap]
   );
 
   return <PlatformContext.Provider value={value}>{children}</PlatformContext.Provider>;
