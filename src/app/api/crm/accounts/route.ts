@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 import {
   appStatusToDb,
+  getCurrentBillingMonthJst,
   isUuid,
   mapProfileRowToUserAccount,
   ProfileRow,
@@ -29,7 +30,26 @@ export async function GET() {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
-  const accounts = ((data || []) as ProfileRow[]).map(mapProfileRowToUserAccount);
+  const billingMonth = getCurrentBillingMonthJst();
+  const { data: watchRows } = await supabase
+    .from("watch_logs")
+    .select("viewer_id, watched_seconds")
+    .eq("billing_month", billingMonth);
+
+  const watchSecondsByViewer = new Map<string, number>();
+  for (const w of watchRows || []) {
+    watchSecondsByViewer.set(
+      w.viewer_id,
+      (watchSecondsByViewer.get(w.viewer_id) || 0) + (w.watched_seconds || 0)
+    );
+  }
+
+  const accounts = ((data || []) as ProfileRow[]).map((row) => {
+    const account = mapProfileRowToUserAccount(row);
+    const totalSec = watchSecondsByViewer.get(row.id) || 0;
+    account.monthlyWatchMinutes = Math.round(totalSec / 60);
+    return account;
+  });
   return NextResponse.json(
     { accounts, source: "supabase" },
     { headers: { "Cache-Control": "no-store" } }

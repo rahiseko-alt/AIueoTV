@@ -7,19 +7,24 @@ import { uploadPresigned } from "@vercel/blob/client";
 import { Upload, CheckCircle2, ArrowLeft, Film, Trash2 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
+import { INITIAL_PROGRAMS } from "@/data/platformData";
+import { isUuid } from "@/lib/supabase/mappers";
 
-function formatSecondsToTimestamp(totalSec: number): { timestamp: string; minutes: number } {
+const INITIAL_PROGRAM_IDS = new Set(INITIAL_PROGRAMS.map((p) => p.id));
+
+function formatSecondsToTimestamp(totalSec: number): { timestamp: string; minutes: number; seconds: number } {
   const sec = Math.max(1, Math.round(totalSec));
   const mins = Math.floor(sec / 60);
   const remSec = sec % 60;
   return {
     timestamp: `${String(mins).padStart(2, "0")}:${String(remSec).padStart(2, "0")}`,
     minutes: Math.max(1, Math.round(sec / 60)),
+    seconds: sec,
   };
 }
 
 function PlayerStudioContent() {
-  const { programs, players, currentPlayer, setCurrentPlayerId, registerProgram, deleteProgram } = usePlatform();
+  const { programs, players, currentPlayer, currentUser, setCurrentPlayerId, registerProgram, deleteProgram } = usePlatform();
 
   const [newTitle, setNewTitle] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -27,6 +32,7 @@ function PlayerStudioContent() {
   const [thumbnailBlob, setThumbnailBlob] = useState<Blob | null>(null);
   const [autoDurationTimestamp, setAutoDurationTimestamp] = useState<string | null>(null);
   const [autoDurationMinutes, setAutoDurationMinutes] = useState<number>(0);
+  const [autoDurationSeconds, setAutoDurationSeconds] = useState<number>(0);
   const [isReadingMeta, setIsReadingMeta] = useState<boolean>(false);
   const [isUploading, setIsUploading] = useState<boolean>(false);
   const [uploadPercent, setUploadPercent] = useState<number>(0);
@@ -35,7 +41,15 @@ function PlayerStudioContent() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const myPrograms = programs.filter((p) => p.playerId === currentPlayer.id);
+  const isRealUser = Boolean(currentUser && isUuid(currentUser.id));
+  const activePlayerName = isRealUser ? currentUser!.name : currentPlayer.name;
+  const myPrograms = isRealUser
+    ? programs.filter(
+        (p) =>
+          p.playerId === currentUser!.id ||
+          (currentUser!.isAdmin && !INITIAL_PROGRAM_IDS.has(p.id))
+      )
+    : programs.filter((p) => p.playerId === currentPlayer.id);
   const myTotalWatchMinutes = myPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
 
   const handleVideoFileChange = (file: File | undefined) => {
@@ -54,9 +68,10 @@ function PlayerStudioContent() {
 
     tempVideo.onloadedmetadata = () => {
       const dur = Number.isFinite(tempVideo.duration) && tempVideo.duration > 0 ? tempVideo.duration : 120;
-      const { timestamp, minutes } = formatSecondsToTimestamp(dur);
+      const { timestamp, minutes, seconds } = formatSecondsToTimestamp(dur);
       setAutoDurationTimestamp(timestamp);
       setAutoDurationMinutes(minutes);
+      setAutoDurationSeconds(seconds);
       tempVideo.currentTime = Math.min(1, dur * 0.1);
     };
 
@@ -89,6 +104,7 @@ function PlayerStudioContent() {
     tempVideo.onerror = () => {
       setAutoDurationTimestamp("01:00");
       setAutoDurationMinutes(1);
+      setAutoDurationSeconds(60);
       setIsReadingMeta(false);
       URL.revokeObjectURL(objectUrl);
     };
@@ -100,6 +116,7 @@ function PlayerStudioContent() {
     setThumbnailBlob(null);
     setAutoDurationTimestamp(null);
     setAutoDurationMinutes(0);
+    setAutoDurationSeconds(0);
     setUploadPercent(0);
     setUploadError(null);
     if (fileInputRef.current) {
@@ -179,10 +196,11 @@ function PlayerStudioContent() {
         }
       }
 
-      const created = registerProgram({
+      const created = await registerProgram({
         title: newTitle.trim(),
-        subtitle: currentPlayer.name,
+        subtitle: activePlayerName,
         durationMinutes: autoDurationMinutes || 1,
+        durationSeconds: autoDurationSeconds || 60,
         durationTimestamp: autoDurationTimestamp || "01:00",
         videoUrl: initData.embedUrl,
         thumbnailUrl: finalThumbUrl,
@@ -272,27 +290,29 @@ function PlayerStudioContent() {
               minWidth: 0,
             }}
           >
-            <select
-              value={currentPlayer.id}
-              onChange={(e) => setCurrentPlayerId(e.target.value)}
-              aria-label="アカウント"
-              style={{
-                backgroundColor: "#1c1c1c",
-                color: "#feea3b",
-                border: "1px solid #323232",
-                padding: "5px 8px",
-                fontSize: "12.5px",
-                fontWeight: 700,
-                maxWidth: "180px",
-                minWidth: 0,
-              }}
-            >
-              {players.map((pl) => (
-                <option key={pl.id} value={pl.id}>
-                  {pl.name}
-                </option>
-              ))}
-            </select>
+            {!isRealUser && (
+              <select
+                value={currentPlayer.id}
+                onChange={(e) => setCurrentPlayerId(e.target.value)}
+                aria-label="アカウント"
+                style={{
+                  backgroundColor: "#1c1c1c",
+                  color: "#feea3b",
+                  border: "1px solid #323232",
+                  padding: "5px 8px",
+                  fontSize: "12.5px",
+                  fontWeight: 700,
+                  maxWidth: "180px",
+                  minWidth: 0,
+                }}
+              >
+                {players.map((pl) => (
+                  <option key={pl.id} value={pl.id}>
+                    {pl.name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <Link
               href="/"
@@ -473,7 +493,7 @@ function PlayerStudioContent() {
               }}
             >
               <h2 style={{ fontSize: "1rem", fontWeight: 800, color: "#feea3b" }}>
-                {currentPlayer.name}
+                {activePlayerName}
               </h2>
               <div style={{ fontSize: "1.05rem", fontWeight: 900, whiteSpace: "nowrap" }}>
                 {myTotalWatchMinutes.toLocaleString()} 分

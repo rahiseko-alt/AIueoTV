@@ -112,7 +112,7 @@ function OperatorCrmContent() {
       .filter((a) => a.isPlayer)
       .map((pl) => {
         const plPrograms = programs.filter(
-          (p) => p.playerId === pl.playerProfileId || p.playerName === pl.name
+          (p) => p.playerId === pl.id || p.playerId === pl.playerProfileId || p.playerName === pl.name
         );
         const watchMins = plPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
         const shareRatio = watchMins / totalPlatformWatchMinutes;

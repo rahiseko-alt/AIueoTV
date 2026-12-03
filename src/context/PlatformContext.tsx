@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState, useMemo, useEffect } from "react";
+import React, { createContext, useContext, useState, useMemo, useEffect, useCallback, useRef } from "react";
 import {
   INITIAL_PROGRAMS,
   INITIAL_PLAYERS,
@@ -15,13 +15,22 @@ import {
   SubscriptionStatus,
 } from "@/lib/rbac";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { isUuid } from "@/lib/supabase/mappers";
 
 const STORAGE_USER_KEY = "aiueo_tv_current_user_id";
+
+export interface ProgramCommentItem {
+  id: string | number;
+  body: string;
+  created_at: string;
+  authorName: string;
+}
 
 interface RegisterProgramInput {
   title: string;
   subtitle: string;
   durationMinutes: number;
+  durationSeconds?: number;
   durationTimestamp: string;
   videoUrl?: string;
   thumbnailUrl?: string;
@@ -61,9 +70,9 @@ interface PlatformContextValue {
   referralRecords: ReferralRecord[];
   viewerWatchMap: Record<string, number>;
   addWatchMinutes: (programId: string, mins: number) => void;
-  registerProgram: (prog: RegisterProgramInput) => ProgramItem;
+  registerProgram: (prog: RegisterProgramInput) => Promise<ProgramItem>;
   deleteProgram: (programId: string) => void;
-  addComment: (programId: string, text: string) => void;
+  addComment: (programId: string, text: string) => Promise<ProgramCommentItem | null>;
 }
 
 const PlatformContext = createContext<PlatformContextValue | null>(null);
@@ -82,6 +91,10 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     "prog-04": 10,
     "prog-05": 0,
   });
+  const currentUserIdRef = useRef<string | null>(currentUserId);
+  useEffect(() => {
+    currentUserIdRef.current = currentUserId;
+  }, [currentUserId]);
 
   const upsertAccountInState = (account: UserAccount) => {
     setAccounts((prev) => [account, ...prev.filter((a) => a.id !== account.id)]);
@@ -317,7 +330,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => {});
   };
 
-  const addWatchMinutes = (programId: string, mins: number) => {
+  const addWatchMinutes = useCallback((programId: string, mins: number) => {
+    const activeUserId = currentUserIdRef.current;
     setViewerWatchMap((prev) => ({
       ...prev,
       [programId]: (prev[programId] || 0) + mins,
@@ -327,40 +341,56 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         p.id === programId ? { ...p, totalWatchMinutes: p.totalWatchMinutes + mins } : p
       )
     );
-    if (currentUserId) {
+    if (activeUserId) {
       setAccounts((prev) =>
         prev.map((acc) =>
-          acc.id === currentUserId
+          acc.id === activeUserId
             ? { ...acc, monthlyWatchMinutes: acc.monthlyWatchMinutes + mins }
             : acc
         )
       );
     }
-  };
+    fetch("/api/watch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        programId,
+        viewerId: activeUserId,
+        watchedSeconds: Math.max(1, Math.round(mins * 60)),
+      }),
+    }).catch(() => {});
+  }, []);
 
-  const registerProgram: PlatformContextValue["registerProgram"] = (input) => {
+  const registerProgram: PlatformContextValue["registerProgram"] = async (input) => {
     const newId = `prog-${Date.now()}`;
     const thumb =
       input.thumbnailUrl ||
       "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85";
-    const ownerName = currentUser?.isPlayer ? currentUser.name : currentPlayer.name;
-    const ownerId = currentUser?.playerProfileId || currentPlayer.id;
+    const isRealUser = Boolean(currentUser && isUuid(currentUser.id));
+    const ownerName = isRealUser
+      ? currentUser!.name
+      : currentUser?.isPlayer
+        ? currentUser.name
+        : currentPlayer.name;
+    const ownerId = isRealUser
+      ? currentUser!.id
+      : currentUser?.playerProfileId || currentPlayer.id;
 
-    const newProg: ProgramItem = {
+    const fallbackProg: ProgramItem = {
       id: newId,
       title: input.title,
       englishLogoTitle: input.title.slice(0, 18).toUpperCase(),
-      subtitle: input.subtitle,
+      subtitle: input.subtitle || ownerName,
       playerId: ownerId,
       playerName: ownerName,
-      playerRole: currentPlayer.roleTitle,
+      playerRole: isRealUser ? "プレイヤー" : currentPlayer.roleTitle,
       category: "バラエティ・企画",
       durationMinutes: input.durationMinutes,
       durationTimestamp: input.durationTimestamp,
       seasonsCount: "1 season",
-      previewHook: input.subtitle,
+      previewHook: input.subtitle || ownerName,
       completionRate: 95,
-      totalWatchMinutes: 1,
+      totalWatchMinutes: 0,
       thumbnailUrl: thumb,
       posterUrl: thumb,
       heroBannerUrl: thumb,
@@ -374,17 +404,32 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       isNewChallenger: true,
       hasNewEpisodeBadge: true,
     };
-    setPrograms((prev) => [newProg, ...prev]);
-    setViewerWatchMap((prev) => ({ ...prev, [newId]: 1 }));
 
-    // Persist to Vercel Blob catalog so all devices see the uploaded program
-    fetch("/api/programs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newProg),
-    }).catch(() => {});
+    try {
+      const res = await fetch("/api/programs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...fallbackProg,
+          durationSeconds:
+            input.durationSeconds || Math.max(1, Math.round((input.durationMinutes || 1) * 60)),
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { program?: ProgramItem };
+        if (data.program) {
+          setPrograms((prev) => [data.program!, ...prev.filter((p) => p.id !== data.program!.id)]);
+          setViewerWatchMap((prev) => ({ ...prev, [data.program!.id]: 0 }));
+          return data.program;
+        }
+      }
+    } catch {
+      // Fallback to local state if network fails
+    }
 
-    return newProg;
+    setPrograms((prev) => [fallbackProg, ...prev]);
+    setViewerWatchMap((prev) => ({ ...prev, [newId]: 0 }));
+    return fallbackProg;
   };
 
   const deleteProgram = (programId: string) => {
@@ -394,7 +439,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => {});
   };
 
-  const addComment = (programId: string, text: string) => {
+  const addComment: PlatformContextValue["addComment"] = async (programId, text) => {
     setPrograms((prev) =>
       prev.map((p) =>
         p.id === programId
@@ -402,15 +447,35 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
           : p
       )
     );
-    fetch("/api/comments", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        programId,
-        userId: currentUserId,
-        body: text,
-      }),
-    }).catch(() => {});
+    const optimistic: ProgramCommentItem = {
+      id: `local-${Date.now()}`,
+      body: text,
+      created_at: new Date().toISOString(),
+      authorName: currentUser?.name || "ゲスト",
+    };
+    try {
+      const res = await fetch("/api/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          programId,
+          userId: currentUserIdRef.current,
+          body: text,
+        }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          persisted?: boolean;
+          comment?: ProgramCommentItem;
+        };
+        if (data.persisted && data.comment) {
+          return data.comment;
+        }
+      }
+    } catch {
+      // Ignore network failure and keep optimistic item
+    }
+    return optimistic;
   };
 
   const value = useMemo(

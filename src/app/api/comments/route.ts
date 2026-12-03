@@ -27,8 +27,27 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
+  const rows = data || [];
+  const userIds = Array.from(new Set(rows.map((c) => c.user_id).filter(Boolean)));
+  const nameByUserId = new Map<string, string>();
+
+  if (userIds.length > 0) {
+    const { data: profiles } = await supabase
+      .from("profiles")
+      .select("id, display_name")
+      .in("id", userIds);
+    for (const p of profiles || []) {
+      nameByUserId.set(p.id, p.display_name || "視聴者");
+    }
+  }
+
+  const comments = rows.map((c) => ({
+    ...c,
+    authorName: nameByUserId.get(c.user_id) || "視聴者",
+  }));
+
   return NextResponse.json(
-    { comments: data || [] },
+    { comments },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
@@ -69,7 +88,18 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    return NextResponse.json({ persisted: true, comment: data });
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("display_name")
+      .eq("id", body.userId)
+      .maybeSingle();
+
+    const authorName = profile?.display_name || "視聴者";
+
+    return NextResponse.json({
+      persisted: true,
+      comment: { ...data, authorName },
+    });
   } catch (error) {
     return NextResponse.json(
       { error: (error as Error).message },

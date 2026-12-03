@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import { Search, X } from "lucide-react";
-import { usePlatform } from "@/context/PlatformContext";
+import { usePlatform, ProgramCommentItem } from "@/context/PlatformContext";
 import { ProgramItem } from "@/data/platformData";
+import { isUuid } from "@/lib/supabase/mappers";
 
 const POPULAR_SEARCH_KEYWORDS = [
   "24時間テレビ",
@@ -29,8 +30,43 @@ export default function DropoutStyleBrowsePage() {
   const [searchSort, setSearchSort] = useState<"relevance" | "newest" | "watchtime">("relevance");
   const [activeVideoProgram, setActiveVideoProgram] = useState<ProgramItem | null>(null);
   const [commentText, setCommentText] = useState("");
+  const [programComments, setProgramComments] = useState<ProgramCommentItem[]>([]);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [row1Offset, setRow1Offset] = useState(0);
+
+  const activeProgramId = activeVideoProgram?.id || null;
+
+  useEffect(() => {
+    setProgramComments([]);
+    if (!activeProgramId) return;
+
+    const initialTimer = window.setTimeout(() => {
+      addWatchMinutes(activeProgramId, 1);
+    }, 10000);
+    const intervalId = window.setInterval(() => {
+      addWatchMinutes(activeProgramId, 1);
+    }, 60000);
+
+    let cancelled = false;
+    if (isUuid(activeProgramId)) {
+      fetch(`/api/comments?programId=${encodeURIComponent(activeProgramId)}`, {
+        cache: "no-store",
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { comments?: ProgramCommentItem[] } | null) => {
+          if (!cancelled && data?.comments) {
+            setProgramComments(data.comments);
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(intervalId);
+    };
+  }, [activeProgramId, addWatchMinutes]);
 
   const heroProgram = programs[heroIndex % programs.length] || programs[0];
   const isSearching = searchQuery.trim().length > 0;
@@ -94,11 +130,10 @@ export default function DropoutStyleBrowsePage() {
 
   const handleOpenPlayer = (prog: ProgramItem) => {
     setActiveVideoProgram(prog);
-    addWatchMinutes(prog.id, 5);
   };
 
   const handleShare = (prog: ProgramItem) => {
-    const url = `${typeof window !== "undefined" ? window.location.origin : "https://site-1120.vercel.app"}/?show=${prog.id}&ref=member`;
+    const url = `${typeof window !== "undefined" ? window.location.origin : "https://aiueotv.vercel.app"}/?show=${prog.id}&ref=member`;
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       navigator.clipboard.writeText(url).catch(() => {});
     }
@@ -106,11 +141,15 @@ export default function DropoutStyleBrowsePage() {
     setTimeout(() => setShareMsg(null), 3500);
   };
 
-  const handleCommentSubmit = (e: React.FormEvent) => {
+  const handleCommentSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!activeVideoProgram || !commentText.trim()) return;
-    addComment(activeVideoProgram.id, commentText.trim());
+    const text = commentText.trim();
+    if (!activeVideoProgram || !text) return;
     setCommentText("");
+    const created = await addComment(activeVideoProgram.id, text);
+    if (created) {
+      setProgramComments((prev) => [created, ...prev]);
+    }
   };
 
   return (
@@ -444,6 +483,37 @@ export default function DropoutStyleBrowsePage() {
                   送信
                 </button>
               </form>
+
+              {programComments.length > 0 && (
+                <div
+                  style={{
+                    marginTop: "12px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: "6px",
+                    maxHeight: "180px",
+                    overflowY: "auto",
+                  }}
+                >
+                  {programComments.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        padding: "7px 10px",
+                        backgroundColor: "#141414",
+                        border: "1px solid #262626",
+                        fontSize: "13px",
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <span style={{ color: "#feea3b", fontWeight: 700, marginRight: "8px" }}>
+                        {c.authorName}
+                      </span>
+                      <span style={{ color: "#f3f4f6" }}>{c.body}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         </div>

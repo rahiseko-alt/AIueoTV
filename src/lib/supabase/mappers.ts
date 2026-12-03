@@ -1,4 +1,5 @@
 import type { SubscriptionStatus, UserAccount } from "@/lib/rbac";
+import type { ProgramItem } from "@/data/platformData";
 
 export interface ProfileRow {
   id: string;
@@ -12,6 +13,68 @@ export interface ProfileRow {
   subscription_status: string;
   bank_status: string;
   joined_at: string;
+}
+
+export interface ProgramRow {
+  id: string;
+  player_id: string;
+  title: string;
+  video_url: string;
+  thumbnail_url: string | null;
+  duration_seconds: number;
+  is_published: boolean;
+  created_at: string;
+}
+
+const DEFAULT_THUMB_URL =
+  "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85";
+
+export function getCurrentBillingMonthJst(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+  })
+    .format(new Date())
+    .slice(0, 7);
+}
+
+export function mapProgramRowToProgramItem(
+  row: ProgramRow,
+  playerName: string,
+  totalWatchMinutes = 0
+): ProgramItem {
+  const sec = Math.max(1, Math.round(row.duration_seconds || 60));
+  const mins = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  const thumb = row.thumbnail_url || DEFAULT_THUMB_URL;
+
+  return {
+    id: row.id,
+    title: row.title,
+    englishLogoTitle: row.title.slice(0, 18).toUpperCase(),
+    subtitle: playerName,
+    playerId: row.player_id,
+    playerName,
+    playerRole: "プレイヤー",
+    category: "バラエティ・企画",
+    durationMinutes: Math.max(1, Math.round(sec / 60)),
+    durationTimestamp: `${String(mins).padStart(2, "0")}:${String(remSec).padStart(2, "0")}`,
+    seasonsCount: "1 season",
+    previewHook: playerName,
+    completionRate: 95,
+    totalWatchMinutes,
+    thumbnailUrl: thumb,
+    posterUrl: thumb,
+    heroBannerUrl: thumb,
+    videoUrl: row.video_url,
+    gradientBg: "linear-gradient(135deg, #141414 0%, #262626 100%)",
+    accentColor: "#feea3b",
+    tags: ["New"],
+    danmuSamples: [],
+    isNewChallenger: true,
+    hasNewEpisodeBadge: true,
+  };
 }
 
 const UUID_REGEX =
