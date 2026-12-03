@@ -32,7 +32,7 @@ export interface ProgramItem {
   accentColor: string;
   tags: string[];
   danmuSamples: string[];
-  isNewChallenger?: boolean;
+  isNewRelease?: boolean;
   hasNewEpisodeBadge?: boolean;
 }
 
@@ -60,7 +60,7 @@ export const INITIAL_PLAYERS: PlayerProfile[] = [
     avatarColor: "#feea3b",
     bio: "下北沢で観客15人のコントライブを続ける31歳。テレビには出られない尖った企画コントを週2本配信中。",
     followerCount: 142,
-    joinedStep: "第1期チャレンジャー",
+    joinedStep: "第1期プレイヤー",
   },
   {
     id: "pl-02",
@@ -70,7 +70,7 @@ export const INITIAL_PLAYERS: PlayerProfile[] = [
     avatarColor: "#38BDF8",
     bio: "まだ何者でもない若者たちのリアルな夜を取材するドキュメンタリー＆独り語り番組。",
     followerCount: 89,
-    joinedStep: "第1期チャレンジャー",
+    joinedStep: "第1期プレイヤー",
   },
   {
     id: "pl-03",
@@ -80,7 +80,7 @@ export const INITIAL_PLAYERS: PlayerProfile[] = [
     avatarColor: "#F59E0B",
     bio: "昼は東大阪の旋盤工、夜はガレージロック。工場の音をサンプリングした楽曲制作の裏側を番組化。",
     followerCount: 215,
-    joinedStep: "第1期チャレンジャー",
+    joinedStep: "第1期プレイヤー",
   },
   {
     id: "pl-04",
@@ -90,7 +90,7 @@ export const INITIAL_PLAYERS: PlayerProfile[] = [
     avatarColor: "#10B981",
     bio: "原価150円で居酒屋超えの一品を作る実験料理バラエティ。失敗も含めてノーカットで公開。",
     followerCount: 64,
-    joinedStep: "今月参加チャレンジャー",
+    joinedStep: "今月参加プレイヤー",
   },
   {
     id: "pl-05",
@@ -100,7 +100,7 @@ export const INITIAL_PLAYERS: PlayerProfile[] = [
     avatarColor: "#A855F7",
     bio: "タネ明かしなし、CGなし。居酒屋のカウンターだけで人を驚かせる超至近距離ストリートマジック番組。",
     followerCount: 118,
-    joinedStep: "第1期チャレンジャー",
+    joinedStep: "第1期プレイヤー",
   },
 ];
 
@@ -132,7 +132,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
       "これで月額1000円の元とれた",
       "紹介リンクで友達3人呼んできた！",
     ],
-    isNewChallenger: true,
+    isNewRelease: true,
     hasNewEpisodeBadge: true,
   },
   {
@@ -161,7 +161,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
       "声が良すぎる、深夜2時に刺さる",
       "無名の人たちの熱量がリアル",
     ],
-    isNewChallenger: true,
+    isNewRelease: true,
     hasNewEpisodeBadge: true,
   },
   {
@@ -190,7 +190,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
       "工場の音が楽器になる瞬間鳥肌！！",
       "サビの疾走感えぐい",
     ],
-    isNewChallenger: true,
+    isNewRelease: true,
     hasNewEpisodeBadge: false,
   },
   {
@@ -219,7 +219,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
       "本当に美味そうで夜中に飯テロされた",
       "ハルカちゃん喋りのテンポ最高！",
     ],
-    isNewChallenger: false,
+    isNewRelease: false,
     hasNewEpisodeBadge: true,
   },
   {
@@ -248,7 +248,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
       "3回巻き戻したけど全く分からん！？",
       "これ30秒プレビューだけで友達釣れるぞ",
     ],
-    isNewChallenger: true,
+    isNewRelease: true,
     hasNewEpisodeBadge: true,
   },
   {
@@ -277,7 +277,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
       "3本目のオチが天才すぎる",
       "毎週これのために契約してる",
     ],
-    isNewChallenger: true,
+    isNewRelease: true,
     hasNewEpisodeBadge: false,
   },
   {
@@ -305,7 +305,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     danmuSamples: [
       "鏡を見た瞬間のリアクション最高www",
     ],
-    isNewChallenger: true,
+    isNewRelease: true,
     hasNewEpisodeBadge: true,
   },
   {
@@ -333,7 +333,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     danmuSamples: [
       "ルールに気づいた瞬間の鳥肌やばい",
     ],
-    isNewChallenger: false,
+    isNewRelease: false,
     hasNewEpisodeBadge: true,
   },
 ];

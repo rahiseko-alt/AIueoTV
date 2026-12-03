@@ -72,7 +72,7 @@ export function mapProgramRowToProgramItem(
     accentColor: "#feea3b",
     tags: ["New"],
     danmuSamples: [],
-    isNewChallenger: true,
+    isNewRelease: true,
     hasNewEpisodeBadge: true,
   };
 }

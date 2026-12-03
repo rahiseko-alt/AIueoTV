@@ -123,7 +123,7 @@ export default function DropoutStyleBrowsePage() {
   }, [programs, row1Offset]);
 
   const trendingPosters = useMemo(() => programs.slice(0, 4), [programs]);
-  const challengerOriginals = useMemo(
+  const originalPrograms = useMemo(
     () => programs.slice(4, 8).concat(programs.slice(0, 2)).slice(0, 4),
     [programs]
   );
@@ -605,7 +605,7 @@ export default function DropoutStyleBrowsePage() {
                 >
                   <div className="dropout-thumb-16-9">
                     <img src={prog.thumbnailUrl} alt={prog.title} loading="lazy" />
-                    {prog.isNewChallenger && <span className="dropout-badge-new">New</span>}
+                    {prog.isNewRelease && <span className="dropout-badge-new">New</span>}
                     <span className="dropout-badge-lock">
                       <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
                         <path d="M10 5H9V3.5C9 1.84 7.66 0.5 6 0.5C4.34 0.5 3 1.84 3 3.5V5H2C1.17 5 0.5 5.67 0.5 6.5V12C0.5 12.83 1.17 13.5 2 13.5H10C10.83 13.5 11.5 12.83 11.5 12V6.5C11.5 5.67 10.83 5 10 5ZM4.5 3.5C4.5 2.67 5.17 2 6 2C6.83 2 7.5 2.67 7.5 3.5V5H4.5V3.5Z" />
@@ -832,7 +832,7 @@ export default function DropoutStyleBrowsePage() {
                     >
                       <div className="dropout-thumb-16-9">
                         <img src={prog.thumbnailUrl} alt={prog.title} loading="lazy" />
-                        {prog.isNewChallenger && <span className="dropout-badge-new">New</span>}
+                        {prog.isNewRelease && <span className="dropout-badge-new">New</span>}
                         <span className="dropout-badge-lock" title="月額1,000円見放題対象">
                           <svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor">
                             <path d="M10 5H9V3.5C9 1.84 7.66 0.5 6 0.5C4.34 0.5 3 1.84 3 3.5V5H2C1.17 5 0.5 5.67 0.5 6.5V12C0.5 12.83 1.17 13.5 2 13.5H10C10.83 13.5 11.5 12.83 11.5 12V6.5C11.5 5.67 10.83 5 10 5ZM4.5 3.5C4.5 2.67 5.17 2 6 2C6.83 2 7.5 2.67 7.5 3.5V5H4.5V3.5Z" />
@@ -934,15 +934,15 @@ export default function DropoutStyleBrowsePage() {
               </div>
             </section>
 
-            {/* ROW 3: Challenger Originals */}
+            {/* ROW 3: AIueo TV Originals */}
             <section className="dropout-row-section">
               <div className="dropout-row-header">
-                <h2 className="dropout-row-title">Challenger Originals</h2>
+                <h2 className="dropout-row-title">AIueo TV Originals</h2>
                 <span className="dropout-view-all">View all</span>
               </div>
 
               <div className="dropout-grid-16-9">
-                {challengerOriginals.map((prog) => (
+                {originalPrograms.map((prog) => (
                   <div
                     key={`orig-${prog.id}`}
                     className="dropout-card-16-9"

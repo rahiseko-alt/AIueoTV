@@ -416,7 +416,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       accentColor: "#feea3b",
       tags: ["New"],
       danmuSamples: [],
-      isNewChallenger: true,
+      isNewRelease: true,
       hasNewEpisodeBadge: true,
     };
 

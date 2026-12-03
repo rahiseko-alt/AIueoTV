@@ -3,7 +3,7 @@ import "./globals.css";
 import { PlatformProvider } from "@/context/PlatformContext";
 
 export const metadata: Metadata = {
-  title: "アイウエオTV | インディーズ番組・動画見放題",
+  title: "AIueo TV | 番組・動画見放題",
   description:
     "みんなで盛り上げて、みんなでチャンスを作る動画・番組配信サービス。月額1,000円で見放題。",
 };
