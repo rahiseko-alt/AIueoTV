@@ -14,6 +14,7 @@ import {
   UserAccount,
   SubscriptionStatus,
 } from "@/lib/rbac";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const STORAGE_USER_KEY = "aiueo_tv_current_user_id";
 
@@ -32,6 +33,23 @@ interface PlatformContextValue {
   currentUser: UserAccount | null;
   loginAs: (userId: string) => void;
   loginByEmail: (email: string) => UserAccount | null;
+  signUpWithEmail: (
+    email: string,
+    password: string,
+    displayName: string,
+    referralCode?: string
+  ) => Promise<{
+    account: UserAccount | null;
+    needsEmailConfirmation: boolean;
+    error?: string;
+  }>;
+  signInWithPassword: (
+    email: string,
+    password: string
+  ) => Promise<{
+    account: UserAccount | null;
+    error?: string;
+  }>;
   logout: () => void;
   toggleUserRole: (userId: string, role: "isPlayer" | "isReferrer" | "isAdmin") => void;
   setSubscriptionStatus: (userId: string, status: SubscriptionStatus) => void;
@@ -65,18 +83,68 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     "prog-05": 0,
   });
 
-  // Restore persisted session & cloud-uploaded programs on client mount
+  const upsertAccountInState = (account: UserAccount) => {
+    setAccounts((prev) => [account, ...prev.filter((a) => a.id !== account.id)]);
+  };
+
+  const bootstrapSupabaseUser = async (
+    accessToken: string,
+    options?: { referralCode?: string; displayName?: string }
+  ): Promise<UserAccount | null> => {
+    try {
+      const res = await fetch("/api/auth/bootstrap", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          referralCode: options?.referralCode,
+          displayName: options?.displayName,
+        }),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { account?: UserAccount };
+      if (data.account) {
+        upsertAccountInState(data.account);
+        setCurrentUserId(data.account.id);
+        try {
+          window.localStorage.setItem(STORAGE_USER_KEY, data.account.id);
+        } catch {
+          // Ignore
+        }
+        return data.account;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
+  // Restore persisted session, Supabase auth/CRM accounts & cloud programs on mount
   useEffect(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_USER_KEY);
       if (saved === "__LOGGED_OUT__") {
         setCurrentUserId(null);
-      } else if (saved && INITIAL_ACCOUNTS.some((a) => a.id === saved)) {
+      } else if (saved) {
         setCurrentUserId(saved);
       }
     } catch {
       // Ignore storage access errors
     }
+
+    fetch("/api/crm/accounts", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { accounts?: UserAccount[] } | null) => {
+        if (data?.accounts && data.accounts.length > 0) {
+          setAccounts((prev) => {
+            const dbIds = new Set(data.accounts!.map((a) => a.id));
+            return [...data.accounts!, ...prev.filter((a) => !dbIds.has(a.id))];
+          });
+        }
+      })
+      .catch(() => {});
 
     fetch("/api/programs", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
@@ -91,6 +159,25 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       .catch(() => {
         // Fallback to initial programs if offline
       });
+
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) return;
+
+    supabase.auth.getSession().then(({ data }) => {
+      if (data.session?.access_token) {
+        void bootstrapSupabaseUser(data.session.access_token);
+      }
+    });
+
+    const { data: authListener } = supabase.auth.onAuthStateChange((event, session) => {
+      if ((event === "SIGNED_IN" || event === "TOKEN_REFRESHED") && session?.access_token) {
+        void bootstrapSupabaseUser(session.access_token);
+      }
+    });
+
+    return () => {
+      authListener.subscription.unsubscribe();
+    };
   }, []);
 
   const currentUser = useMemo(
@@ -125,8 +212,64 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     return found;
   };
 
+  const signUpWithEmail: PlatformContextValue["signUpWithEmail"] = async (
+    email,
+    password,
+    displayName,
+    referralCode
+  ) => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      return { account: null, needsEmailConfirmation: false, error: "Supabase が未設定です" };
+    }
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        data: { display_name: displayName.trim() },
+      },
+    });
+    if (error) {
+      return { account: null, needsEmailConfirmation: false, error: error.message };
+    }
+    if (!data.session?.access_token) {
+      return { account: null, needsEmailConfirmation: true };
+    }
+    const account = await bootstrapSupabaseUser(data.session.access_token, {
+      referralCode,
+      displayName,
+    });
+    return { account, needsEmailConfirmation: false };
+  };
+
+  const signInWithPassword: PlatformContextValue["signInWithPassword"] = async (
+    email,
+    password
+  ) => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      return { account: null, error: "Supabase が未設定です" };
+    }
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+    if (error) {
+      return { account: null, error: error.message };
+    }
+    if (!data.session?.access_token) {
+      return { account: null, error: "ログインに失敗しました" };
+    }
+    const account = await bootstrapSupabaseUser(data.session.access_token);
+    return { account };
+  };
+
   const logout = () => {
     setCurrentUserId(null);
+    const supabase = getSupabaseBrowserClient();
+    if (supabase) {
+      void supabase.auth.signOut().catch(() => {});
+    }
     try {
       window.localStorage.setItem(STORAGE_USER_KEY, "__LOGGED_OUT__");
     } catch {
@@ -135,10 +278,12 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   };
 
   const toggleUserRole = (userId: string, role: "isPlayer" | "isReferrer" | "isAdmin") => {
+    let nextRoleVal: boolean | null = null;
     setAccounts((prev) =>
       prev.map((acc) => {
         if (acc.id !== userId) return acc;
         const nextVal = !acc[role];
+        nextRoleVal = nextVal;
         const nextReferralCode =
           role === "isReferrer" && nextVal && !acc.referralCode
             ? `ref-${acc.crmCode.toLowerCase()}`
@@ -150,12 +295,24 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         };
       })
     );
+    if (nextRoleVal !== null) {
+      fetch("/api/crm/accounts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, [role]: nextRoleVal }),
+      }).catch(() => {});
+    }
   };
 
   const setSubscriptionStatus = (userId: string, status: SubscriptionStatus) => {
     setAccounts((prev) =>
       prev.map((acc) => (acc.id === userId ? { ...acc, subscriptionStatus: status } : acc))
     );
+    fetch("/api/crm/accounts", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ userId, subscriptionStatus: status }),
+    }).catch(() => {});
   };
 
   const addWatchMinutes = (programId: string, mins: number) => {
@@ -243,6 +400,15 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
           : p
       )
     );
+    fetch("/api/comments", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        programId,
+        userId: currentUserId,
+        body: text,
+      }),
+    }).catch(() => {});
   };
 
   const value = useMemo(
@@ -251,6 +417,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       currentUser,
       loginAs,
       loginByEmail,
+      signUpWithEmail,
+      signInWithPassword,
       logout,
       toggleUserRole,
       setSubscriptionStatus,

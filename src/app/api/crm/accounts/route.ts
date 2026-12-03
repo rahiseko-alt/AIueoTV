@@ -1,0 +1,89 @@
+import { NextResponse } from "next/server";
+import { getSupabaseAdminClient } from "@/lib/supabase/server";
+import {
+  appStatusToDb,
+  isUuid,
+  mapProfileRowToUserAccount,
+  ProfileRow,
+} from "@/lib/supabase/mappers";
+import type { SubscriptionStatus } from "@/lib/rbac";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return NextResponse.json(
+      { accounts: [], source: "mock" },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("*")
+    .order("joined_at", { ascending: false });
+
+  if (error) {
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  const accounts = ((data || []) as ProfileRow[]).map(mapProfileRowToUserAccount);
+  return NextResponse.json(
+    { accounts, source: "supabase" },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+export async function PATCH(request: Request) {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return NextResponse.json({ updated: false, source: "mock" });
+  }
+
+  try {
+    const body = (await request.json()) as {
+      userId?: string;
+      isPlayer?: boolean;
+      isReferrer?: boolean;
+      isAdmin?: boolean;
+      subscriptionStatus?: SubscriptionStatus;
+    };
+
+    if (!isUuid(body.userId)) {
+      return NextResponse.json({ updated: false, reason: "non-uuid" });
+    }
+
+    const updates: Record<string, unknown> = {
+      updated_at: new Date().toISOString(),
+    };
+    if (typeof body.isPlayer === "boolean") updates.is_player = body.isPlayer;
+    if (typeof body.isReferrer === "boolean") updates.is_referrer = body.isReferrer;
+    if (typeof body.isAdmin === "boolean") updates.is_admin = body.isAdmin;
+    if (body.subscriptionStatus) {
+      updates.subscription_status = appStatusToDb(body.subscriptionStatus);
+    }
+
+    const { data, error } = await supabase
+      .from("profiles")
+      .update(updates)
+      .eq("id", body.userId)
+      .select("*")
+      .single();
+
+    if (error) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+
+    return NextResponse.json({
+      updated: true,
+      account: mapProfileRowToUserAccount(data as ProfileRow),
+    });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: 500 }
+    );
+  }
+}
