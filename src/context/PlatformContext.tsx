@@ -226,6 +226,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       email: email.trim(),
       password,
       options: {
+        emailRedirectTo:
+          typeof window !== "undefined" ? `${window.location.origin}/login` : undefined,
         data: { display_name: displayName.trim() },
       },
     });

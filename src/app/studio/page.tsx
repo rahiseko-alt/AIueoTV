@@ -246,7 +246,7 @@ function PlayerStudioContent() {
               className="dropout-logo"
               style={{ marginRight: 0, fontSize: "20px" }}
             >
-              :AIUEOTV
+              AIueo TV
             </Link>
             <span
               style={{

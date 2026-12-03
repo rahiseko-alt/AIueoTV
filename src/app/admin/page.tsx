@@ -197,7 +197,7 @@ function OperatorCrmContent() {
               CRM
             </div>
             <div>
-              <div style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>AIUEO CRM</div>
+              <div style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>AIueo TV CRM</div>
               <div style={{ fontSize: "11px", color: "#94a3b8" }}>運営・権限管理</div>
             </div>
           </div>
@@ -297,7 +297,7 @@ function OperatorCrmContent() {
             >
               CRM
             </span>
-            <span style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>AIUEO CRM</span>
+            <span style={{ fontSize: "14px", fontWeight: 800, color: "#ffffff" }}>AIueo TV CRM</span>
           </div>
 
           <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>

@@ -147,7 +147,7 @@ export default function DropoutStyleBrowsePage() {
                 setActiveVideoProgram(null);
               }}
             >
-              :AIUEOTV
+              AIueo TV
             </Link>
 
             <button
@@ -640,7 +640,7 @@ export default function DropoutStyleBrowsePage() {
                     marginBottom: "4px",
                   }}
                 >
-                  A <span style={{ color: "#feea3b", fontWeight: 900 }}>:AIUEOTV</span> ORIGINAL
+                  A <span style={{ color: "#feea3b", fontWeight: 900 }}>AIueo TV</span> ORIGINAL
                 </div>
 
                 <div
@@ -940,7 +940,7 @@ export default function DropoutStyleBrowsePage() {
           </div>
 
           <div style={{ color: "#7c7c7c" }}>
-            :AIUEOTV — Independent. Funny. Creator &amp; Referrer Powered.
+            AIueo TV — Independent. Funny. Creator &amp; Referrer Powered.
           </div>
         </div>
       </footer>

@@ -118,7 +118,7 @@ function LoginContent() {
           }}
         >
           <Link href="/" style={{ fontSize: "18px", fontWeight: 900, color: "#0f172a" }}>
-            :AIUEOTV
+            AIueo TV
           </Link>
           {currentUser && (
             <button
