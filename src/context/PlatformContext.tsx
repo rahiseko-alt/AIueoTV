@@ -44,6 +44,7 @@ interface PlatformContextValue {
   viewerWatchMap: Record<string, number>;
   addWatchMinutes: (programId: string, mins: number) => void;
   registerProgram: (prog: RegisterProgramInput) => ProgramItem;
+  deleteProgram: (programId: string) => void;
   addComment: (programId: string, text: string) => void;
 }
 
@@ -227,6 +228,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     return newProg;
   };
 
+  const deleteProgram = (programId: string) => {
+    setPrograms((prev) => prev.filter((p) => p.id !== programId));
+    fetch(`/api/programs?id=${encodeURIComponent(programId)}`, {
+      method: "DELETE",
+    }).catch(() => {});
+  };
+
   const addComment = (programId: string, text: string) => {
     setPrograms((prev) =>
       prev.map((p) =>
@@ -254,6 +262,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       viewerWatchMap,
       addWatchMinutes,
       registerProgram,
+      deleteProgram,
       addComment,
     }),
     [accounts, currentUser, programs, players, currentPlayer, referralRecords, viewerWatchMap]

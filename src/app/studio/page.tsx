@@ -19,7 +19,7 @@ function formatSecondsToTimestamp(totalSec: number): { timestamp: string; minute
 }
 
 function PlayerStudioContent() {
-  const { programs, players, currentPlayer, setCurrentPlayerId, registerProgram } = usePlatform();
+  const { programs, players, currentPlayer, setCurrentPlayerId, registerProgram, deleteProgram } = usePlatform();
 
   const [newTitle, setNewTitle] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -141,6 +141,8 @@ function PlayerStudioContent() {
       await new Promise<void>((resolve, reject) => {
         const upload = new tus.Upload(selectedFile, {
           endpoint: "https://video.bunnycdn.com/tusupload",
+          chunkSize: 5 * 1024 * 1024,
+          removeFingerprintOnSuccess: true,
           retryDelays: [0, 3000, 5000, 10000],
           headers: {
             AuthorizationSignature: initData.signature!,
@@ -539,6 +541,31 @@ function PlayerStudioContent() {
                       {prog.totalWatchMinutes.toLocaleString()}分
                     </div>
                   </div>
+
+                  <button
+                    type="button"
+                    aria-label={`${prog.title}を削除`}
+                    onClick={() => {
+                      if (window.confirm(`「${prog.title}」を削除しますか？`)) {
+                        deleteProgram(prog.id);
+                        setToast("削除しました");
+                        setTimeout(() => setToast(null), 3000);
+                      }
+                    }}
+                    style={{
+                      background: "transparent",
+                      border: "1px solid #323232",
+                      color: "#9ca3af",
+                      padding: "6px",
+                      cursor: "pointer",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Trash2 size={14} />
+                  </button>
                 </div>
               ))}
             </div>

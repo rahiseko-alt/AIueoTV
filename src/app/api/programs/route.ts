@@ -65,3 +65,33 @@ export async function POST(request: Request) {
     );
   }
 }
+
+export async function DELETE(request: Request) {
+  try {
+    const id = new URL(request.url).searchParams.get("id");
+    if (!id) {
+      return NextResponse.json({ error: "Missing program id" }, { status: 400 });
+    }
+
+    if (!hasBlobConfig()) {
+      return NextResponse.json({ deletedId: id, persisted: false });
+    }
+
+    const existing = await readStoredPrograms();
+    const updated = existing.filter((p) => p.id !== id);
+
+    await put(CATALOG_PATH, JSON.stringify(updated), {
+      access: "public",
+      contentType: "application/json",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+    });
+
+    return NextResponse.json({ deletedId: id, persisted: true });
+  } catch (error) {
+    return NextResponse.json(
+      { error: (error as Error).message },
+      { status: 500 }
+    );
+  }
+}
