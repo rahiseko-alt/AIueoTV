@@ -133,7 +133,41 @@ function OperatorCrmContent() {
   }, [accounts, programs, totalPlatformWatchMinutes, totalPlayerPool, referrerPayoutRows]);
 
   const handleCsvExport = () => {
-    setExportNotice("CSVを出力しました");
+    const escapeCell = (val: string | number) => {
+      const str = String(val ?? "").replace(/"/g, '""');
+      return `"${str}"`;
+    };
+    const header = ["CRMコード", "氏名", "メール", "契約状態", "流入経路", "紹介者", "当月視聴分", "入会日"];
+    const rows = filteredCustomers.map((c) => {
+      const inflow = c.referredByUserId ? "紹介経由" : "直接流入";
+      const refName = c.referredByUserId
+        ? accountById.get(c.referredByUserId)?.name || c.referredByUserId
+        : "-";
+      return [
+        c.crmCode,
+        c.name,
+        c.email,
+        c.subscriptionStatus,
+        inflow,
+        refName,
+        c.monthlyWatchMinutes,
+        c.joinedDate,
+      ]
+        .map(escapeCell)
+        .join(",");
+    });
+    const csv = "\uFEFF" + [header.map(escapeCell).join(","), ...rows].join("\r\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `aiueo-tv-crm-${new Date().toISOString().slice(0, 7)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+
+    setExportNotice(`CSV（${filteredCustomers.length}件）を出力しました`);
     setTimeout(() => setExportNotice(null), 2500);
   };
 

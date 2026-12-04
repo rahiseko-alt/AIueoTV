@@ -12,10 +12,15 @@ function LoginContent() {
   const searchParams = useSearchParams();
   const nextPath = searchParams.get("next") || "/";
   const refCode = searchParams.get("ref") || undefined;
+  const modeParam = searchParams.get("mode");
 
-  const { currentUser, signInWithPassword, signUpWithEmail, logout } =
+  const { currentUser, pendingReferralCode, signInWithPassword, signUpWithEmail, logout } =
     usePlatform();
-  const [mode, setMode] = useState<"login" | "signup">("login");
+  const effectiveRefCode = refCode || pendingReferralCode || undefined;
+
+  const [mode, setMode] = useState<"login" | "signup">(
+    refCode || modeParam === "signup" ? "signup" : "login"
+  );
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -50,7 +55,7 @@ function LoginContent() {
         }
         redirectByRole(res.account);
       } else {
-        const res = await signUpWithEmail(email, password, displayName, refCode);
+        const res = await signUpWithEmail(email, password, displayName, effectiveRefCode);
         if (res.error) {
           setErrorMsg(res.error);
           return;
@@ -125,6 +130,102 @@ function LoginContent() {
             </button>
           )}
         </div>
+
+        {currentUser && (
+          <div
+            style={{
+              marginBottom: "16px",
+              padding: "10px 12px",
+              borderRadius: "8px",
+              backgroundColor: "#f8fafc",
+              border: "1px solid #e2e8f0",
+            }}
+          >
+            <div style={{ fontSize: "12px", fontWeight: 700, color: "#475569", marginBottom: "8px" }}>
+              ログイン中：{currentUser.name}
+            </div>
+            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+              {(currentUser.isReferrer || currentUser.isAdmin) && (
+                <Link
+                  href="/partner"
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: "6px",
+                    backgroundColor: "#0f172a",
+                    color: "#ffffff",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                  }}
+                >
+                  招待QR (/partner)
+                </Link>
+              )}
+              {(currentUser.isPlayer || currentUser.isAdmin) && (
+                <Link
+                  href="/studio"
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid #cbd5e1",
+                    backgroundColor: "#ffffff",
+                    color: "#0f172a",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                  }}
+                >
+                  STUDIO
+                </Link>
+              )}
+              {currentUser.isAdmin && (
+                <Link
+                  href="/admin"
+                  style={{
+                    padding: "5px 10px",
+                    borderRadius: "6px",
+                    border: "1px solid #cbd5e1",
+                    backgroundColor: "#ffffff",
+                    color: "#0f172a",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                  }}
+                >
+                  管理CRM
+                </Link>
+              )}
+              <Link
+                href="/"
+                style={{
+                  padding: "5px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid #cbd5e1",
+                  backgroundColor: "#ffffff",
+                  color: "#475569",
+                  fontSize: "12px",
+                  fontWeight: 700,
+                }}
+              >
+                視聴トップ
+              </Link>
+            </div>
+          </div>
+        )}
+
+        {effectiveRefCode && !currentUser && (
+          <div
+            style={{
+              marginBottom: "14px",
+              padding: "8px 12px",
+              borderRadius: "8px",
+              backgroundColor: "#fefce8",
+              border: "1px solid #fde047",
+              color: "#713f12",
+              fontSize: "12px",
+              fontWeight: 700,
+            }}
+          >
+            紹介リンク適用中（コード: {effectiveRefCode}）
+          </div>
+        )}
 
         {/* Mode Switcher */}
         <div

@@ -18,6 +18,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { isUuid } from "@/lib/supabase/mappers";
 
 const STORAGE_USER_KEY = "aiueo_tv_current_user_id";
+const PENDING_REF_KEY = "aiueo_tv_pending_ref";
 
 export interface ProgramCommentItem {
   id: string | number;
@@ -41,6 +42,7 @@ interface PlatformContextValue {
   accounts: UserAccount[];
   currentUser: UserAccount | null;
   isAuthLoading: boolean;
+  pendingReferralCode: string | null;
   loginAs: (userId: string) => void;
   loginByEmail: (email: string) => UserAccount | null;
   signUpWithEmail: (
@@ -82,6 +84,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [accounts, setAccounts] = useState<UserAccount[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [pendingReferralCode, setPendingReferralCode] = useState<string | null>(null);
   const [programs, setPrograms] = useState<ProgramItem[]>(INITIAL_PROGRAMS);
   const [players] = useState<PlayerProfile[]>(INITIAL_PLAYERS);
   const [currentPlayerId, setCurrentPlayerId] = useState<string>(INITIAL_PLAYERS[0].id);
@@ -106,6 +109,14 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     accessToken: string,
     options?: { referralCode?: string; displayName?: string }
   ): Promise<UserAccount | null> => {
+    let storedRef = "";
+    try {
+      storedRef = window.localStorage.getItem(PENDING_REF_KEY)?.trim() || "";
+    } catch {
+      storedRef = "";
+    }
+    const effectiveRef = options?.referralCode?.trim() || storedRef || undefined;
+
     try {
       const res = await fetch("/api/auth/bootstrap", {
         method: "POST",
@@ -114,7 +125,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
           Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({
-          referralCode: options?.referralCode,
+          referralCode: effectiveRef,
           displayName: options?.displayName,
         }),
       });
@@ -125,6 +136,14 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         setCurrentUserId(data.account.id);
         try {
           window.localStorage.setItem(STORAGE_USER_KEY, data.account.id);
+          const ownCode = data.account.referralCode?.toLowerCase();
+          if (
+            data.account.referredByUserId ||
+            (effectiveRef && ownCode && effectiveRef.toLowerCase() === ownCode)
+          ) {
+            window.localStorage.removeItem(PENDING_REF_KEY);
+            setPendingReferralCode(null);
+          }
         } catch {
           // Ignore
         }
@@ -136,8 +155,23 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Restore persisted session, Supabase auth/CRM accounts & cloud programs on mount
+  // Restore persisted session, pending ?ref= code, Supabase auth/CRM accounts & cloud programs on mount
   useEffect(() => {
+    try {
+      const urlRef = new URLSearchParams(window.location.search).get("ref")?.trim();
+      if (urlRef) {
+        window.localStorage.setItem(PENDING_REF_KEY, urlRef);
+        setPendingReferralCode(urlRef);
+      } else {
+        const savedRef = window.localStorage.getItem(PENDING_REF_KEY)?.trim();
+        if (savedRef) {
+          setPendingReferralCode(savedRef);
+        }
+      }
+    } catch {
+      // Ignore storage/query access errors
+    }
+
     fetch("/api/crm/accounts", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { accounts?: UserAccount[]; source?: string } | null) => {
@@ -250,13 +284,32 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       return { account: null, needsEmailConfirmation: false, error: "Supabase が未設定です" };
     }
+    let storedRef = "";
+    try {
+      storedRef = window.localStorage.getItem(PENDING_REF_KEY)?.trim() || "";
+    } catch {
+      storedRef = "";
+    }
+    const effectiveRef = referralCode?.trim() || storedRef || undefined;
+    if (effectiveRef) {
+      try {
+        window.localStorage.setItem(PENDING_REF_KEY, effectiveRef);
+        setPendingReferralCode(effectiveRef);
+      } catch {
+        // Ignore
+      }
+    }
+
     const { data, error } = await supabase.auth.signUp({
       email: email.trim(),
       password,
       options: {
         emailRedirectTo:
           typeof window !== "undefined" ? `${window.location.origin}/login` : undefined,
-        data: { display_name: displayName.trim() },
+        data: {
+          display_name: displayName.trim(),
+          ...(effectiveRef ? { referred_by_code: effectiveRef } : {}),
+        },
       },
     });
     if (error) {
@@ -266,7 +319,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       return { account: null, needsEmailConfirmation: true };
     }
     const account = await bootstrapSupabaseUser(data.session.access_token, {
-      referralCode,
+      referralCode: effectiveRef,
       displayName,
     });
     return { account, needsEmailConfirmation: false };
@@ -498,6 +551,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       accounts,
       currentUser,
       isAuthLoading,
+      pendingReferralCode,
       loginAs,
       loginByEmail,
       signUpWithEmail,
@@ -516,7 +570,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       deleteProgram,
       addComment,
     }),
-    [accounts, currentUser, isAuthLoading, programs, players, currentPlayer, referralRecords, viewerWatchMap]
+    [accounts, currentUser, isAuthLoading, pendingReferralCode, programs, players, currentPlayer, referralRecords, viewerWatchMap]
   );
 
   return <PlatformContext.Provider value={value}>{children}</PlatformContext.Provider>;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { Search, X } from "lucide-react";
 import { usePlatform, ProgramCommentItem } from "@/context/PlatformContext";
@@ -22,7 +22,7 @@ const POPULAR_SEARCH_KEYWORDS = [
 ];
 
 export default function DropoutStyleBrowsePage() {
-  const { programs, addWatchMinutes, addComment } = usePlatform();
+  const { programs, currentUser, pendingReferralCode, addWatchMinutes, addComment } = usePlatform();
 
   const [showPromoBanner, setShowPromoBanner] = useState(true);
   const [heroIndex, setHeroIndex] = useState(0);
@@ -33,6 +33,22 @@ export default function DropoutStyleBrowsePage() {
   const [programComments, setProgramComments] = useState<ProgramCommentItem[]>([]);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [row1Offset, setRow1Offset] = useState(0);
+  const hasOpenedDeepLinkRef = useRef(false);
+
+  useEffect(() => {
+    if (hasOpenedDeepLinkRef.current || programs.length === 0) return;
+    try {
+      const showId = new URLSearchParams(window.location.search).get("show");
+      if (!showId) return;
+      const matched = programs.find((p) => p.id === showId);
+      if (matched) {
+        hasOpenedDeepLinkRef.current = true;
+        setActiveVideoProgram(matched);
+      }
+    } catch {
+      // Ignore query access error
+    }
+  }, [programs]);
 
   const activeProgramId = activeVideoProgram?.id || null;
 
@@ -133,7 +149,11 @@ export default function DropoutStyleBrowsePage() {
   };
 
   const handleShare = (prog: ProgramItem) => {
-    const url = `${typeof window !== "undefined" ? window.location.origin : "https://aiueotv.vercel.app"}/?show=${prog.id}&ref=member`;
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://aiueotv.vercel.app";
+    const refQuery = currentUser?.referralCode
+      ? `&ref=${encodeURIComponent(currentUser.referralCode)}`
+      : "";
+    const url = `${origin}/?show=${encodeURIComponent(prog.id)}${refQuery}`;
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       navigator.clipboard.writeText(url).catch(() => {});
     }
@@ -255,17 +275,53 @@ export default function DropoutStyleBrowsePage() {
           </div>
 
           <div className="dropout-header-right">
-            <button
-              type="button"
-              onClick={() => handleOpenPlayer(heroProgram)}
-              className="dropout-nav-item"
-              style={{ fontWeight: 800 }}
-            >
-              START FREE TRIAL
-            </button>
-            <Link href="/login" className="dropout-nav-item">
-              SIGN IN
-            </Link>
+            {currentUser ? (
+              <>
+                {(currentUser.isReferrer || currentUser.isAdmin) && (
+                  <Link
+                    href="/partner"
+                    className="dropout-nav-item"
+                    style={{ color: "#feea3b", fontWeight: 800 }}
+                  >
+                    招待QR
+                  </Link>
+                )}
+                {(currentUser.isPlayer || currentUser.isAdmin) && (
+                  <Link href="/studio" className="dropout-nav-item">
+                    STUDIO
+                  </Link>
+                )}
+                {currentUser.isAdmin && (
+                  <Link href="/admin" className="dropout-nav-item">
+                    CRM
+                  </Link>
+                )}
+                <Link href="/login" className="dropout-nav-item">
+                  {currentUser.name}
+                </Link>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() => handleOpenPlayer(heroProgram)}
+                  className="dropout-nav-item"
+                  style={{ fontWeight: 800 }}
+                >
+                  START FREE TRIAL
+                </button>
+                <Link
+                  href={
+                    pendingReferralCode
+                      ? `/login?ref=${encodeURIComponent(pendingReferralCode)}`
+                      : "/login"
+                  }
+                  className="dropout-nav-item"
+                >
+                  SIGN IN
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </header>

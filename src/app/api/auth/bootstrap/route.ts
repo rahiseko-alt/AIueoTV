@@ -95,13 +95,18 @@ export async function POST(request: Request) {
     updates.subscription_status = "active";
   }
 
-  // Lock immutable referred_by_user_id if provided and currently unset
-  if (body.referralCode?.trim() && !profile.referred_by_user_id) {
-    const code = body.referralCode.trim();
+  // Lock immutable referred_by_user_id if provided in request or user_metadata and currently unset
+  const metaRef =
+    typeof authUser.user_metadata?.referred_by_code === "string"
+      ? authUser.user_metadata.referred_by_code.trim()
+      : "";
+  const incomingRef = body.referralCode?.trim() || metaRef;
+
+  if (incomingRef && !profile.referred_by_user_id) {
     const { data: referrer } = await supabase
       .from("profiles")
       .select("id")
-      .eq("referral_code", code)
+      .ilike("referral_code", incomingRef)
       .maybeSingle();
 
     if (referrer?.id && referrer.id !== profile.id) {
