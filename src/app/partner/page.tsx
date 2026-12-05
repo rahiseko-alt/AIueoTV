@@ -71,26 +71,42 @@ function PartnerPortalContent() {
           <div style={{ fontWeight: 800, fontSize: "15.5px", color: "#111827" }}>
             AIueo TV 紹介者ポータル
           </div>
-          <Link
-            href="/"
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              fontSize: "12.5px",
-              fontWeight: 600,
-              color: "#4b5563",
-              padding: "6px 11px",
-              borderRadius: "6px",
-              border: "1px solid #e5e7eb",
-              backgroundColor: "#f9fafb",
-              whiteSpace: "nowrap",
-              flexShrink: 0,
-            }}
-          >
-            <ArrowLeft size={14} />
-            <span>トップへ戻る</span>
-          </Link>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}>
+            <Link
+              href="/account"
+              style={{
+                fontSize: "12.5px",
+                fontWeight: 700,
+                color: "#111827",
+                padding: "6px 11px",
+                borderRadius: "6px",
+                border: "1px solid #e5e7eb",
+                backgroundColor: "#ffffff",
+                whiteSpace: "nowrap",
+              }}
+            >
+              マイページ
+            </Link>
+            <Link
+              href="/"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                fontSize: "12.5px",
+                fontWeight: 600,
+                color: "#4b5563",
+                padding: "6px 11px",
+                borderRadius: "6px",
+                border: "1px solid #e5e7eb",
+                backgroundColor: "#f9fafb",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <ArrowLeft size={14} />
+              <span>トップへ戻る</span>
+            </Link>
+          </div>
         </div>
       </header>
 

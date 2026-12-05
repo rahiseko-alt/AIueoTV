@@ -193,6 +193,20 @@ function LoginContent() {
                 </Link>
               )}
               <Link
+                href="/account"
+                style={{
+                  padding: "5px 10px",
+                  borderRadius: "6px",
+                  border: "1px solid #cbd5e1",
+                  backgroundColor: "#ffffff",
+                  color: "#0f172a",
+                  fontSize: "12px",
+                  fontWeight: 700,
+                }}
+              >
+                マイページ
+              </Link>
+              <Link
                 href="/"
                 style={{
                   padding: "5px 10px",
