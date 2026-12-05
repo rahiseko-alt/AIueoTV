@@ -48,6 +48,7 @@ interface PlatformContextValue {
   accounts: UserAccount[];
   currentUser: UserAccount | null;
   isAuthLoading: boolean;
+  isAccountsLoading: boolean;
   pendingReferralCode: string | null;
   loginAs: (userId: string) => void;
   loginByEmail: (email: string) => UserAccount | null;
@@ -95,6 +96,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [accounts, setAccounts] = useState<UserAccount[]>([]);
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
+  const [isAccountsLoading, setIsAccountsLoading] = useState<boolean>(true);
   const [pendingReferralCode, setPendingReferralCode] = useState<string | null>(null);
   const [programs, setPrograms] = useState<ProgramItem[]>(INITIAL_PROGRAMS);
   const [players] = useState<PlayerProfile[]>(INITIAL_PLAYERS);
@@ -196,7 +198,10 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
           setAccounts(INITIAL_ACCOUNTS);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        setIsAccountsLoading(false);
+      });
 
     fetch("/api/programs", { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
@@ -629,6 +634,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       accounts,
       currentUser,
       isAuthLoading,
+      isAccountsLoading,
       pendingReferralCode,
       loginAs,
       loginByEmail,
@@ -649,7 +655,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       deleteProgram,
       addComment,
     }),
-    [accounts, currentUser, isAuthLoading, pendingReferralCode, programs, players, currentPlayer, referralRecords, viewerWatchMap]
+    [accounts, currentUser, isAuthLoading, isAccountsLoading, pendingReferralCode, programs, players, currentPlayer, referralRecords, viewerWatchMap]
   );
 
   return <PlatformContext.Provider value={value}>{children}</PlatformContext.Provider>;

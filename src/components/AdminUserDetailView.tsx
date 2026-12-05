@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Link from "next/link";
 import {
+  ArrowLeft,
   X,
   Edit3,
   Check,
@@ -49,6 +50,7 @@ export function AdminUserDetailView({
 }: AdminUserDetailViewProps) {
   const {
     accounts,
+    isAccountsLoading,
     programs,
     toggleUserRole,
     setSubscriptionStatus,
@@ -146,6 +148,14 @@ export function AdminUserDetailView({
     };
   }, [accounts, programs, userPrograms, monthlyReferrerPayout]);
 
+  if (!user && isAccountsLoading) {
+    return (
+      <div style={{ padding: "48px 20px", textAlign: "center", color: "#64748b", fontSize: "13.5px", fontWeight: 700 }}>
+        アカウント情報を読み込み中...
+      </div>
+    );
+  }
+
   if (!user) {
     return (
       <div style={{ padding: "32px 20px", textAlign: "center", color: "#64748b" }}>
@@ -240,18 +250,114 @@ export function AdminUserDetailView({
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
-      {/* Clean Stripe/HubSpot-style Person Header */}
-      <div style={cardStyle}>
+    <div>
+      {/* Sticky Drawer Top Bar (Mobile-Friendly Back / Full Page / Close) */}
+      {!isFullPage && (
         <div
           style={{
+            position: "sticky",
+            top: 0,
+            zIndex: 10,
+            backgroundColor: "#ffffff",
+            borderBottom: "1px solid #e2e8f0",
+            padding: "10px 14px",
             display: "flex",
-            alignItems: "flex-start",
+            alignItems: "center",
             justifyContent: "space-between",
-            gap: "12px",
+            gap: "8px",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "12px", minWidth: 0 }}>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+                padding: "6px 10px",
+                borderRadius: "6px",
+                border: "1px solid #cbd5e1",
+                backgroundColor: "#f8fafc",
+                color: "#0f172a",
+                fontSize: "12.5px",
+                fontWeight: 700,
+                cursor: "pointer",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
+              }}
+            >
+              <ArrowLeft size={14} />
+              <span>一覧へ戻る</span>
+            </button>
+          ) : (
+            <span />
+          )}
+
+          <div
+            style={{
+              fontSize: "13.5px",
+              fontWeight: 800,
+              color: "#0f172a",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              minWidth: 0,
+              textAlign: "center",
+            }}
+          >
+            {user.name}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+            <Link
+              href={`/admin/users/${encodeURIComponent(user.id)}`}
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "3px",
+                padding: "6px 9px",
+                borderRadius: "6px",
+                border: "1px solid #cbd5e1",
+                backgroundColor: "#ffffff",
+                color: "#334155",
+                fontSize: "12px",
+                fontWeight: 700,
+                whiteSpace: "nowrap",
+              }}
+            >
+              <span>全画面</span>
+              <ArrowUpRight size={13} />
+            </Link>
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="閉じる"
+                style={{
+                  width: "32px",
+                  height: "32px",
+                  borderRadius: "6px",
+                  border: "1px solid #cbd5e1",
+                  backgroundColor: "#ffffff",
+                  color: "#475569",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: "pointer",
+                }}
+              >
+                <X size={16} />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="crm-detail-body">
+        {/* Person Header Card */}
+        <div style={cardStyle}>
+          <div style={{ display: "flex", alignItems: "flex-start", gap: "12px", minWidth: 0 }}>
             <div
               style={{
                 width: "46px",
@@ -269,7 +375,7 @@ export function AdminUserDetailView({
             >
               {user.name.slice(0, 1).toUpperCase()}
             </div>
-            <div style={{ minWidth: 0 }}>
+            <div style={{ flex: 1, minWidth: 0 }}>
               {isEditingName ? (
                 <form
                   onSubmit={handleSaveName}
@@ -282,10 +388,13 @@ export function AdminUserDetailView({
                     maxLength={60}
                     autoFocus
                     style={{
-                      padding: "5px 9px",
+                      width: "100%",
+                      flex: "1 1 180px",
+                      minWidth: 0,
+                      padding: "6px 10px",
                       borderRadius: "6px",
                       border: "1px solid #2563eb",
-                      fontSize: "14px",
+                      fontSize: "16px",
                       fontWeight: 700,
                       color: "#0f172a",
                     }}
@@ -294,12 +403,12 @@ export function AdminUserDetailView({
                     type="submit"
                     disabled={isSaving || !nameInput.trim()}
                     style={{
-                      padding: "5px 10px",
+                      padding: "7px 12px",
                       borderRadius: "6px",
                       border: "none",
                       backgroundColor: "#2563eb",
                       color: "#ffffff",
-                      fontSize: "12px",
+                      fontSize: "12.5px",
                       fontWeight: 700,
                       cursor: "pointer",
                     }}
@@ -313,12 +422,12 @@ export function AdminUserDetailView({
                       setNameInput(user.name);
                     }}
                     style={{
-                      padding: "5px 9px",
+                      padding: "7px 10px",
                       borderRadius: "6px",
                       border: "1px solid #cbd5e1",
                       backgroundColor: "#ffffff",
                       color: "#475569",
-                      fontSize: "12px",
+                      fontSize: "12.5px",
                       fontWeight: 700,
                       cursor: "pointer",
                     }}
@@ -328,7 +437,14 @@ export function AdminUserDetailView({
                 </form>
               ) : (
                 <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                  <h2 style={{ fontSize: "18px", fontWeight: 900, color: "#0f172a" }}>
+                  <h2
+                    style={{
+                      fontSize: "18px",
+                      fontWeight: 900,
+                      color: "#0f172a",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
                     {user.name}
                   </h2>
                   <button
@@ -338,22 +454,34 @@ export function AdminUserDetailView({
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
-                      padding: "3px 6px",
+                      gap: "3px",
+                      padding: "3px 7px",
                       borderRadius: "5px",
                       border: "1px solid #e2e8f0",
                       backgroundColor: "#f8fafc",
                       color: "#64748b",
+                      fontSize: "11px",
+                      fontWeight: 700,
                       cursor: "pointer",
+                      flexShrink: 0,
                     }}
                   >
                     <Edit3 size={12} />
+                    <span>編集</span>
                   </button>
                 </div>
               )}
-              <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px" }}>
+              <div
+                style={{
+                  fontSize: "12px",
+                  color: "#64748b",
+                  marginTop: "3px",
+                  overflowWrap: "anywhere",
+                }}
+              >
                 {user.email} ・ {user.crmCode}
               </div>
-              <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginTop: "6px" }}>
+              <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginTop: "7px" }}>
                 {roleBadges.map((b) => (
                   <span
                     key={b}
@@ -373,625 +501,613 @@ export function AdminUserDetailView({
             </div>
           </div>
 
-          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
-            {!isFullPage && (
-              <Link
-                href={`/admin/users/${encodeURIComponent(user.id)}`}
+          {/* 3 Key Numbers at a Glance */}
+          <div
+            className="crm-detail-kpi-grid"
+            style={{
+              marginTop: "14px",
+              paddingTop: "14px",
+              borderTop: "1px solid #f1f5f9",
+            }}
+          >
+            <div style={{ padding: "8px 8px", borderRadius: "8px", backgroundColor: "#f8fafc" }}>
+              <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 700 }}>契約状態</div>
+              <div
                 style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: "3px",
-                  padding: "5px 9px",
-                  borderRadius: "6px",
-                  border: "1px solid #cbd5e1",
-                  backgroundColor: "#ffffff",
-                  color: "#334155",
-                  fontSize: "11.5px",
-                  fontWeight: 700,
+                  fontSize: "14.5px",
+                  fontWeight: 900,
+                  color: isActive ? "#166534" : "#475569",
+                  marginTop: "2px",
                 }}
               >
-                <span>拡大</span>
-                <ArrowUpRight size={13} />
-              </Link>
-            )}
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="閉じる"
-                style={{
-                  width: "30px",
-                  height: "30px",
-                  borderRadius: "6px",
-                  border: "1px solid #cbd5e1",
-                  backgroundColor: "#ffffff",
-                  color: "#475569",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  cursor: "pointer",
-                }}
-              >
-                <X size={16} />
-              </button>
-            )}
+                {user.subscriptionStatus}
+              </div>
+            </div>
+            <div style={{ padding: "8px 8px", borderRadius: "8px", backgroundColor: "#f8fafc" }}>
+              <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 700 }}>今月の視聴</div>
+              <div style={{ fontSize: "14.5px", fontWeight: 900, color: "#0f172a", marginTop: "2px" }}>
+                {user.monthlyWatchMinutes}分
+              </div>
+            </div>
+            <div style={{ padding: "8px 8px", borderRadius: "8px", backgroundColor: "#f8fafc" }}>
+              <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 700 }}>紹介 / 番組</div>
+              <div style={{ fontSize: "14.5px", fontWeight: 900, color: "#1d4ed8", marginTop: "2px" }}>
+                {activeInvitedCount}名 / {userPrograms.length}本
+              </div>
+            </div>
           </div>
+
+          {notice && (
+            <div
+              style={{
+                marginTop: "10px",
+                padding: "7px 12px",
+                borderRadius: "6px",
+                backgroundColor: "#ecfdf5",
+                color: "#065f46",
+                fontSize: "12px",
+                fontWeight: 700,
+              }}
+            >
+              {notice}
+            </div>
+          )}
         </div>
 
-        {/* 3 Key Numbers at a Glance */}
+        {/* 3 Clean Tabs (Single-Line Labels) */}
         <div
           style={{
             display: "grid",
             gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-            gap: "8px",
-            marginTop: "14px",
-            paddingTop: "14px",
-            borderTop: "1px solid #f1f5f9",
+            gap: "4px",
+            backgroundColor: "#e2e8f0",
+            padding: "4px",
+            borderRadius: "8px",
           }}
         >
-          <div style={{ padding: "8px 10px", borderRadius: "8px", backgroundColor: "#f8fafc" }}>
-            <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 700 }}>契約状態</div>
-            <div
-              style={{
-                fontSize: "15px",
-                fontWeight: 900,
-                color: isActive ? "#166534" : "#475569",
-                marginTop: "2px",
-              }}
-            >
-              {user.subscriptionStatus}
-            </div>
-          </div>
-          <div style={{ padding: "8px 10px", borderRadius: "8px", backgroundColor: "#f8fafc" }}>
-            <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 700 }}>今月の視聴</div>
-            <div style={{ fontSize: "15px", fontWeight: 900, color: "#0f172a", marginTop: "2px" }}>
-              {user.monthlyWatchMinutes}分
-            </div>
-          </div>
-          <div style={{ padding: "8px 10px", borderRadius: "8px", backgroundColor: "#f8fafc" }}>
-            <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 700 }}>紹介 / 番組</div>
-            <div style={{ fontSize: "15px", fontWeight: 900, color: "#1d4ed8", marginTop: "2px" }}>
-              {activeInvitedCount}名 / {userPrograms.length}本
-            </div>
-          </div>
+          {(
+            [
+              { key: "overview", label: "契約・基本" },
+              { key: "roles", label: "権限・紹介" },
+              { key: "activity", label: "履歴" },
+            ] as const
+          ).map((t) => {
+            const active = activeTab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setActiveTab(t.key)}
+                style={{
+                  padding: "8px 4px",
+                  borderRadius: "6px",
+                  border: "none",
+                  backgroundColor: active ? "#ffffff" : "transparent",
+                  color: active ? "#0f172a" : "#475569",
+                  fontSize: "12.5px",
+                  fontWeight: active ? 800 : 600,
+                  cursor: "pointer",
+                  whiteSpace: "nowrap",
+                  boxShadow: active ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
+                }}
+              >
+                {t.label}
+              </button>
+            );
+          })}
         </div>
 
-        {notice && (
-          <div
-            style={{
-              marginTop: "10px",
-              padding: "7px 12px",
-              borderRadius: "6px",
-              backgroundColor: "#ecfdf5",
-              color: "#065f46",
-              fontSize: "12px",
-              fontWeight: 700,
-            }}
-          >
-            {notice}
-          </div>
-        )}
-      </div>
-
-      {/* 3 Clean Tabs (No Scrolling Wall of Boxes!) */}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(3, 1fr)",
-          gap: "4px",
-          backgroundColor: "#e2e8f0",
-          padding: "4px",
-          borderRadius: "8px",
-        }}
-      >
-        {(
-          [
-            { key: "overview", label: "契約・基本情報" },
-            { key: "roles", label: "権限・紹介・配信" },
-            { key: "activity", label: "視聴・コメント" },
-          ] as const
-        ).map((t) => {
-          const active = activeTab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setActiveTab(t.key)}
-              style={{
-                padding: "8px 6px",
-                borderRadius: "6px",
-                border: "none",
-                backgroundColor: active ? "#ffffff" : "transparent",
-                color: active ? "#0f172a" : "#475569",
-                fontSize: "12.5px",
-                fontWeight: active ? 800 : 600,
-                cursor: "pointer",
-                boxShadow: active ? "0 1px 3px rgba(0,0,0,0.08)" : "none",
-              }}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* TAB 1: 契約・基本情報 */}
-      {activeTab === "overview" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <section style={cardStyle}>
-            <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
-              契約ステータス変更
-            </div>
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "14px" }}>
-              {SUBSCRIPTION_OPTIONS.map((st) => {
-                const selected = user.subscriptionStatus === st;
-                return (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => handleStatusChange(st)}
-                    style={{
-                      padding: "6px 14px",
-                      borderRadius: "6px",
-                      border: "1px solid",
-                      borderColor: selected
-                        ? st === "継続中"
-                          ? "#16a34a"
-                          : "#0f172a"
-                        : "#cbd5e1",
-                      backgroundColor: selected
-                        ? st === "継続中"
-                          ? "#dcfce7"
-                          : "#0f172a"
-                        : "#ffffff",
-                      color: selected
-                        ? st === "継続中"
-                          ? "#166534"
-                          : "#ffffff"
-                        : "#475569",
-                      fontSize: "12.5px",
-                      fontWeight: 800,
-                      cursor: "pointer",
-                    }}
-                  >
-                    {st}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
-                gap: "8px",
-                padding: "10px 12px",
-                borderRadius: "8px",
-                backgroundColor: "#f8fafc",
-                border: "1px solid #e2e8f0",
-              }}
-            >
-              <div>
-                <div style={{ fontSize: "11px", color: "#64748b" }}>月額</div>
-                <div style={{ fontSize: "14px", fontWeight: 900 }}>{isActive ? "¥1,000" : "¥0"}</div>
+        {/* TAB 1: 契約・基本 */}
+        {activeTab === "overview" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <section style={cardStyle}>
+              <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
+                契約ステータス変更
               </div>
-              <div>
-                <div style={{ fontSize: "11px", color: "#64748b" }}>プレイヤー</div>
-                <div style={{ fontSize: "14px", fontWeight: 900, color: "#1d4ed8" }}>
-                  {isActive ? "¥600" : "¥0"}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: "11px", color: "#64748b" }}>紹介者</div>
-                <div style={{ fontSize: "14px", fontWeight: 900, color: "#0f766e" }}>
-                  {isActive && hasReferrer ? "¥200" : "¥0"}
-                </div>
-              </div>
-              <div>
-                <div style={{ fontSize: "11px", color: "#64748b" }}>運営</div>
-                <div style={{ fontSize: "14px", fontWeight: 900 }}>
-                  {isActive ? (hasReferrer ? "¥200" : "¥400") : "¥0"}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section style={cardStyle}>
-            <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "13px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <span style={{ color: "#64748b", fontWeight: 700 }}>入会日</span>
-                <span style={{ fontWeight: 700 }}>{user.joinedDate}</span>
+              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginBottom: "14px" }}>
+                {SUBSCRIPTION_OPTIONS.map((st) => {
+                  const selected = user.subscriptionStatus === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => handleStatusChange(st)}
+                      style={{
+                        padding: "7px 14px",
+                        borderRadius: "6px",
+                        border: "1px solid",
+                        borderColor: selected
+                          ? st === "継続中"
+                            ? "#16a34a"
+                            : "#0f172a"
+                          : "#cbd5e1",
+                        backgroundColor: selected
+                          ? st === "継続中"
+                            ? "#dcfce7"
+                            : "#0f172a"
+                          : "#ffffff",
+                        color: selected
+                          ? st === "継続中"
+                            ? "#166534"
+                            : "#ffffff"
+                          : "#475569",
+                        fontSize: "12.5px",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      {st}
+                    </button>
+                  );
+                })}
               </div>
 
               <div
+                className="crm-detail-split-grid"
                 style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  paddingTop: "10px",
-                  borderTop: "1px solid #f1f5f9",
+                  padding: "10px 12px",
+                  borderRadius: "8px",
+                  backgroundColor: "#f8fafc",
+                  border: "1px solid #e2e8f0",
                 }}
               >
-                <span style={{ color: "#64748b", fontWeight: 700 }}>紹介元</span>
-                {referrerAccount ? (
+                <div>
+                  <div style={{ fontSize: "11px", color: "#64748b" }}>月額</div>
+                  <div style={{ fontSize: "14px", fontWeight: 900 }}>{isActive ? "¥1,000" : "¥0"}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "11px", color: "#64748b" }}>プレイヤー</div>
+                  <div style={{ fontSize: "14px", fontWeight: 900, color: "#1d4ed8" }}>
+                    {isActive ? "¥600" : "¥0"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "11px", color: "#64748b" }}>紹介者</div>
+                  <div style={{ fontSize: "14px", fontWeight: 900, color: "#0f766e" }}>
+                    {isActive && hasReferrer ? "¥200" : "¥0"}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontSize: "11px", color: "#64748b" }}>運営</div>
+                  <div style={{ fontSize: "14px", fontWeight: 900 }}>
+                    {isActive ? (hasReferrer ? "¥200" : "¥400") : "¥0"}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section style={cardStyle}>
+              <div style={{ display: "flex", flexDirection: "column", gap: "12px", fontSize: "13px" }}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                  }}
+                >
+                  <span style={{ color: "#64748b", fontWeight: 700 }}>入会日</span>
+                  <span style={{ fontWeight: 700 }}>{user.joinedDate}</span>
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                    paddingTop: "10px",
+                    borderTop: "1px solid #f1f5f9",
+                  }}
+                >
+                  <span style={{ color: "#64748b", fontWeight: 700 }}>紹介元</span>
+                  {referrerAccount ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectUser(referrerAccount.id)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "4px",
+                        padding: "4px 9px",
+                        borderRadius: "6px",
+                        border: "1px solid #bfdbfe",
+                        backgroundColor: "#eff6ff",
+                        color: "#1d4ed8",
+                        fontSize: "12.5px",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                      }}
+                    >
+                      <span>{referrerAccount.name}</span>
+                      <ChevronRight size={13} />
+                    </button>
+                  ) : (
+                    <span style={{ fontWeight: 700, color: "#64748b" }}>直接流入</span>
+                  )}
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                    paddingTop: "10px",
+                    borderTop: "1px solid #f1f5f9",
+                  }}
+                >
+                  <span style={{ color: "#64748b", fontWeight: 700 }}>振込先口座</span>
                   <button
                     type="button"
-                    onClick={() => onSelectUser(referrerAccount.id)}
+                    onClick={handleToggleBank}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "5px 10px",
+                      borderRadius: "6px",
+                      border: "1px solid",
+                      borderColor: user.bankStatus === "登録済" ? "#0f766e" : "#cbd5e1",
+                      backgroundColor: user.bankStatus === "登録済" ? "#f0fdfa" : "#f8fafc",
+                      color: user.bankStatus === "登録済" ? "#0f766e" : "#64748b",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <Building2 size={13} />
+                    <span>{user.bankStatus}（クリック切替）</span>
+                  </button>
+                </div>
+              </div>
+            </section>
+          </div>
+        )}
+
+        {/* TAB 2: 権限・紹介 */}
+        {activeTab === "roles" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <section style={cardStyle}>
+              <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
+                アカウント権限（クリックで切替）
+              </div>
+              <div className="crm-detail-role-grid">
+                {(
+                  [
+                    { key: "isPlayer", label: "プレイヤー", activeBg: "#eff6ff", activeColor: "#1d4ed8", activeBorder: "#2563eb" },
+                    { key: "isReferrer", label: "紹介者", activeBg: "#f0fdfa", activeColor: "#0f766e", activeBorder: "#0f766e" },
+                    { key: "isAdmin", label: "運営", activeBg: "#0f172a", activeColor: "#ffffff", activeBorder: "#0f172a" },
+                  ] as const
+                ).map((r) => {
+                  const on = user[r.key];
+                  return (
+                    <button
+                      key={r.key}
+                      type="button"
+                      onClick={() => {
+                        toggleUserRole(user.id, r.key);
+                        showNotice(`${r.label}権限を ${on ? "OFF" : "ON"} にしました`);
+                      }}
+                      style={{
+                        padding: "10px 12px",
+                        borderRadius: "8px",
+                        border: "1px solid",
+                        borderColor: on ? r.activeBorder : "#cbd5e1",
+                        backgroundColor: on ? r.activeBg : "#ffffff",
+                        color: on ? r.activeColor : "#64748b",
+                        fontSize: "13px",
+                        fontWeight: 800,
+                        cursor: "pointer",
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                      }}
+                    >
+                      <span>{r.label}</span>
+                      <span>{on ? "ON" : "OFF"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {user.isReferrer && (
+                <div
+                  style={{
+                    marginTop: "12px",
+                    padding: "8px 10px",
+                    borderRadius: "6px",
+                    backgroundColor: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                  }}
+                >
+                  <span
+                    style={{
+                      fontSize: "12px",
+                      fontFamily: "monospace",
+                      color: "#334155",
+                      overflow: "hidden",
+                      textOverflow: "ellipsis",
+                      whiteSpace: "nowrap",
+                      minWidth: 0,
+                    }}
+                  >
+                    {inviteUrl}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyInvite}
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
                       gap: "4px",
-                      padding: "3px 9px",
-                      borderRadius: "6px",
-                      border: "1px solid #bfdbfe",
-                      backgroundColor: "#eff6ff",
-                      color: "#1d4ed8",
-                      fontSize: "12.5px",
-                      fontWeight: 800,
-                      cursor: "pointer",
-                    }}
-                  >
-                    <span>{referrerAccount.name}</span>
-                    <ChevronRight size={13} />
-                  </button>
-                ) : (
-                  <span style={{ fontWeight: 700, color: "#64748b" }}>直接流入</span>
-                )}
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  paddingTop: "10px",
-                  borderTop: "1px solid #f1f5f9",
-                }}
-              >
-                <span style={{ color: "#64748b", fontWeight: 700 }}>振込先口座</span>
-                <button
-                  type="button"
-                  onClick={handleToggleBank}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "5px",
-                    padding: "4px 10px",
-                    borderRadius: "6px",
-                    border: "1px solid",
-                    borderColor: user.bankStatus === "登録済" ? "#0f766e" : "#cbd5e1",
-                    backgroundColor: user.bankStatus === "登録済" ? "#f0fdfa" : "#f8fafc",
-                    color: user.bankStatus === "登録済" ? "#0f766e" : "#64748b",
-                    fontSize: "12px",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                  }}
-                >
-                  <Building2 size={13} />
-                  <span>{user.bankStatus}（クリック切替）</span>
-                </button>
-              </div>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* TAB 2: 権限・紹介・配信 */}
-      {activeTab === "roles" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <section style={cardStyle}>
-            <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
-              アカウント権限（クリックで切替）
-            </div>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "8px" }}>
-              {(
-                [
-                  { key: "isPlayer", label: "プレイヤー", activeBg: "#eff6ff", activeColor: "#1d4ed8", activeBorder: "#2563eb" },
-                  { key: "isReferrer", label: "紹介者", activeBg: "#f0fdfa", activeColor: "#0f766e", activeBorder: "#0f766e" },
-                  { key: "isAdmin", label: "運営", activeBg: "#0f172a", activeColor: "#ffffff", activeBorder: "#0f172a" },
-                ] as const
-              ).map((r) => {
-                const on = user[r.key];
-                return (
-                  <button
-                    key={r.key}
-                    type="button"
-                    onClick={() => {
-                      toggleUserRole(user.id, r.key);
-                      showNotice(`${r.label}権限を ${on ? "OFF" : "ON"} にしました`);
-                    }}
-                    style={{
-                      padding: "10px",
-                      borderRadius: "8px",
-                      border: "1px solid",
-                      borderColor: on ? r.activeBorder : "#cbd5e1",
-                      backgroundColor: on ? r.activeBg : "#ffffff",
-                      color: on ? r.activeColor : "#64748b",
-                      fontSize: "12.5px",
-                      fontWeight: 800,
-                      cursor: "pointer",
-                      display: "flex",
-                      justifyContent: "space-between",
-                    }}
-                  >
-                    <span>{r.label}</span>
-                    <span>{on ? "ON" : "OFF"}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {user.isReferrer && (
-              <div
-                style={{
-                  marginTop: "12px",
-                  padding: "8px 10px",
-                  borderRadius: "6px",
-                  backgroundColor: "#f8fafc",
-                  border: "1px solid #e2e8f0",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "8px",
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: "12px",
-                    fontFamily: "monospace",
-                    color: "#334155",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  {inviteUrl}
-                </span>
-                <button
-                  type="button"
-                  onClick={handleCopyInvite}
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: "4px",
-                    padding: "4px 9px",
-                    borderRadius: "5px",
-                    border: "1px solid #cbd5e1",
-                    backgroundColor: "#ffffff",
-                    fontSize: "11.5px",
-                    fontWeight: 700,
-                    cursor: "pointer",
-                    flexShrink: 0,
-                  }}
-                >
-                  {copiedInvite ? <Check size={12} color="#16a34a" /> : <Copy size={12} />}
-                  <span>{copiedInvite ? "済" : "コピー"}</span>
-                </button>
-              </div>
-            )}
-          </section>
-
-          {/* Invitees */}
-          <section style={cardStyle}>
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                marginBottom: "10px",
-              }}
-            >
-              <span style={{ fontSize: "13px", fontWeight: 800 }}>
-                紹介した会員（{invitedAccounts.length}名）
-              </span>
-              <span style={{ fontSize: "12.5px", fontWeight: 900, color: "#0f766e" }}>
-                当月 ¥{monthlyReferrerPayout.toLocaleString()}
-              </span>
-            </div>
-            {invitedAccounts.length === 0 ? (
-              <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>紹介実績はありません</div>
-            ) : (
-              <div style={{ border: "1px solid #e2e8f0", borderRadius: "8px", overflow: "hidden" }}>
-                {invitedAccounts.map((inv, idx) => (
-                  <button
-                    key={inv.id}
-                    type="button"
-                    onClick={() => onSelectUser(inv.id)}
-                    style={{
-                      width: "100%",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      padding: "9px 12px",
-                      border: "none",
-                      borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
+                      padding: "5px 10px",
+                      borderRadius: "5px",
+                      border: "1px solid #cbd5e1",
                       backgroundColor: "#ffffff",
-                      textAlign: "left",
+                      fontSize: "11.5px",
+                      fontWeight: 700,
                       cursor: "pointer",
+                      flexShrink: 0,
                     }}
                   >
-                    <div>
-                      <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                        {inv.name}
-                      </div>
-                      <div style={{ fontSize: "11px", color: "#64748b" }}>入会 {inv.joinedDate}</div>
-                    </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
-                      <span
-                        style={{
-                          padding: "2px 8px",
-                          borderRadius: "999px",
-                          fontSize: "11px",
-                          fontWeight: 700,
-                          backgroundColor:
-                            inv.subscriptionStatus === "継続中" ? "#dcfce7" : "#f1f5f9",
-                          color:
-                            inv.subscriptionStatus === "継続中" ? "#166534" : "#64748b",
-                        }}
-                      >
-                        {inv.subscriptionStatus}
-                      </span>
-                      <ChevronRight size={14} color="#94a3b8" />
-                    </div>
+                    {copiedInvite ? <Check size={12} color="#16a34a" /> : <Copy size={12} />}
+                    <span>{copiedInvite ? "済" : "コピー"}</span>
                   </button>
-                ))}
-              </div>
-            )}
-          </section>
+                </div>
+              )}
+            </section>
 
-          {/* Player Programs */}
-          {(user.isPlayer || userPrograms.length > 0) && (
+            {/* Invitees */}
             <section style={cardStyle}>
               <div
                 style={{
                   display: "flex",
                   justifyContent: "space-between",
                   alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: "6px",
                   marginBottom: "10px",
                 }}
               >
                 <span style={{ fontSize: "13px", fontWeight: 800 }}>
-                  配信番組（{userPrograms.length}本）
+                  紹介した会員（{invitedAccounts.length}名）
                 </span>
-                <span style={{ fontSize: "12.5px", fontWeight: 900, color: "#1d4ed8" }}>
-                  見込支払 ¥{playerEconomics.totalPayout.toLocaleString()}（シェア {playerEconomics.sharePct}%）
+                <span style={{ fontSize: "12.5px", fontWeight: 900, color: "#0f766e" }}>
+                  当月 ¥{monthlyReferrerPayout.toLocaleString()}
                 </span>
               </div>
-              {userPrograms.length === 0 ? (
-                <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>公開番組はありません</div>
+              {invitedAccounts.length === 0 ? (
+                <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>紹介実績はありません</div>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                  {userPrograms.map((prog) => (
-                    <div
-                      key={prog.id}
+                <div style={{ border: "1px solid #e2e8f0", borderRadius: "8px", overflow: "hidden" }}>
+                  {invitedAccounts.map((inv, idx) => (
+                    <button
+                      key={inv.id}
+                      type="button"
+                      onClick={() => onSelectUser(inv.id)}
                       style={{
+                        width: "100%",
                         display: "flex",
                         alignItems: "center",
-                        gap: "10px",
-                        padding: "8px",
-                        borderRadius: "8px",
-                        border: "1px solid #f1f5f9",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        padding: "10px 12px",
+                        border: "none",
+                        borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
+                        backgroundColor: "#ffffff",
+                        textAlign: "left",
+                        cursor: "pointer",
                       }}
                     >
-                      <img
-                        src={prog.thumbnailUrl}
-                        alt={prog.title}
-                        style={{
-                          width: "76px",
-                          height: "43px",
-                          borderRadius: "5px",
-                          objectFit: "cover",
-                          flexShrink: 0,
-                        }}
-                      />
-                      <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ minWidth: 0 }}>
                         <div
                           style={{
-                            fontSize: "12.5px",
+                            fontSize: "13px",
                             fontWeight: 700,
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
+                            color: "#0f172a",
+                            overflowWrap: "anywhere",
                           }}
                         >
-                          {prog.title}
+                          {inv.name}
                         </div>
-                        <div style={{ fontSize: "11px", color: "#64748b" }}>
-                          視聴 {prog.totalWatchMinutes.toLocaleString()}分
-                        </div>
+                        <div style={{ fontSize: "11px", color: "#64748b" }}>入会 {inv.joinedDate}</div>
                       </div>
-                      <a
-                        href={`/?show=${encodeURIComponent(prog.id)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        style={{ color: "#2563eb", flexShrink: 0 }}
-                        aria-label="番組を開く"
-                      >
-                        <ExternalLink size={14} />
-                      </a>
-                    </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: "6px", flexShrink: 0 }}>
+                        <span
+                          style={{
+                            padding: "2px 8px",
+                            borderRadius: "999px",
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            backgroundColor:
+                              inv.subscriptionStatus === "継続中" ? "#dcfce7" : "#f1f5f9",
+                            color:
+                              inv.subscriptionStatus === "継続中" ? "#166534" : "#64748b",
+                          }}
+                        >
+                          {inv.subscriptionStatus}
+                        </span>
+                        <ChevronRight size={14} color="#94a3b8" />
+                      </div>
+                    </button>
                   ))}
                 </div>
               )}
             </section>
-          )}
-        </div>
-      )}
 
-      {/* TAB 3: 視聴・コメント */}
-      {activeTab === "activity" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
-          <section style={cardStyle}>
-            <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
-              番組別の当月視聴（合計 {user.monthlyWatchMinutes}分）
-            </div>
-            {isLoadingActivity ? (
-              <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>読み込み中...</div>
-            ) : activity && activity.watchByProgram.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
-                {activity.watchByProgram.map((w) => (
-                  <div
-                    key={w.programId}
-                    style={{
-                      display: "flex",
-                      justifyContent: "space-between",
-                      padding: "8px 10px",
-                      borderRadius: "6px",
-                      backgroundColor: "#f8fafc",
-                      fontSize: "12.5px",
-                    }}
-                  >
-                    <span style={{ fontWeight: 700 }}>{w.programTitle}</span>
-                    <span style={{ fontWeight: 800, color: "#1d4ed8", flexShrink: 0 }}>
-                      {w.watchedMinutes}分
-                    </span>
+            {/* Player Programs */}
+            {(user.isPlayer || userPrograms.length > 0) && (
+              <section style={cardStyle}>
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: "6px",
+                    marginBottom: "10px",
+                  }}
+                >
+                  <span style={{ fontSize: "13px", fontWeight: 800 }}>
+                    配信番組（{userPrograms.length}本）
+                  </span>
+                  <span style={{ fontSize: "12.5px", fontWeight: 900, color: "#1d4ed8" }}>
+                    見込支払 ¥{playerEconomics.totalPayout.toLocaleString()}（シェア {playerEconomics.sharePct}%）
+                  </span>
+                </div>
+                {userPrograms.length === 0 ? (
+                  <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>公開番組はありません</div>
+                ) : (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                    {userPrograms.map((prog) => (
+                      <div
+                        key={prog.id}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          padding: "8px",
+                          borderRadius: "8px",
+                          border: "1px solid #f1f5f9",
+                        }}
+                      >
+                        <img
+                          src={prog.thumbnailUrl}
+                          alt={prog.title}
+                          style={{
+                            width: "76px",
+                            height: "43px",
+                            borderRadius: "5px",
+                            objectFit: "cover",
+                            flexShrink: 0,
+                          }}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: "12.5px",
+                              fontWeight: 700,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {prog.title}
+                          </div>
+                          <div style={{ fontSize: "11px", color: "#64748b" }}>
+                            視聴 {prog.totalWatchMinutes.toLocaleString()}分
+                          </div>
+                        </div>
+                        <a
+                          href={`/?show=${encodeURIComponent(prog.id)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ color: "#2563eb", flexShrink: 0 }}
+                          aria-label="番組を開く"
+                        >
+                          <ExternalLink size={14} />
+                        </a>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            ) : (
-              <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>
-                当月の番組別ログはありません
-              </div>
+                )}
+              </section>
             )}
-          </section>
+          </div>
+        )}
 
-          <section style={cardStyle}>
-            <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
-              投稿コメント（{activity?.recentComments.length || 0}件）
-            </div>
-            {activity && activity.recentComments.length > 0 ? (
-              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                {activity.recentComments.map((c) => (
-                  <div
-                    key={c.id}
-                    style={{
-                      padding: "9px 11px",
-                      borderRadius: "6px",
-                      backgroundColor: "#f8fafc",
-                    }}
-                  >
+        {/* TAB 3: 履歴 */}
+        {activeTab === "activity" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
+            <section style={cardStyle}>
+              <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
+                番組別の当月視聴（合計 {user.monthlyWatchMinutes}分）
+              </div>
+              {isLoadingActivity ? (
+                <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>読み込み中...</div>
+              ) : activity && activity.watchByProgram.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                  {activity.watchByProgram.map((w) => (
                     <div
+                      key={w.programId}
                       style={{
                         display: "flex",
                         justifyContent: "space-between",
-                        fontSize: "11px",
-                        color: "#64748b",
-                        marginBottom: "3px",
+                        alignItems: "center",
+                        flexWrap: "wrap",
+                        gap: "8px",
+                        padding: "8px 10px",
+                        borderRadius: "6px",
+                        backgroundColor: "#f8fafc",
+                        fontSize: "12.5px",
                       }}
                     >
-                      <span style={{ fontWeight: 700 }}>{c.programTitle}</span>
-                      <span>{formatDateTime(c.createdAt)}</span>
+                      <span style={{ fontWeight: 700, minWidth: 0, overflowWrap: "anywhere" }}>
+                        {w.programTitle}
+                      </span>
+                      <span style={{ fontWeight: 800, color: "#1d4ed8", flexShrink: 0 }}>
+                        {w.watchedMinutes}分
+                      </span>
                     </div>
-                    <div style={{ fontSize: "13px", color: "#0f172a" }}>{c.body}</div>
-                  </div>
-                ))}
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>
+                  当月の番組別ログはありません
+                </div>
+              )}
+            </section>
+
+            <section style={cardStyle}>
+              <div style={{ fontSize: "13px", fontWeight: 800, marginBottom: "10px" }}>
+                投稿コメント（{activity?.recentComments.length || 0}件）
               </div>
-            ) : (
-              <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>投稿コメントはありません</div>
-            )}
-          </section>
-        </div>
-      )}
+              {activity && activity.recentComments.length > 0 ? (
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {activity.recentComments.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        padding: "9px 11px",
+                        borderRadius: "6px",
+                        backgroundColor: "#f8fafc",
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          flexWrap: "wrap",
+                          gap: "6px",
+                          fontSize: "11px",
+                          color: "#64748b",
+                          marginBottom: "3px",
+                        }}
+                      >
+                        <span style={{ fontWeight: 700, overflowWrap: "anywhere" }}>{c.programTitle}</span>
+                        <span style={{ whiteSpace: "nowrap" }}>{formatDateTime(c.createdAt)}</span>
+                      </div>
+                      <div style={{ fontSize: "13px", color: "#0f172a", overflowWrap: "anywhere" }}>
+                        {c.body}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: "12.5px", color: "#94a3b8" }}>投稿コメントはありません</div>
+              )}
+            </section>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
