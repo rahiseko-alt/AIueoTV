@@ -8,6 +8,25 @@
 
 ---
 
+## 2026-12-05 実ブラウザ検証を反映し、スマホ（375px〜390px）の個人ページ・トップ・ログイン・紹介者ポータル・CRM詳細を修正
+
+**決めたこと**
+
+- 本番サイトのモバイル（375×812）実ブラウザ確認で見つかった重なり・見切れ・未ログイン導線の問題を含め、関連ページを一括でモバイル最適化した
+  - `globals.css`・トップ画面（`/`）：プロモバナー圧縮、急上昇キーワードバーのスクロールバー非表示、ヒーローカルーセルのモバイル280px最適化（文字と矢印・`:A`表記・ドットの重なり解消）、`Trending` タイトル折り返し表示、フッターへの `/account` リンク追加と整理
+  - トップ右上アカウントメニュー：モバイル（`<= 640px`）でプロモバナー・ヘッダーと重ならない YouTube 風ボトムシート化（ハンドルバー・閉じるボタン・背面スクロールロック追加）
+  - 会員マイページ（`/account`）・認証導線（`RoleGuard`・`/login`）・紹介者ポータル（`/partner`）：未ログイン時は「ログインが必要です」＋「ログイン / 新規登録」を表示、`/login` の入力欄を 16px 化して「← 視聴トップへ戻る」リンク追加、`/partner` ヘッダーのモバイル折り返し対応、`/account` の4列均等タブ・ポータル導線・136px横並び視聴履歴・16px名前入力
+  - 運営 CRM（`/admin`・`AdminUserDetailView`・`/admin/users/[id]`）：`<= 768px` カード一覧、個人詳細ドロワーのスティッキー戻るバー・背面ロック・レスポンシブグリッド・`isAccountsLoading` 待機
+- `npx tsc --noEmit` / `npm run build` および本番ビルドに対する Playwright（375×812、未ログイン／ログイン済み）＋スクリーンショット目視で全画面 `scrollWidth <= 375` と重なり・見切れなしを確認し、`fix/mobile-personal-pages`（PR #5）へ反映
+
+**次にやること**
+
+- 利用者の確認後に `fix/mobile-personal-pages`（PR #5）を `master` へマージし、スマホ実機で `https://aiueotv.vercel.app/`・`/account`・`/partner`・`/admin` の表示を確認する
+
+**未解決の問題**
+
+- Stripe 実決済連携（Checkout / Webhook）は未接続
+
 ## 2026-12-05 YouTube/Netflix 基準でヘッダー・会員マイページ（/account）・運営CRM個人詳細を全面リデザイン
 
 **決めたこと**
@@ -44,18 +63,3 @@
 
 - `/account` のプラン開始／解約は現時点では `profiles.subscription_status` の即時切替（Stripe Checkout 未接続）
 
-## 2026-12-05 セッション開始（s）・終了（f）と引き継ぎメモの仕組みを整備・本番反映
-
-**決めたこと**
-
-- `s`（セッション開始）と `f`（セッション終了）のスキル、引き継ぎメモ（`docs/agents/handover.md`）、自動整理スクリプト（`.claude/hooks/handover-trim.sh`）、および `AGENTS.md` / `CLAUDE.md` を AIueo TV リポジトリに導入し、PR #1 を `master` へマージ完了した
-- Antigravity のカスタムスキルとしても `s` と `f` を登録し、新しい会話でも `s` / `f` で動作するようにした
-- これまでの AIueo TV の到達点（直近実装コミット `cdaad12`）: Supabase Auth / PostgreSQL CRM / Bunny Stream TUS 動画配信 / 紹介者リファラル計測・CSV 出力 / Remotion 紹介者プロモ動画 v8 まで実装済み
-
-**次にやること**
-
-- 次に進める AIueo TV の開発・運用タスクを利用者と確認して着手する
-
-**未解決の問題**
-
-- Google Drive に別メモがある場合は、Drive プラグインの再接続後に確認が必要

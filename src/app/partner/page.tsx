@@ -61,11 +61,12 @@ function PartnerPortalContent() {
           style={{
             maxWidth: "760px",
             margin: "0 auto",
-            padding: "14px 20px",
+            padding: "12px 14px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: "10px",
+            gap: "8px",
+            flexWrap: "wrap",
           }}
         >
           <div style={{ fontWeight: 800, fontSize: "15.5px", color: "#111827" }}>
@@ -104,7 +105,7 @@ function PartnerPortalContent() {
               }}
             >
               <ArrowLeft size={14} />
-              <span>トップへ戻る</span>
+              <span>トップ</span>
             </Link>
           </div>
         </div>

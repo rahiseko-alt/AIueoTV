@@ -311,7 +311,7 @@ function LoginContent() {
                 padding: "10px 12px",
                 borderRadius: "6px",
                 border: "1px solid #cbd5e1",
-                fontSize: "14px",
+                fontSize: "16px",
                 color: "#0f172a",
               }}
             />
@@ -327,7 +327,7 @@ function LoginContent() {
               padding: "10px 12px",
               borderRadius: "6px",
               border: "1px solid #cbd5e1",
-              fontSize: "14px",
+              fontSize: "16px",
               color: "#0f172a",
             }}
           />
@@ -343,7 +343,7 @@ function LoginContent() {
               padding: "10px 12px",
               borderRadius: "6px",
               border: "1px solid #cbd5e1",
-              fontSize: "14px",
+              fontSize: "16px",
               color: "#0f172a",
             }}
           />
@@ -370,6 +370,12 @@ function LoginContent() {
             {isSubmitting ? "処理中..." : mode === "login" ? "ログイン" : "新規登録"}
           </button>
         </form>
+
+        <div style={{ marginTop: "14px", textAlign: "center" }}>
+          <Link href="/" style={{ fontSize: "13px", fontWeight: 700, color: "#475569" }}>
+            ← 視聴トップへ戻る
+          </Link>
+        </div>
       </div>
     </div>
   );

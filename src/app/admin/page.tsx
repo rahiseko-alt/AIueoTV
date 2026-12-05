@@ -58,10 +58,15 @@ function OperatorCrmContent() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setSelectedUserId(null);
     };
+    const prevOverflow = document.body.style.overflow;
     if (selectedUserId) {
       window.addEventListener("keydown", onKeyDown);
+      document.body.style.overflow = "hidden";
     }
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
   }, [selectedUserId]);
 
   const openUserDetail = (userId: string) => {
@@ -666,7 +671,7 @@ function OperatorCrmContent() {
                 </select>
               </div>
 
-              <div className="crm-table-wrap">
+              <div className="crm-table-wrap crm-desktop-table">
                 <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "680px" }}>
                   <thead>
                     <tr>
@@ -785,6 +790,126 @@ function OperatorCrmContent() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Mobile Customer Card List (<= 768px) */}
+              <div className="crm-mobile-list">
+                {filteredCustomers.length === 0 ? (
+                  <div style={{ padding: "24px 16px", textAlign: "center", fontSize: "13px", color: "#64748b" }}>
+                    該当する顧客はいません
+                  </div>
+                ) : (
+                  filteredCustomers.map((c, idx) => {
+                    const isActive = c.subscriptionStatus === "継続中";
+                    const isRef = c.referredByUserId !== null;
+                    const refName = c.referredByUserId
+                      ? accountById.get(c.referredByUserId)?.name || "—"
+                      : "—";
+                    return (
+                      <div
+                        key={c.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openUserDetail(c.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            openUserDetail(c.id);
+                          }
+                        }}
+                        style={{
+                          padding: "13px 14px",
+                          borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
+                          backgroundColor: selectedUserId === c.id ? "#eff6ff" : "#ffffff",
+                          cursor: "pointer",
+                        }}
+                      >
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            gap: "8px",
+                          }}
+                        >
+                          <div style={{ minWidth: 0 }}>
+                            <div
+                              style={{
+                                fontSize: "14.5px",
+                                fontWeight: 800,
+                                color: "#0f172a",
+                                overflowWrap: "anywhere",
+                              }}
+                            >
+                              {c.name}
+                            </div>
+                            <div style={{ fontSize: "11px", color: "#64748b", fontFamily: "monospace", marginTop: "1px" }}>
+                              {c.crmCode}
+                            </div>
+                          </div>
+
+                          <div
+                            style={{ display: "flex", alignItems: "center", gap: "8px", flexShrink: 0 }}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSubscriptionStatus(c.id, isActive ? "解約済" : "継続中")
+                              }
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: "999px",
+                                border: "none",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                                backgroundColor: isActive ? "#dcfce7" : "#f1f5f9",
+                                color: isActive ? "#166534" : "#64748b",
+                              }}
+                            >
+                              {c.subscriptionStatus}
+                            </button>
+                            <ChevronRight size={16} color="#94a3b8" onClick={() => openUserDetail(c.id)} />
+                          </div>
+                        </div>
+
+                        <div
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: "6px",
+                            marginTop: "8px",
+                            fontSize: "12px",
+                            color: "#475569",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                            <span
+                              style={{
+                                padding: "2px 7px",
+                                borderRadius: "4px",
+                                fontSize: "11px",
+                                fontWeight: 700,
+                                backgroundColor: isRef ? "#eff6ff" : "#fef3c7",
+                                color: isRef ? "#1d4ed8" : "#92400e",
+                              }}
+                            >
+                              {isRef ? "紹介経由" : "直接流入"}
+                            </span>
+                            {isRef && <span>紹介元: {refName}</span>}
+                          </div>
+                          <div style={{ fontWeight: 700 }}>
+                            視聴 {c.monthlyWatchMinutes}分
+                            {isActive && ` ・ 運¥${isRef ? 200 : 400}`}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
             </section>
           )}
 
@@ -798,7 +923,7 @@ function OperatorCrmContent() {
                 overflow: "hidden",
               }}
             >
-              <div className="crm-table-wrap">
+              <div className="crm-table-wrap crm-desktop-table">
                 <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "700px" }}>
                   <thead>
                     <tr>
@@ -905,6 +1030,127 @@ function OperatorCrmContent() {
                   </tbody>
                 </table>
               </div>
+
+              {/* Mobile Permissions Card List (<= 768px) */}
+              <div className="crm-mobile-list">
+                {accounts.map((acc, idx) => (
+                  <div
+                    key={acc.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => openUserDetail(acc.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openUserDetail(acc.id);
+                      }
+                    }}
+                    style={{
+                      padding: "13px 14px",
+                      borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
+                      backgroundColor: selectedUserId === acc.id ? "#eff6ff" : "#ffffff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        marginBottom: "10px",
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", overflowWrap: "anywhere" }}>
+                          {acc.name}
+                        </div>
+                        <div style={{ fontSize: "11.5px", color: "#64748b", overflowWrap: "anywhere" }}>
+                          {acc.email} ・ {acc.crmCode}
+                        </div>
+                      </div>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: "2px",
+                          color: "#2563eb",
+                          fontSize: "12px",
+                          fontWeight: 700,
+                          flexShrink: 0,
+                        }}
+                      >
+                        <span>詳細</span>
+                        <ChevronRight size={14} />
+                      </span>
+                    </div>
+
+                    <div
+                      style={{
+                        display: "grid",
+                        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                        gap: "6px",
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleUserRole(acc.id, "isPlayer")}
+                        style={{
+                          padding: "7px 4px",
+                          borderRadius: "6px",
+                          border: "1px solid",
+                          borderColor: acc.isPlayer ? "#2563eb" : "#cbd5e1",
+                          backgroundColor: acc.isPlayer ? "#eff6ff" : "#ffffff",
+                          color: acc.isPlayer ? "#1d4ed8" : "#94a3b8",
+                          fontSize: "11.5px",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        P: {acc.isPlayer ? "ON" : "OFF"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleUserRole(acc.id, "isReferrer")}
+                        style={{
+                          padding: "7px 4px",
+                          borderRadius: "6px",
+                          border: "1px solid",
+                          borderColor: acc.isReferrer ? "#0f766e" : "#cbd5e1",
+                          backgroundColor: acc.isReferrer ? "#f0fdfa" : "#ffffff",
+                          color: acc.isReferrer ? "#0f766e" : "#94a3b8",
+                          fontSize: "11.5px",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        紹介: {acc.isReferrer ? "ON" : "OFF"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleUserRole(acc.id, "isAdmin")}
+                        style={{
+                          padding: "7px 4px",
+                          borderRadius: "6px",
+                          border: "1px solid",
+                          borderColor: acc.isAdmin ? "#0f172a" : "#cbd5e1",
+                          backgroundColor: acc.isAdmin ? "#0f172a" : "#ffffff",
+                          color: acc.isAdmin ? "#ffffff" : "#94a3b8",
+                          fontSize: "11.5px",
+                          fontWeight: 700,
+                          cursor: "pointer",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        運営: {acc.isAdmin ? "ON" : "OFF"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </section>
           )}
 
@@ -930,7 +1176,7 @@ function OperatorCrmContent() {
                 >
                   プレイヤー分配（60%枠：¥{totalPlayerPool.toLocaleString()}）
                 </div>
-                <div className="crm-table-wrap">
+                <div className="crm-table-wrap crm-desktop-table">
                   <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "600px" }}>
                     <thead>
                       <tr>
@@ -968,6 +1214,42 @@ function OperatorCrmContent() {
                     </tbody>
                   </table>
                 </div>
+
+                <div className="crm-mobile-list">
+                  {playerPayoutRows.map((pl, idx) => (
+                    <div
+                      key={pl.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openUserDetail(pl.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openUserDetail(pl.id);
+                        }
+                      }}
+                      style={{
+                        padding: "13px 14px",
+                        borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                        <span style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", overflowWrap: "anywhere" }}>
+                          {pl.name}
+                        </span>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "14px", fontWeight: 900, color: "#0f172a", flexShrink: 0 }}>
+                          ¥{pl.totalPayout.toLocaleString()}
+                          <ChevronRight size={15} color="#94a3b8" />
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "12px", color: "#64748b", marginTop: "5px" }}>
+                        {pl.programCount}本 ・ 視聴 {pl.watchMinutes.toLocaleString()}分 ({pl.sharePct}%) ・ 60% ¥{pl.watchPayout.toLocaleString()}
+                        {pl.selfRefPayout > 0 && ` / 紹介 ¥${pl.selfRefPayout.toLocaleString()}`}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </section>
 
               <section
@@ -989,7 +1271,7 @@ function OperatorCrmContent() {
                 >
                   紹介者報酬（20%枠：¥{totalReferrerPool.toLocaleString()}）
                 </div>
-                <div className="crm-table-wrap">
+                <div className="crm-table-wrap crm-desktop-table">
                   <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "540px" }}>
                     <thead>
                       <tr>
@@ -1024,6 +1306,41 @@ function OperatorCrmContent() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+
+                <div className="crm-mobile-list">
+                  {referrerPayoutRows.map((r, idx) => (
+                    <div
+                      key={r.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openUserDetail(r.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openUserDetail(r.id);
+                        }
+                      }}
+                      style={{
+                        padding: "13px 14px",
+                        borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px" }}>
+                        <span style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", overflowWrap: "anywhere" }}>
+                          {r.name}
+                        </span>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "14px", fontWeight: 900, color: "#0f766e", flexShrink: 0 }}>
+                          ¥{r.monthlyPayout.toLocaleString()}
+                          <ChevronRight size={15} color="#94a3b8" />
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "12px", color: "#64748b", marginTop: "5px" }}>
+                        {r.type} ・ 継続 {r.activeCount}名 / 解約 {r.churnedCount}名 ・ 口座: {r.bankStatus}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </section>
             </div>
@@ -1097,26 +1414,11 @@ function OperatorCrmContent() {
           aria-modal="true"
           aria-label="個人詳細"
           onClick={closeUserDetail}
-          style={{
-            position: "fixed",
-            inset: 0,
-            zIndex: 70,
-            backgroundColor: "rgba(15, 23, 42, 0.48)",
-            display: "flex",
-            justifyContent: "flex-end",
-          }}
+          className="crm-drawer-backdrop"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            style={{
-              width: "100%",
-              maxWidth: "660px",
-              height: "100%",
-              backgroundColor: "#f1f5f9",
-              boxShadow: "-12px 0 36px rgba(15, 23, 42, 0.28)",
-              overflowY: "auto",
-              padding: "18px 18px 40px",
-            }}
+            className="crm-drawer-panel"
           >
             <AdminUserDetailView
               userId={selectedUserId}
