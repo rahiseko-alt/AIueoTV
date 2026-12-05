@@ -33,12 +33,13 @@ type AccountTab = "home" | "history" | "plan" | "settings";
 const TABS: {
   key: AccountTab;
   label: string;
+  shortLabel: string;
   icon: React.ComponentType<{ size?: number }>;
 }[] = [
-  { key: "home", label: "ホーム", icon: Home },
-  { key: "history", label: "視聴履歴", icon: History },
-  { key: "plan", label: "プラン・お支払い", icon: CreditCard },
-  { key: "settings", label: "アカウント設定", icon: Settings },
+  { key: "home", label: "ホーム", shortLabel: "ホーム", icon: Home },
+  { key: "history", label: "視聴履歴", shortLabel: "視聴履歴", icon: History },
+  { key: "plan", label: "プラン・お支払い", shortLabel: "プラン", icon: CreditCard },
+  { key: "settings", label: "アカウント設定", shortLabel: "設定", icon: Settings },
 ];
 
 function formatDateTime(iso: string): string {
@@ -318,28 +319,18 @@ function MemberAccountContent() {
           alignItems: "center",
         }}
       >
-        <div
-          style={{
-            width: "100%",
-            maxWidth: "1180px",
-            margin: "0 auto",
-            padding: "0 20px",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            gap: "12px",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
+        <div className="account-header-inner">
+          <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
             <Link
               href="/"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "6px",
+                gap: "5px",
                 color: "#aaaaaa",
                 fontSize: "13px",
                 fontWeight: 700,
+                whiteSpace: "nowrap",
               }}
             >
               <ArrowLeft size={16} />
@@ -350,9 +341,10 @@ function MemberAccountContent() {
               href="/"
               style={{
                 color: "#feea3b",
-                fontSize: "19px",
+                fontSize: "18px",
                 fontWeight: 900,
                 letterSpacing: "0.02em",
+                whiteSpace: "nowrap",
               }}
             >
               AIueo TV
@@ -365,15 +357,17 @@ function MemberAccountContent() {
             style={{
               display: "inline-flex",
               alignItems: "center",
-              gap: "6px",
-              padding: "6px 12px",
+              gap: "5px",
+              padding: "6px 11px",
               borderRadius: "999px",
               border: "1px solid #303030",
               backgroundColor: "transparent",
               color: "#aaaaaa",
-              fontSize: "12.5px",
+              fontSize: "12px",
               fontWeight: 700,
               cursor: "pointer",
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             <LogOut size={14} />
@@ -382,7 +376,7 @@ function MemberAccountContent() {
         </div>
       </header>
 
-      {/* Mobile Tab Bar */}
+      {/* Mobile Tab Bar (4 equal columns, no horizontal scroll) */}
       <div className="account-mobile-tabs">
         {TABS.map((t) => {
           const Icon = t.icon;
@@ -393,22 +387,25 @@ function MemberAccountContent() {
               type="button"
               onClick={() => selectTab(t.key)}
               style={{
-                display: "inline-flex",
+                display: "flex",
+                flexDirection: "column",
                 alignItems: "center",
-                gap: "6px",
-                padding: "7px 14px",
-                borderRadius: "999px",
+                justifyContent: "center",
+                gap: "3px",
+                minHeight: "50px",
+                padding: "6px 4px",
+                borderRadius: "10px",
                 border: "none",
-                backgroundColor: active ? "#f1f1f1" : "#272727",
-                color: active ? "#0f0f0f" : "#f1f1f1",
-                fontSize: "12.5px",
-                fontWeight: 700,
+                backgroundColor: active ? "#f1f1f1" : "#1c1c1c",
+                color: active ? "#0f0f0f" : "#cccccc",
+                fontSize: "11px",
+                fontWeight: active ? 800 : 700,
                 whiteSpace: "nowrap",
                 cursor: "pointer",
               }}
             >
-              <Icon size={14} />
-              <span>{t.label}</span>
+              <Icon size={16} />
+              <span>{t.shortLabel}</span>
             </button>
           );
         })}
@@ -543,46 +540,47 @@ function MemberAccountContent() {
                   borderBottom: "1px solid #272727",
                 }}
               >
-                <div style={{ display: "flex", alignItems: "center", gap: "18px", minWidth: 0 }}>
-                  <div
-                    style={{
-                      width: "72px",
-                      height: "72px",
-                      borderRadius: "50%",
-                      backgroundColor: "#feea3b",
-                      color: "#0f0f0f",
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      fontSize: "28px",
-                      fontWeight: 900,
-                      flexShrink: 0,
-                    }}
-                  >
+                <div className="account-profile-header" style={{ width: "100%" }}>
+                  <div className="account-profile-avatar">
                     {currentUser.name.slice(0, 1).toUpperCase()}
                   </div>
 
-                  <div style={{ minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
-                      <h1 style={{ fontSize: "24px", fontWeight: 900, color: "#ffffff" }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+                      <h1
+                        style={{
+                          fontSize: "22px",
+                          fontWeight: 900,
+                          color: "#ffffff",
+                          overflowWrap: "anywhere",
+                        }}
+                      >
                         {currentUser.name}
                       </h1>
                       <span
                         style={{
                           padding: "3px 10px",
                           borderRadius: "999px",
-                          fontSize: "12px",
+                          fontSize: "11.5px",
                           fontWeight: 800,
                           backgroundColor: isSubscribed
                             ? "rgba(34,197,94,0.18)"
                             : "rgba(255,255,255,0.1)",
                           color: isSubscribed ? "#4ade80" : "#aaaaaa",
+                          whiteSpace: "nowrap",
                         }}
                       >
                         {isSubscribed ? "見放題プラン利用中" : "無料アカウント"}
                       </span>
                     </div>
-                    <div style={{ fontSize: "13px", color: "#aaaaaa", marginTop: "4px" }}>
+                    <div
+                      style={{
+                        fontSize: "13px",
+                        color: "#aaaaaa",
+                        marginTop: "4px",
+                        overflowWrap: "anywhere",
+                      }}
+                    >
                       {currentUser.email}
                     </div>
                     <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px" }}>
@@ -590,7 +588,7 @@ function MemberAccountContent() {
                         type="button"
                         onClick={() => selectTab("settings")}
                         style={{
-                          padding: "6px 14px",
+                          padding: "7px 14px",
                           borderRadius: "999px",
                           border: "none",
                           backgroundColor: "#272727",
@@ -606,7 +604,7 @@ function MemberAccountContent() {
                         type="button"
                         onClick={() => selectTab("plan")}
                         style={{
-                          padding: "6px 14px",
+                          padding: "7px 14px",
                           borderRadius: "999px",
                           border: "none",
                           backgroundColor: isSubscribed ? "#272727" : "#feea3b",
@@ -888,6 +886,89 @@ function MemberAccountContent() {
                   </div>
                 </section>
               )}
+
+              {/* Mobile Portal Shortcuts (shown on <=900px when sidebar is hidden) */}
+              {(currentUser.isReferrer || currentUser.isPlayer || currentUser.isAdmin) && (
+                <section className="account-mobile-portals">
+                  <h2 style={{ fontSize: "16px", fontWeight: 800, marginBottom: "10px", color: "#ffffff" }}>
+                    パートナー・管理メニュー
+                  </h2>
+                  <div
+                    style={{
+                      borderRadius: "12px",
+                      backgroundColor: "#181818",
+                      border: "1px solid #272727",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {(currentUser.isReferrer || currentUser.isAdmin) && (
+                      <Link
+                        href="/partner"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "13px 14px",
+                          color: "#feea3b",
+                          fontSize: "14px",
+                          fontWeight: 800,
+                        }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+                          <QrCode size={17} />
+                          <span>招待QR・紹介報酬</span>
+                        </span>
+                        <ChevronRight size={16} color="#aaaaaa" />
+                      </Link>
+                    )}
+                    {(currentUser.isPlayer || currentUser.isAdmin) && (
+                      <Link
+                        href="/studio"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "13px 14px",
+                          borderTop:
+                            currentUser.isReferrer || currentUser.isAdmin
+                              ? "1px solid #272727"
+                              : "none",
+                          color: "#f1f1f1",
+                          fontSize: "14px",
+                          fontWeight: 700,
+                        }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+                          <Film size={17} color="#aaaaaa" />
+                          <span>動画投稿スタジオ</span>
+                        </span>
+                        <ChevronRight size={16} color="#aaaaaa" />
+                      </Link>
+                    )}
+                    {currentUser.isAdmin && (
+                      <Link
+                        href="/admin"
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          padding: "13px 14px",
+                          borderTop: "1px solid #272727",
+                          color: "#f1f1f1",
+                          fontSize: "14px",
+                          fontWeight: 700,
+                        }}
+                      >
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "10px" }}>
+                          <ShieldCheck size={17} color="#aaaaaa" />
+                          <span>運営管理（CRM）</span>
+                        </span>
+                        <ChevronRight size={16} color="#aaaaaa" />
+                      </Link>
+                    )}
+                  </div>
+                </section>
+              )}
             </>
           )}
 
@@ -924,7 +1005,7 @@ function MemberAccountContent() {
                   まだ視聴履歴がありません。気になる番組を再生するとここに表示されます。
                 </div>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column", gap: "14px" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                   {watchedItems.map((item) => {
                     const ratio =
                       totalWatchMins > 0 ? item.watchedMinutes / totalWatchMins : 0;
@@ -933,28 +1014,9 @@ function MemberAccountContent() {
                       <Link
                         key={item.programId}
                         href={`/?show=${encodeURIComponent(item.programId)}`}
-                        style={{
-                          display: "flex",
-                          gap: "16px",
-                          padding: "10px",
-                          borderRadius: "12px",
-                          backgroundColor: "#181818",
-                          alignItems: "center",
-                          flexWrap: "wrap",
-                        }}
+                        className="account-history-card"
                       >
-                        <div
-                          style={{
-                            position: "relative",
-                            width: "210px",
-                            maxWidth: "100%",
-                            aspectRatio: "16 / 9",
-                            borderRadius: "8px",
-                            overflow: "hidden",
-                            backgroundColor: "#242424",
-                            flexShrink: 0,
-                          }}
-                        >
+                        <div className="account-history-thumb">
                           <img
                             src={item.thumbnailUrl}
                             alt={item.title}
@@ -969,13 +1031,13 @@ function MemberAccountContent() {
                             <span
                               style={{
                                 position: "absolute",
-                                bottom: "6px",
-                                right: "6px",
-                                padding: "2px 6px",
+                                bottom: "5px",
+                                right: "5px",
+                                padding: "2px 5px",
                                 borderRadius: "4px",
                                 backgroundColor: "rgba(0,0,0,0.82)",
                                 color: "#ffffff",
-                                fontSize: "11px",
+                                fontSize: "10.5px",
                                 fontWeight: 700,
                               }}
                             >
@@ -984,20 +1046,41 @@ function MemberAccountContent() {
                           )}
                         </div>
 
-                        <div style={{ flex: 1, minWidth: "200px" }}>
-                          <div style={{ fontSize: "16px", fontWeight: 800, color: "#ffffff" }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: "14.5px",
+                              fontWeight: 800,
+                              color: "#ffffff",
+                              lineHeight: 1.35,
+                              display: "-webkit-box",
+                              WebkitLineClamp: 2,
+                              WebkitBoxOrient: "vertical",
+                              overflow: "hidden",
+                              overflowWrap: "anywhere",
+                            }}
+                          >
                             {item.title}
                           </div>
-                          <div style={{ fontSize: "13px", color: "#aaaaaa", marginTop: "4px" }}>
+                          <div
+                            style={{
+                              fontSize: "12.5px",
+                              color: "#aaaaaa",
+                              marginTop: "4px",
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
                             {item.creatorName}
                           </div>
                           <div
                             style={{
                               display: "flex",
                               alignItems: "center",
-                              gap: "12px",
-                              marginTop: "10px",
-                              fontSize: "12.5px",
+                              gap: "8px",
+                              marginTop: "6px",
+                              fontSize: "12px",
                               flexWrap: "wrap",
                             }}
                           >
@@ -1006,7 +1089,7 @@ function MemberAccountContent() {
                             </span>
                             {isSubscribed && (
                               <span style={{ color: "#aaaaaa" }}>
-                                この番組への応援額目安：約 ¥{supportYen.toLocaleString()}
+                                応援目安：約¥{supportYen.toLocaleString()}
                               </span>
                             )}
                           </div>
@@ -1204,16 +1287,13 @@ function MemberAccountContent() {
 
           {/* TAB 4: アカウント設定 */}
           {activeTab === "settings" && (
-            <section style={{ maxWidth: "680px", display: "flex", flexDirection: "column", gap: "18px" }}>
+            <section style={{ maxWidth: "680px", display: "flex", flexDirection: "column", gap: "16px" }}>
               <h1 style={{ fontSize: "22px", fontWeight: 900 }}>アカウント設定</h1>
 
               {/* Profile Form */}
               <div
+                className="account-card"
                 style={{
-                  padding: "20px 22px",
-                  borderRadius: "14px",
-                  backgroundColor: "#181818",
-                  border: "1px solid #272727",
                   display: "flex",
                   flexDirection: "column",
                   gap: "16px",
@@ -1235,13 +1315,15 @@ function MemberAccountContent() {
                         maxLength={60}
                         autoFocus
                         style={{
-                          flex: "1 1 220px",
+                          flex: "1 1 180px",
+                          width: "100%",
+                          minWidth: 0,
                           padding: "9px 12px",
                           borderRadius: "8px",
                           border: "1px solid #feea3b",
                           backgroundColor: "#0f0f0f",
                           color: "#ffffff",
-                          fontSize: "14px",
+                          fontSize: "16px",
                           fontWeight: 700,
                         }}
                       />
@@ -1290,7 +1372,9 @@ function MemberAccountContent() {
                         gap: "12px",
                       }}
                     >
-                      <span style={{ fontSize: "16px", fontWeight: 800 }}>{currentUser.name}</span>
+                      <span style={{ fontSize: "16px", fontWeight: 800, overflowWrap: "anywhere", minWidth: 0 }}>
+                        {currentUser.name}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setIsEditingName(true)}
@@ -1306,6 +1390,7 @@ function MemberAccountContent() {
                           fontSize: "12.5px",
                           fontWeight: 700,
                           cursor: "pointer",
+                          flexShrink: 0,
                         }}
                       >
                         <Pencil size={12} />
@@ -1317,7 +1402,14 @@ function MemberAccountContent() {
 
                 <div style={{ borderTop: "1px solid #272727", paddingTop: "14px" }}>
                   <div style={{ fontSize: "12.5px", color: "#aaaaaa" }}>メールアドレス</div>
-                  <div style={{ fontSize: "15px", fontWeight: 700, marginTop: "3px" }}>
+                  <div
+                    style={{
+                      fontSize: "15px",
+                      fontWeight: 700,
+                      marginTop: "3px",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
                     {currentUser.email}
                   </div>
                 </div>
@@ -1333,11 +1425,8 @@ function MemberAccountContent() {
               {/* Bank Payout Setting (Only shown for Referrer/Player) */}
               {hasCreatorOrPartner && (
                 <div
+                  className="account-card"
                   style={{
-                    padding: "18px 22px",
-                    borderRadius: "14px",
-                    backgroundColor: "#181818",
-                    border: "1px solid #272727",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "space-between",
@@ -1377,14 +1466,7 @@ function MemberAccountContent() {
 
               {/* Posted Comments */}
               {activity && activity.recentComments.length > 0 && (
-                <div
-                  style={{
-                    padding: "18px 22px",
-                    borderRadius: "14px",
-                    backgroundColor: "#181818",
-                    border: "1px solid #272727",
-                  }}
-                >
+                <div className="account-card">
                   <div
                     style={{
                       display: "flex",
@@ -1412,6 +1494,8 @@ function MemberAccountContent() {
                           style={{
                             display: "flex",
                             justifyContent: "space-between",
+                            flexWrap: "wrap",
+                            gap: "6px",
                             fontSize: "12px",
                             color: "#aaaaaa",
                             marginBottom: "4px",
@@ -1419,13 +1503,15 @@ function MemberAccountContent() {
                         >
                           <Link
                             href={`/?show=${encodeURIComponent(c.programId)}`}
-                            style={{ color: "#feea3b", fontWeight: 700 }}
+                            style={{ color: "#feea3b", fontWeight: 700, overflowWrap: "anywhere" }}
                           >
                             {c.programTitle}
                           </Link>
-                          <span>{formatDateTime(c.createdAt)}</span>
+                          <span style={{ whiteSpace: "nowrap" }}>{formatDateTime(c.createdAt)}</span>
                         </div>
-                        <div style={{ fontSize: "13.5px", color: "#f1f1f1" }}>{c.body}</div>
+                        <div style={{ fontSize: "13.5px", color: "#f1f1f1", overflowWrap: "anywhere" }}>
+                          {c.body}
+                        </div>
                       </div>
                     ))}
                   </div>

@@ -36,33 +36,45 @@ function AdminUserDetailPageContent() {
           style={{
             maxWidth: "960px",
             margin: "0 auto",
-            padding: "12px 18px",
+            padding: "10px 12px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: "12px",
+            gap: "8px",
             flexWrap: "wrap",
           }}
         >
-          <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
             <Link
               href="/admin"
               style={{
                 display: "inline-flex",
                 alignItems: "center",
-                gap: "5px",
-                padding: "5px 10px",
+                gap: "4px",
+                padding: "5px 9px",
                 borderRadius: "6px",
                 border: "1px solid #334155",
                 color: "#e2e8f0",
                 fontSize: "12px",
                 fontWeight: 700,
+                whiteSpace: "nowrap",
+                flexShrink: 0,
               }}
             >
               <ArrowLeft size={13} />
-              <span>CRM一覧へ戻る</span>
+              <span>CRM一覧へ</span>
             </Link>
-            <span style={{ fontSize: "14px", fontWeight: 800 }}>AIueo TV CRM — 個人詳細</span>
+            <span
+              style={{
+                fontSize: "13.5px",
+                fontWeight: 800,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+                textOverflow: "ellipsis",
+              }}
+            >
+              個人詳細
+            </span>
           </div>
 
           <a
@@ -73,12 +85,14 @@ function AdminUserDetailPageContent() {
               display: "inline-flex",
               alignItems: "center",
               gap: "4px",
-              padding: "5px 10px",
+              padding: "5px 9px",
               borderRadius: "6px",
               border: "1px solid #334155",
               color: "#cbd5e1",
               fontSize: "12px",
               fontWeight: 600,
+              whiteSpace: "nowrap",
+              flexShrink: 0,
             }}
           >
             <span>配信サイト</span>
@@ -87,7 +101,7 @@ function AdminUserDetailPageContent() {
         </div>
       </header>
 
-      <main style={{ maxWidth: "960px", margin: "0 auto", padding: "20px 18px 56px" }}>
+      <main style={{ maxWidth: "960px", margin: "0 auto", padding: "14px 12px 48px" }}>
         <AdminUserDetailView
           userId={userId}
           isFullPage
