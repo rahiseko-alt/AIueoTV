@@ -2,7 +2,18 @@
 
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
-import { Search, X } from "lucide-react";
+import {
+  Search,
+  X,
+  User,
+  History,
+  CreditCard,
+  QrCode,
+  Film,
+  ShieldCheck,
+  LogOut,
+  ChevronDown,
+} from "lucide-react";
 import { usePlatform, ProgramCommentItem } from "@/context/PlatformContext";
 import { ProgramItem } from "@/data/platformData";
 import { isUuid } from "@/lib/supabase/mappers";
@@ -22,9 +33,12 @@ const POPULAR_SEARCH_KEYWORDS = [
 ];
 
 export default function DropoutStyleBrowsePage() {
-  const { programs, currentUser, pendingReferralCode, addWatchMinutes, addComment } = usePlatform();
+  const { programs, currentUser, pendingReferralCode, addWatchMinutes, addComment, logout } =
+    usePlatform();
 
   const [showPromoBanner, setShowPromoBanner] = useState(true);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [heroIndex, setHeroIndex] = useState(0);
   const [searchQuery, setSearchQuery] = useState("");
   const [searchSort, setSearchSort] = useState<"relevance" | "newest" | "watchtime">("relevance");
@@ -34,6 +48,24 @@ export default function DropoutStyleBrowsePage() {
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [row1Offset, setRow1Offset] = useState(0);
   const hasOpenedDeepLinkRef = useRef(false);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setAccountMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [accountMenuOpen]);
 
   useEffect(() => {
     if (hasOpenedDeepLinkRef.current || programs.length === 0) return;
@@ -280,25 +312,263 @@ export default function DropoutStyleBrowsePage() {
                 {(currentUser.isReferrer || currentUser.isAdmin) && (
                   <Link
                     href="/partner"
-                    className="dropout-nav-item"
-                    style={{ color: "#feea3b", fontWeight: 800 }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "6px 12px",
+                      borderRadius: "999px",
+                      backgroundColor: "#feea3b",
+                      color: "#000000",
+                      fontSize: "13px",
+                      fontWeight: 900,
+                      whiteSpace: "nowrap",
+                    }}
                   >
-                    招待QR
+                    <QrCode size={14} />
+                    <span>招待QR</span>
                   </Link>
                 )}
-                {(currentUser.isPlayer || currentUser.isAdmin) && (
-                  <Link href="/studio" className="dropout-nav-item">
-                    STUDIO
-                  </Link>
-                )}
-                {currentUser.isAdmin && (
-                  <Link href="/admin" className="dropout-nav-item">
-                    CRM
-                  </Link>
-                )}
-                <Link href="/account" className="dropout-nav-item">
-                  {currentUser.name}
-                </Link>
+
+                <div ref={accountMenuRef} style={{ position: "relative" }}>
+                  <button
+                    type="button"
+                    onClick={() => setAccountMenuOpen((prev) => !prev)}
+                    aria-label="アカウントメニュー"
+                    aria-expanded={accountMenuOpen}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      padding: "4px 10px 4px 4px",
+                      borderRadius: "999px",
+                      border: "1px solid #303030",
+                      backgroundColor: "#181818",
+                      color: "#ffffff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: "30px",
+                        height: "30px",
+                        borderRadius: "50%",
+                        backgroundColor: "#feea3b",
+                        color: "#0f0f0f",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: "13.5px",
+                        fontWeight: 900,
+                      }}
+                    >
+                      {currentUser.name.slice(0, 1).toUpperCase()}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        maxWidth: "120px",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {currentUser.name}
+                    </span>
+                    <ChevronDown size={14} color="#aaaaaa" />
+                  </button>
+
+                  {accountMenuOpen && (
+                    <div
+                      style={{
+                        position: "absolute",
+                        right: 0,
+                        top: "calc(100% + 8px)",
+                        width: "260px",
+                        backgroundColor: "#212121",
+                        border: "1px solid #383838",
+                        borderRadius: "12px",
+                        boxShadow: "0 16px 40px rgba(0,0,0,0.65)",
+                        overflow: "hidden",
+                        zIndex: 90,
+                      }}
+                    >
+                      <div
+                        style={{
+                          padding: "14px 16px",
+                          borderBottom: "1px solid #333333",
+                        }}
+                      >
+                        <div style={{ fontSize: "14.5px", fontWeight: 800, color: "#ffffff" }}>
+                          {currentUser.name}
+                        </div>
+                        <div style={{ fontSize: "12px", color: "#aaaaaa", marginTop: "2px" }}>
+                          {currentUser.email}
+                        </div>
+                        <div
+                          style={{
+                            display: "inline-block",
+                            marginTop: "6px",
+                            padding: "2px 8px",
+                            borderRadius: "999px",
+                            fontSize: "11px",
+                            fontWeight: 800,
+                            backgroundColor:
+                              currentUser.subscriptionStatus === "継続中"
+                                ? "rgba(34,197,94,0.18)"
+                                : "rgba(255,255,255,0.1)",
+                            color:
+                              currentUser.subscriptionStatus === "継続中"
+                                ? "#4ade80"
+                                : "#aaaaaa",
+                          }}
+                        >
+                          {currentUser.subscriptionStatus === "継続中"
+                            ? "見放題プラン利用中"
+                            : "無料アカウント"}
+                        </div>
+                      </div>
+
+                      <div style={{ padding: "6px 0" }}>
+                        <Link
+                          href="/account"
+                          onClick={() => setAccountMenuOpen(false)}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "12px",
+                            padding: "10px 16px",
+                            fontSize: "13.5px",
+                            fontWeight: 700,
+                            color: "#f1f1f1",
+                          }}
+                        >
+                          <User size={16} color="#aaaaaa" />
+                          <span>マイページ</span>
+                        </Link>
+                        <Link
+                          href="/account?tab=history"
+                          onClick={() => setAccountMenuOpen(false)}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "12px",
+                            padding: "10px 16px",
+                            fontSize: "13.5px",
+                            fontWeight: 700,
+                            color: "#f1f1f1",
+                          }}
+                        >
+                          <History size={16} color="#aaaaaa" />
+                          <span>視聴履歴</span>
+                        </Link>
+                        <Link
+                          href="/account?tab=plan"
+                          onClick={() => setAccountMenuOpen(false)}
+                          style={{
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "12px",
+                            padding: "10px 16px",
+                            fontSize: "13.5px",
+                            fontWeight: 700,
+                            color: "#f1f1f1",
+                          }}
+                        >
+                          <CreditCard size={16} color="#aaaaaa" />
+                          <span>プラン・お支払い</span>
+                        </Link>
+                      </div>
+
+                      {(currentUser.isReferrer || currentUser.isPlayer || currentUser.isAdmin) && (
+                        <div style={{ padding: "6px 0", borderTop: "1px solid #333333" }}>
+                          {(currentUser.isReferrer || currentUser.isAdmin) && (
+                            <Link
+                              href="/partner"
+                              onClick={() => setAccountMenuOpen(false)}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "12px",
+                                padding: "10px 16px",
+                                fontSize: "13.5px",
+                                fontWeight: 700,
+                                color: "#feea3b",
+                              }}
+                            >
+                              <QrCode size={16} color="#feea3b" />
+                              <span>招待QR・紹介報酬</span>
+                            </Link>
+                          )}
+                          {(currentUser.isPlayer || currentUser.isAdmin) && (
+                            <Link
+                              href="/studio"
+                              onClick={() => setAccountMenuOpen(false)}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "12px",
+                                padding: "10px 16px",
+                                fontSize: "13.5px",
+                                fontWeight: 700,
+                                color: "#f1f1f1",
+                              }}
+                            >
+                              <Film size={16} color="#aaaaaa" />
+                              <span>動画投稿スタジオ</span>
+                            </Link>
+                          )}
+                          {currentUser.isAdmin && (
+                            <Link
+                              href="/admin"
+                              onClick={() => setAccountMenuOpen(false)}
+                              style={{
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "12px",
+                                padding: "10px 16px",
+                                fontSize: "13.5px",
+                                fontWeight: 700,
+                                color: "#f1f1f1",
+                              }}
+                            >
+                              <ShieldCheck size={16} color="#aaaaaa" />
+                              <span>運営管理（CRM）</span>
+                            </Link>
+                          )}
+                        </div>
+                      )}
+
+                      <div style={{ padding: "6px 0", borderTop: "1px solid #333333" }}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            logout();
+                          }}
+                          style={{
+                            width: "100%",
+                            display: "flex",
+                            alignItems: "center",
+                            gap: "12px",
+                            padding: "10px 16px",
+                            border: "none",
+                            backgroundColor: "transparent",
+                            fontSize: "13.5px",
+                            fontWeight: 700,
+                            color: "#aaaaaa",
+                            cursor: "pointer",
+                            textAlign: "left",
+                          }}
+                        >
+                          <LogOut size={16} />
+                          <span>ログアウト</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               </>
             ) : (
               <>
@@ -308,7 +578,7 @@ export default function DropoutStyleBrowsePage() {
                   className="dropout-nav-item"
                   style={{ fontWeight: 800 }}
                 >
-                  START FREE TRIAL
+                  無料で試す
                 </button>
                 <Link
                   href={
@@ -316,9 +586,16 @@ export default function DropoutStyleBrowsePage() {
                       ? `/login?ref=${encodeURIComponent(pendingReferralCode)}`
                       : "/login"
                   }
-                  className="dropout-nav-item"
+                  style={{
+                    padding: "7px 16px",
+                    borderRadius: "999px",
+                    border: "1px solid #feea3b",
+                    color: "#feea3b",
+                    fontSize: "13.5px",
+                    fontWeight: 800,
+                  }}
                 >
-                  SIGN IN
+                  ログイン
                 </Link>
               </>
             )}

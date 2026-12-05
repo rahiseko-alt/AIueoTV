@@ -691,6 +691,8 @@ function OperatorCrmContent() {
                       return (
                         <tr
                           key={c.id}
+                          className="crm-row-clickable"
+                          onClick={() => openUserDetail(c.id)}
                           style={{
                             backgroundColor: isSelected ? "#eff6ff" : undefined,
                           }}
@@ -698,26 +700,10 @@ function OperatorCrmContent() {
                           <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
                             {c.crmCode}
                           </td>
-                          <td style={{ ...tdStyle, fontWeight: 700 }}>
-                            <button
-                              type="button"
-                              onClick={() => openUserDetail(c.id)}
-                              style={{
-                                background: "transparent",
-                                border: "none",
-                                padding: 0,
-                                color: "#1d4ed8",
-                                fontWeight: 800,
-                                fontSize: "13px",
-                                cursor: "pointer",
-                                textDecoration: "underline",
-                                textUnderlineOffset: "3px",
-                              }}
-                            >
-                              {c.name}
-                            </button>
+                          <td style={{ ...tdStyle, fontWeight: 800, color: "#0f172a" }}>
+                            {c.name}
                           </td>
-                          <td style={tdStyle}>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
                             <button
                               type="button"
                               onClick={() =>
@@ -751,7 +737,7 @@ function OperatorCrmContent() {
                               {isRef ? "紹介経由" : "直接流入"}
                             </span>
                           </td>
-                          <td style={tdStyle}>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
                             {c.referredByUserId && accountById.has(c.referredByUserId) ? (
                               <button
                                 type="button"
@@ -779,26 +765,19 @@ function OperatorCrmContent() {
                               : "—"}
                           </td>
                           <td style={tdStyle}>
-                            <button
-                              type="button"
-                              onClick={() => openUserDetail(c.id)}
+                            <span
                               style={{
                                 display: "inline-flex",
                                 alignItems: "center",
                                 gap: "2px",
-                                padding: "4px 9px",
-                                borderRadius: "5px",
-                                border: "1px solid #cbd5e1",
-                                backgroundColor: "#ffffff",
-                                color: "#0f172a",
-                                fontSize: "11.5px",
+                                color: "#2563eb",
+                                fontSize: "12px",
                                 fontWeight: 700,
-                                cursor: "pointer",
                               }}
                             >
                               <span>詳細</span>
-                              <ChevronRight size={13} />
-                            </button>
+                              <ChevronRight size={14} />
+                            </span>
                           </td>
                         </tr>
                       );
@@ -836,6 +815,8 @@ function OperatorCrmContent() {
                     {accounts.map((acc) => (
                       <tr
                         key={acc.id}
+                        className="crm-row-clickable"
+                        onClick={() => openUserDetail(acc.id)}
                         style={{
                           backgroundColor: selectedUserId === acc.id ? "#eff6ff" : undefined,
                         }}
@@ -843,27 +824,11 @@ function OperatorCrmContent() {
                         <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
                           {acc.crmCode}
                         </td>
-                        <td style={{ ...tdStyle, fontWeight: 700 }}>
-                          <button
-                            type="button"
-                            onClick={() => openUserDetail(acc.id)}
-                            style={{
-                              background: "transparent",
-                              border: "none",
-                              padding: 0,
-                              color: "#1d4ed8",
-                              fontWeight: 800,
-                              fontSize: "13px",
-                              cursor: "pointer",
-                              textDecoration: "underline",
-                              textUnderlineOffset: "3px",
-                            }}
-                          >
-                            {acc.name}
-                          </button>
+                        <td style={{ ...tdStyle, fontWeight: 800, color: "#0f172a" }}>
+                          {acc.name}
                         </td>
                         <td style={{ ...tdStyle, color: "#64748b", fontSize: "12px" }}>{acc.email}</td>
-                        <td style={tdStyle}>
+                        <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => toggleUserRole(acc.id, "isPlayer")}
@@ -882,7 +847,7 @@ function OperatorCrmContent() {
                             {acc.isPlayer ? "ON" : "OFF"}
                           </button>
                         </td>
-                        <td style={tdStyle}>
+                        <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => toggleUserRole(acc.id, "isReferrer")}
@@ -901,7 +866,7 @@ function OperatorCrmContent() {
                             {acc.isReferrer ? "ON" : "OFF"}
                           </button>
                         </td>
-                        <td style={tdStyle}>
+                        <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
                           <button
                             type="button"
                             onClick={() => toggleUserRole(acc.id, "isAdmin")}
@@ -921,26 +886,19 @@ function OperatorCrmContent() {
                           </button>
                         </td>
                         <td style={tdStyle}>
-                          <button
-                            type="button"
-                            onClick={() => openUserDetail(acc.id)}
+                          <span
                             style={{
                               display: "inline-flex",
                               alignItems: "center",
                               gap: "2px",
-                              padding: "4px 9px",
-                              borderRadius: "5px",
-                              border: "1px solid #cbd5e1",
-                              backgroundColor: "#ffffff",
-                              color: "#0f172a",
-                              fontSize: "11.5px",
+                              color: "#2563eb",
+                              fontSize: "12px",
                               fontWeight: 700,
-                              cursor: "pointer",
                             }}
                           >
                             <span>詳細</span>
-                            <ChevronRight size={13} />
-                          </button>
+                            <ChevronRight size={14} />
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -987,25 +945,13 @@ function OperatorCrmContent() {
                     </thead>
                     <tbody>
                       {playerPayoutRows.map((pl) => (
-                        <tr key={pl.id}>
-                          <td style={{ ...tdStyle, fontWeight: 700 }}>
-                            <button
-                              type="button"
-                              onClick={() => openUserDetail(pl.id)}
-                              style={{
-                                background: "transparent",
-                                border: "none",
-                                padding: 0,
-                                color: "#1d4ed8",
-                                fontWeight: 800,
-                                fontSize: "13px",
-                                cursor: "pointer",
-                                textDecoration: "underline",
-                                textUnderlineOffset: "3px",
-                              }}
-                            >
-                              {pl.name}
-                            </button>
+                        <tr
+                          key={pl.id}
+                          className="crm-row-clickable"
+                          onClick={() => openUserDetail(pl.id)}
+                        >
+                          <td style={{ ...tdStyle, fontWeight: 800, color: "#0f172a" }}>
+                            {pl.name}
                           </td>
                           <td style={tdStyle}>{pl.programCount}本</td>
                           <td style={tdStyle}>{pl.watchMinutes.toLocaleString()}分</td>
@@ -1057,25 +1003,13 @@ function OperatorCrmContent() {
                     </thead>
                     <tbody>
                       {referrerPayoutRows.map((r) => (
-                        <tr key={r.id}>
-                          <td style={{ ...tdStyle, fontWeight: 700 }}>
-                            <button
-                              type="button"
-                              onClick={() => openUserDetail(r.id)}
-                              style={{
-                                background: "transparent",
-                                border: "none",
-                                padding: 0,
-                                color: "#1d4ed8",
-                                fontWeight: 800,
-                                fontSize: "13px",
-                                cursor: "pointer",
-                                textDecoration: "underline",
-                                textUnderlineOffset: "3px",
-                              }}
-                            >
-                              {r.name}
-                            </button>
+                        <tr
+                          key={r.id}
+                          className="crm-row-clickable"
+                          onClick={() => openUserDetail(r.id)}
+                        >
+                          <td style={{ ...tdStyle, fontWeight: 800, color: "#0f172a" }}>
+                            {r.name}
                           </td>
                           <td style={tdStyle}>{r.type}</td>
                           <td style={{ ...tdStyle, fontWeight: 800, color: "#166534" }}>

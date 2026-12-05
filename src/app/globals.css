@@ -596,3 +596,73 @@ textarea {
     gap: 10px;
   }
 }
+
+.crm-row-clickable {
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.crm-row-clickable:hover {
+  background-color: #f8fafc;
+}
+
+/* YouTube / Netflix Style Member Account Layout (/account) */
+.account-layout {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 24px 64px;
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
+}
+
+.account-sidebar {
+  position: sticky;
+  top: 84px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.account-mobile-tabs {
+  display: none;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 10px 14px;
+  background-color: #0b0b0b;
+  border-bottom: 1px solid #242424;
+  position: sticky;
+  top: 60px;
+  z-index: 35;
+}
+
+.account-video-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .account-layout {
+    grid-template-columns: 1fr;
+    padding: 18px 14px 56px;
+    gap: 18px;
+  }
+  .account-sidebar {
+    display: none;
+  }
+  .account-mobile-tabs {
+    display: flex;
+  }
+  .account-video-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (max-width: 560px) {
+  .account-video-grid {
+    grid-template-columns: 1fr;
+  }
+}
