@@ -71,13 +71,21 @@ export function RoleGuard({ requiredRole, theme = "dark", nextPath, children }: 
           textAlign: "center",
         }}
       >
-        <ShieldAlert
-          size={32}
-          color={isLight ? "#dc2626" : "#feea3b"}
-          style={{ margin: "0 auto 12px" }}
-        />
+        {!currentUser ? (
+          <LogIn
+            size={32}
+            color={isLight ? "#0f172a" : "#feea3b"}
+            style={{ margin: "0 auto 12px" }}
+          />
+        ) : (
+          <ShieldAlert
+            size={32}
+            color={isLight ? "#dc2626" : "#feea3b"}
+            style={{ margin: "0 auto 12px" }}
+          />
+        )}
         <h1 style={{ fontSize: "17px", fontWeight: 800, marginBottom: "8px" }}>
-          アクセス権限がありません
+          {!currentUser ? "ログインが必要です" : "アクセス権限がありません"}
         </h1>
         <p
           style={{
@@ -87,9 +95,17 @@ export function RoleGuard({ requiredRole, theme = "dark", nextPath, children }: 
             marginBottom: "18px",
           }}
         >
-          この画面には「<strong>{ROLE_LABELS[requiredRole]}</strong>」権限が必要です。
-          {currentUser && (
+          {!currentUser ? (
+            requiredRole === "viewer" ? (
+              "マイページを表示するにはログインしてください。"
+            ) : (
+              <>
+                この画面（「<strong>{ROLE_LABELS[requiredRole]}</strong>」）を表示するにはログインしてください。
+              </>
+            )
+          ) : (
             <>
+              この画面には「<strong>{ROLE_LABELS[requiredRole]}</strong>」権限が必要です。
               <br />
               現在のアカウント：{currentUser.name}（{getRoleBadges(currentUser).join("・")}）
             </>
@@ -113,7 +129,7 @@ export function RoleGuard({ requiredRole, theme = "dark", nextPath, children }: 
             }}
           >
             <LogIn size={15} />
-            <span>アカウントを切り替えてログイン</span>
+            <span>{!currentUser ? "ログイン / 新規登録" : "別のアカウントに切り替える"}</span>
           </Link>
 
           <Link

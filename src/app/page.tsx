@@ -51,6 +51,10 @@ export default function DropoutStyleBrowsePage() {
 
   useEffect(() => {
     if (!accountMenuOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    if (window.innerWidth <= 640) {
+      document.body.style.overflow = "hidden";
+    }
     const onPointerDown = (e: MouseEvent) => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
@@ -62,6 +66,7 @@ export default function DropoutStyleBrowsePage() {
     window.addEventListener("mousedown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
     return () => {
+      document.body.style.overflow = prevOverflow;
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
@@ -388,6 +393,7 @@ export default function DropoutStyleBrowsePage() {
                         onClick={() => setAccountMenuOpen(false)}
                       />
                       <div className="site-account-menu">
+                        <div className="site-account-handle" />
                         <div
                           style={{
                             padding: "14px 16px",
@@ -396,25 +402,44 @@ export default function DropoutStyleBrowsePage() {
                         >
                           <div
                             style={{
-                              fontSize: "14.5px",
-                              fontWeight: 800,
-                              color: "#ffffff",
-                              overflowWrap: "anywhere",
-                              whiteSpace: "normal",
+                              display: "flex",
+                              alignItems: "flex-start",
+                              justifyContent: "space-between",
+                              gap: "10px",
                             }}
                           >
-                            {currentUser.name}
-                          </div>
-                          <div
-                            style={{
-                              fontSize: "12px",
-                              color: "#aaaaaa",
-                              marginTop: "2px",
-                              overflowWrap: "anywhere",
-                              whiteSpace: "normal",
-                            }}
-                          >
-                            {currentUser.email}
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div
+                                style={{
+                                  fontSize: "14.5px",
+                                  fontWeight: 800,
+                                  color: "#ffffff",
+                                  overflowWrap: "anywhere",
+                                  whiteSpace: "normal",
+                                }}
+                              >
+                                {currentUser.name}
+                              </div>
+                              <div
+                                style={{
+                                  fontSize: "12px",
+                                  color: "#aaaaaa",
+                                  marginTop: "2px",
+                                  overflowWrap: "anywhere",
+                                  whiteSpace: "normal",
+                                }}
+                              >
+                                {currentUser.email}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              className="site-account-close"
+                              aria-label="メニューを閉じる"
+                              onClick={() => setAccountMenuOpen(false)}
+                            >
+                              <X size={16} />
+                            </button>
                           </div>
                           <div
                             style={{
@@ -617,17 +642,7 @@ export default function DropoutStyleBrowsePage() {
 
       {/* Quick Search Keyword Bar (Always accessible below header for 1-click search discovery) */}
       <div className="dropout-keyword-bar">
-        <div
-          style={{
-            maxWidth: "1376px",
-            margin: "0 auto",
-            display: "flex",
-            alignItems: "center",
-            gap: "8px",
-            overflowX: "auto",
-            whiteSpace: "nowrap",
-          }}
-        >
+        <div className="dropout-keyword-track">
           <span style={{ fontSize: "12px", color: "#7c7c7c", fontWeight: 700, marginRight: "4px" }}>
             急上昇ワード:
           </span>
@@ -991,20 +1006,16 @@ export default function DropoutStyleBrowsePage() {
               {/* Left Carousel Arrow */}
               <button
                 type="button"
+                className="hero-arrow-left"
                 onClick={(e) => {
                   e.stopPropagation();
                   setHeroIndex((prev) => (prev - 1 + programs.length) % programs.length);
                 }}
                 aria-label="Previous slide"
                 style={{
-                  position: "absolute",
-                  left: "14px",
-                  top: "50%",
-                  transform: "translateY(-50%)",
                   background: "transparent",
                   border: "none",
                   color: "rgba(255,255,255,0.55)",
-                  fontSize: "38px",
                   cursor: "pointer",
                   zIndex: 10,
                 }}
@@ -1015,20 +1026,16 @@ export default function DropoutStyleBrowsePage() {
               {/* Right Carousel Arrow */}
               <button
                 type="button"
+                className="hero-arrow-right"
                 onClick={(e) => {
                   e.stopPropagation();
                   setHeroIndex((prev) => (prev + 1) % programs.length);
                 }}
                 aria-label="Next slide"
                 style={{
-                  position: "absolute",
-                  right: "14px",
-                  top: "50%",
-                  transform: "translateY(-50%)",
                   background: "transparent",
                   border: "none",
                   color: "rgba(255,255,255,0.55)",
-                  fontSize: "38px",
                   cursor: "pointer",
                   zIndex: 10,
                 }}
@@ -1038,11 +1045,8 @@ export default function DropoutStyleBrowsePage() {
 
               {/* Left Typography Overlay */}
               <div
+                className="hero-content"
                 style={{
-                  position: "absolute",
-                  left: "5%",
-                  top: "26%",
-                  maxWidth: "660px",
                   zIndex: 5,
                 }}
               >
@@ -1062,7 +1066,7 @@ export default function DropoutStyleBrowsePage() {
                   style={{
                     fontFamily: "'Playfair Display', Georgia, serif",
                     fontStyle: "italic",
-                    fontSize: "clamp(32px, 5.2vw, 72px)",
+                    fontSize: "clamp(22px, 5.2vw, 72px)",
                     fontWeight: 700,
                     lineHeight: 0.98,
                     letterSpacing: "-0.02em",
@@ -1076,7 +1080,7 @@ export default function DropoutStyleBrowsePage() {
                 <div
                   style={{
                     marginTop: "14px",
-                    fontSize: "clamp(14px, 1.3vw, 18px)",
+                    fontSize: "clamp(12.5px, 1.3vw, 18px)",
                     fontWeight: 700,
                     color: "#f3f4f6",
                   }}
@@ -1087,13 +1091,8 @@ export default function DropoutStyleBrowsePage() {
 
               {/* Bottom-Left :A Signature Mark + Release Cadence */}
               <div
+                className="hero-cadence"
                 style={{
-                  position: "absolute",
-                  left: "3.2%",
-                  bottom: "24px",
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "12px",
                   zIndex: 5,
                 }}
               >
@@ -1120,13 +1119,8 @@ export default function DropoutStyleBrowsePage() {
 
               {/* Bottom-Center Pagination Dots */}
               <div
+                className="hero-dots"
                 style={{
-                  position: "absolute",
-                  bottom: "18px",
-                  left: "50%",
-                  transform: "translateX(-50%)",
-                  display: "flex",
-                  gap: "8px",
                   zIndex: 6,
                 }}
               >
@@ -1192,13 +1186,10 @@ export default function DropoutStyleBrowsePage() {
 
                 <button
                   type="button"
+                  className="dropout-row-next-btn"
                   onClick={() => setRow1Offset((prev) => prev + 1)}
                   aria-label="Next items"
                   style={{
-                    position: "absolute",
-                    right: "-34px",
-                    top: "38%",
-                    transform: "translateY(-50%)",
                     background: "transparent",
                     border: "none",
                     color: "#ffffff",
@@ -1229,30 +1220,8 @@ export default function DropoutStyleBrowsePage() {
                       <div className="dropout-poster-2-3">
                         <img src={prog.posterUrl} alt={prog.title} loading="lazy" />
 
-                        <div
-                          style={{
-                            position: "absolute",
-                            inset: 0,
-                            background:
-                              "linear-gradient(180deg, rgba(0,0,0,0.15) 0%, rgba(0,0,0,0.1) 50%, rgba(0,0,0,0.88) 100%)",
-                            display: "flex",
-                            flexDirection: "column",
-                            justifyContent: "flex-end",
-                            padding: "20px 16px",
-                          }}
-                        >
-                          <div
-                            style={{
-                              fontFamily: "'Playfair Display', Georgia, serif",
-                              fontSize: "24px",
-                              fontWeight: 700,
-                              lineHeight: 1.05,
-                              letterSpacing: "0.02em",
-                              color: "#ffffff",
-                              textTransform: "uppercase",
-                              textAlign: "center",
-                            }}
-                          >
+                        <div className="dropout-poster-overlay">
+                          <div className="dropout-poster-title">
                             {prog.englishLogoTitle}
                           </div>
                         </div>
@@ -1314,10 +1283,10 @@ export default function DropoutStyleBrowsePage() {
 
       {/* Minimal Dark Footer */}
       <footer
+        className="site-footer"
         style={{
           borderTop: "1px solid #2e2e2e",
           backgroundColor: "#141414",
-          padding: "28px 46px",
           fontSize: "13.5px",
           color: "#bebebb",
         }}
@@ -1333,7 +1302,10 @@ export default function DropoutStyleBrowsePage() {
             gap: "16px",
           }}
         >
-          <div style={{ display: "flex", gap: "24px", flexWrap: "wrap" }}>
+          <div className="site-footer-links">
+            <Link href="/account" style={{ color: "#bebebb" }}>
+              マイページ (/account)
+            </Link>
             <Link href="/studio" style={{ color: "#bebebb" }}>
               Player Studio (番組登録)
             </Link>
