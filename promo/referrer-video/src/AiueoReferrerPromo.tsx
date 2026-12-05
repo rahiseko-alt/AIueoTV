@@ -1,6 +1,7 @@
 import React from "react";
 import {
   AbsoluteFill,
+  Audio,
   Img,
   OffthreadVideo,
   interpolate,
@@ -15,7 +16,7 @@ import { wipe } from "@remotion/transitions/wipe";
 import { PhoneFrame } from "./components/PhoneFrame";
 
 const FONT_STACK =
-  '"Noto Sans JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif';
+  '"Noto Sans JP", "Noto Sans CJK JP", "Yu Gothic UI", "Meiryo", system-ui, sans-serif';
 const YELLOW = "#feea3b";
 const CYAN = "#38bdf8";
 const RED = "#ef4444";
@@ -276,7 +277,7 @@ const RedCalloutRing: React.FC<RedCalloutRingProps> = ({
 // Beat 1: Hook — Shibuya evening walk, steady natural framing
 const Beat1Hook: React.FC = () => {
   const frame = useCurrentFrame();
-  const subtleDrift = interpolate(frame, [0, 72], [1.0, 1.025], {
+  const subtleDrift = interpolate(frame, [0, 65], [1.0, 1.025], {
     extrapolateRight: "clamp",
   });
 
@@ -959,12 +960,35 @@ const Beat9Endcard: React.FC = () => {
 
 export const AiueoReferrerPromo: React.FC = () => {
   const T = 8;
+  const TOTAL_FRAMES = 822;
 
   return (
     <AbsoluteFill style={{ background: BAND_BG }}>
+      {/* 127 BPM BGM: startFrom=569 (18.97s) so 34.07s chorus lands on Beat 6 (frame 453, bar 9) */}
+      <Audio
+        src={staticFile("media/bgm_source.m4a")}
+        startFrom={569}
+        volume={(f) => {
+          const fadeIn = interpolate(f, [0, 12], [0, 0.88], {
+            extrapolateLeft: "clamp",
+            extrapolateRight: "clamp",
+          });
+          const fadeOut = interpolate(
+            f,
+            [TOTAL_FRAMES - 30, TOTAL_FRAMES],
+            [0.88, 0],
+            {
+              extrapolateLeft: "clamp",
+              extrapolateRight: "clamp",
+            }
+          );
+          return Math.min(fadeIn, fadeOut);
+        }}
+      />
+
       <TransitionSeries>
-        {/* Beat 1 (72f) */}
-        <TransitionSeries.Sequence durationInFrames={72}>
+        {/* Beat 1: Bar 1 (4 beats, net 57f, starts f=0) */}
+        <TransitionSeries.Sequence durationInFrames={65}>
           <Beat1Hook />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -972,8 +996,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 2 (105f) */}
-        <TransitionSeries.Sequence durationInFrames={105}>
+        {/* Beat 2: Bars 2-3 (8 beats, net 113f, starts f=57) */}
+        <TransitionSeries.Sequence durationInFrames={121}>
           <Beat2ReferrerOpenQR />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -981,8 +1005,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 3 (120f) */}
-        <TransitionSeries.Sequence durationInFrames={120}>
+        {/* Beat 3: Bars 4-5 (8 beats, net 113f, starts f=170) */}
+        <TransitionSeries.Sequence durationInFrames={121}>
           <Beat3ReferrerShare />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -990,8 +1014,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 4 (84f) */}
-        <TransitionSeries.Sequence durationInFrames={84}>
+        {/* Beat 4: Bar 6 (4 beats, net 57f, starts f=283) */}
+        <TransitionSeries.Sequence durationInFrames={65}>
           <Beat4Handoff />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -999,8 +1023,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 5 (120f) */}
-        <TransitionSeries.Sequence durationInFrames={120}>
+        {/* Beat 5: Bars 7-8 (8 beats, net 113f, starts f=340) */}
+        <TransitionSeries.Sequence durationInFrames={121}>
           <Beat5FriendSignup />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -1008,8 +1032,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 6 (90f) */}
-        <TransitionSeries.Sequence durationInFrames={90}>
+        {/* Beat 6 (CHORUS 34.07s): Bars 9-10 (8 beats, net 114f, starts f=453) */}
+        <TransitionSeries.Sequence durationInFrames={122}>
           <Beat6FriendWatches />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -1017,8 +1041,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 7 (108f) */}
-        <TransitionSeries.Sequence durationInFrames={108}>
+        {/* Beat 7: Bars 11-12 (8 beats, net 113f, starts f=567) */}
+        <TransitionSeries.Sequence durationInFrames={121}>
           <Beat7ReferrerReward />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -1026,8 +1050,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 8 (66f) */}
-        <TransitionSeries.Sequence durationInFrames={66}>
+        {/* Beat 8: Bar 13 (4 beats, net 57f, starts f=680) */}
+        <TransitionSeries.Sequence durationInFrames={65}>
           <Beat8Closing />
         </TransitionSeries.Sequence>
         <TransitionSeries.Transition
@@ -1035,8 +1059,8 @@ export const AiueoReferrerPromo: React.FC = () => {
           timing={linearTiming({ durationInFrames: T })}
         />
 
-        {/* Beat 9 (84f) */}
-        <TransitionSeries.Sequence durationInFrames={84}>
+        {/* Beat 9: Bars 14-15.5 (6 beats, 85f, starts f=737, ends f=822) */}
+        <TransitionSeries.Sequence durationInFrames={85}>
           <Beat9Endcard />
         </TransitionSeries.Sequence>
       </TransitionSeries>
