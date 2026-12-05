@@ -315,6 +315,22 @@ function PlayerStudioContent() {
             )}
 
             <Link
+              href="/account"
+              style={{
+                padding: "5px 10px",
+                border: "1px solid #323232",
+                backgroundColor: "#1c1c1c",
+                color: "#ffffff",
+                fontSize: "12.5px",
+                fontWeight: 700,
+                whiteSpace: "nowrap",
+                flexShrink: 0,
+              }}
+            >
+              マイページ
+            </Link>
+
+            <Link
               href="/"
               style={{
                 padding: "5px 10px",

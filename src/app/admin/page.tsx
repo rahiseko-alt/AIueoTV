@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import Link from "next/link";
 import {
   Users,
@@ -10,9 +10,11 @@ import {
   Search,
   Download,
   ExternalLink,
+  ChevronRight,
 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
+import { AdminUserDetailView } from "@/components/AdminUserDetailView";
 
 type CrmModule = "customers" | "permissions" | "payouts" | "ledger";
 
@@ -41,6 +43,48 @@ function OperatorCrmContent() {
   const [inflowFilter, setInflowFilter] = useState<"ALL" | "紹介経由" | "直接流入">("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "継続中" | "解約済">("ALL");
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const userParam = new URLSearchParams(window.location.search).get("user");
+      if (userParam) setSelectedUserId(userParam);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedUserId(null);
+    };
+    if (selectedUserId) {
+      window.addEventListener("keydown", onKeyDown);
+    }
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedUserId]);
+
+  const openUserDetail = (userId: string) => {
+    setSelectedUserId(userId);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("user", userId);
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // Ignore
+    }
+  };
+
+  const closeUserDetail = () => {
+    setSelectedUserId(null);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("user");
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // Ignore
+    }
+  };
 
   const accountById = useMemo(() => {
     const map = new Map(accounts.map((a) => [a.id, a]));
@@ -633,6 +677,7 @@ function OperatorCrmContent() {
                       <th style={thStyle}>紹介者</th>
                       <th style={thStyle}>視聴</th>
                       <th style={thStyle}>分配 (P / 紹 / 運)</th>
+                      <th style={thStyle}>詳細</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -642,12 +687,36 @@ function OperatorCrmContent() {
                       const refName = c.referredByUserId
                         ? accountById.get(c.referredByUserId)?.name || "—"
                         : "—";
+                      const isSelected = selectedUserId === c.id;
                       return (
-                        <tr key={c.id}>
+                        <tr
+                          key={c.id}
+                          style={{
+                            backgroundColor: isSelected ? "#eff6ff" : undefined,
+                          }}
+                        >
                           <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
                             {c.crmCode}
                           </td>
-                          <td style={{ ...tdStyle, fontWeight: 700 }}>{c.name}</td>
+                          <td style={{ ...tdStyle, fontWeight: 700 }}>
+                            <button
+                              type="button"
+                              onClick={() => openUserDetail(c.id)}
+                              style={{
+                                background: "transparent",
+                                border: "none",
+                                padding: 0,
+                                color: "#1d4ed8",
+                                fontWeight: 800,
+                                fontSize: "13px",
+                                cursor: "pointer",
+                                textDecoration: "underline",
+                                textUnderlineOffset: "3px",
+                              }}
+                            >
+                              {c.name}
+                            </button>
+                          </td>
                           <td style={tdStyle}>
                             <button
                               type="button"
@@ -682,12 +751,54 @@ function OperatorCrmContent() {
                               {isRef ? "紹介経由" : "直接流入"}
                             </span>
                           </td>
-                          <td style={tdStyle}>{refName}</td>
+                          <td style={tdStyle}>
+                            {c.referredByUserId && accountById.has(c.referredByUserId) ? (
+                              <button
+                                type="button"
+                                onClick={() => openUserDetail(c.referredByUserId!)}
+                                style={{
+                                  background: "transparent",
+                                  border: "none",
+                                  padding: 0,
+                                  color: "#0f766e",
+                                  fontWeight: 700,
+                                  fontSize: "13px",
+                                  cursor: "pointer",
+                                }}
+                              >
+                                {refName}
+                              </button>
+                            ) : (
+                              refName
+                            )}
+                          </td>
                           <td style={{ ...tdStyle, fontWeight: 700 }}>{c.monthlyWatchMinutes}分</td>
                           <td style={{ ...tdStyle, fontFamily: "monospace", fontSize: "12px" }}>
                             {isActive
                               ? `¥600 / ¥${isRef ? 200 : 0} / ¥${isRef ? 200 : 400}`
                               : "—"}
+                          </td>
+                          <td style={tdStyle}>
+                            <button
+                              type="button"
+                              onClick={() => openUserDetail(c.id)}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "2px",
+                                padding: "4px 9px",
+                                borderRadius: "5px",
+                                border: "1px solid #cbd5e1",
+                                backgroundColor: "#ffffff",
+                                color: "#0f172a",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              <span>詳細</span>
+                              <ChevronRight size={13} />
+                            </button>
                           </td>
                         </tr>
                       );
@@ -709,7 +820,7 @@ function OperatorCrmContent() {
               }}
             >
               <div className="crm-table-wrap">
-                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "660px" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "700px" }}>
                   <thead>
                     <tr>
                       <th style={thStyle}>ID</th>
@@ -718,15 +829,39 @@ function OperatorCrmContent() {
                       <th style={thStyle}>プレイヤー (/studio)</th>
                       <th style={thStyle}>紹介者 (/partner)</th>
                       <th style={thStyle}>運営 (/admin)</th>
+                      <th style={thStyle}>詳細</th>
                     </tr>
                   </thead>
                   <tbody>
                     {accounts.map((acc) => (
-                      <tr key={acc.id}>
+                      <tr
+                        key={acc.id}
+                        style={{
+                          backgroundColor: selectedUserId === acc.id ? "#eff6ff" : undefined,
+                        }}
+                      >
                         <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
                           {acc.crmCode}
                         </td>
-                        <td style={{ ...tdStyle, fontWeight: 700 }}>{acc.name}</td>
+                        <td style={{ ...tdStyle, fontWeight: 700 }}>
+                          <button
+                            type="button"
+                            onClick={() => openUserDetail(acc.id)}
+                            style={{
+                              background: "transparent",
+                              border: "none",
+                              padding: 0,
+                              color: "#1d4ed8",
+                              fontWeight: 800,
+                              fontSize: "13px",
+                              cursor: "pointer",
+                              textDecoration: "underline",
+                              textUnderlineOffset: "3px",
+                            }}
+                          >
+                            {acc.name}
+                          </button>
+                        </td>
                         <td style={{ ...tdStyle, color: "#64748b", fontSize: "12px" }}>{acc.email}</td>
                         <td style={tdStyle}>
                           <button
@@ -785,6 +920,28 @@ function OperatorCrmContent() {
                             {acc.isAdmin ? "ON" : "OFF"}
                           </button>
                         </td>
+                        <td style={tdStyle}>
+                          <button
+                            type="button"
+                            onClick={() => openUserDetail(acc.id)}
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "2px",
+                              padding: "4px 9px",
+                              borderRadius: "5px",
+                              border: "1px solid #cbd5e1",
+                              backgroundColor: "#ffffff",
+                              color: "#0f172a",
+                              fontSize: "11.5px",
+                              fontWeight: 700,
+                              cursor: "pointer",
+                            }}
+                          >
+                            <span>詳細</span>
+                            <ChevronRight size={13} />
+                          </button>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -831,7 +988,25 @@ function OperatorCrmContent() {
                     <tbody>
                       {playerPayoutRows.map((pl) => (
                         <tr key={pl.id}>
-                          <td style={{ ...tdStyle, fontWeight: 700 }}>{pl.name}</td>
+                          <td style={{ ...tdStyle, fontWeight: 700 }}>
+                            <button
+                              type="button"
+                              onClick={() => openUserDetail(pl.id)}
+                              style={{
+                                background: "transparent",
+                                border: "none",
+                                padding: 0,
+                                color: "#1d4ed8",
+                                fontWeight: 800,
+                                fontSize: "13px",
+                                cursor: "pointer",
+                                textDecoration: "underline",
+                                textUnderlineOffset: "3px",
+                              }}
+                            >
+                              {pl.name}
+                            </button>
+                          </td>
                           <td style={tdStyle}>{pl.programCount}本</td>
                           <td style={tdStyle}>{pl.watchMinutes.toLocaleString()}分</td>
                           <td style={{ ...tdStyle, fontWeight: 700, color: "#1d4ed8" }}>
@@ -883,7 +1058,25 @@ function OperatorCrmContent() {
                     <tbody>
                       {referrerPayoutRows.map((r) => (
                         <tr key={r.id}>
-                          <td style={{ ...tdStyle, fontWeight: 700 }}>{r.name}</td>
+                          <td style={{ ...tdStyle, fontWeight: 700 }}>
+                            <button
+                              type="button"
+                              onClick={() => openUserDetail(r.id)}
+                              style={{
+                                background: "transparent",
+                                border: "none",
+                                padding: 0,
+                                color: "#1d4ed8",
+                                fontWeight: 800,
+                                fontSize: "13px",
+                                cursor: "pointer",
+                                textDecoration: "underline",
+                                textUnderlineOffset: "3px",
+                              }}
+                            >
+                              {r.name}
+                            </button>
+                          </td>
                           <td style={tdStyle}>{r.type}</td>
                           <td style={{ ...tdStyle, fontWeight: 800, color: "#166534" }}>
                             {r.activeCount}名
@@ -962,6 +1155,43 @@ function OperatorCrmContent() {
           )}
         </main>
       </div>
+
+      {/* Person Detail Slide-over Drawer */}
+      {selectedUserId && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="個人詳細"
+          onClick={closeUserDetail}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 70,
+            backgroundColor: "rgba(15, 23, 42, 0.48)",
+            display: "flex",
+            justifyContent: "flex-end",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              width: "100%",
+              maxWidth: "660px",
+              height: "100%",
+              backgroundColor: "#f1f5f9",
+              boxShadow: "-12px 0 36px rgba(15, 23, 42, 0.28)",
+              overflowY: "auto",
+              padding: "18px 18px 40px",
+            }}
+          >
+            <AdminUserDetailView
+              userId={selectedUserId}
+              onSelectUser={openUserDetail}
+              onClose={closeUserDetail}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

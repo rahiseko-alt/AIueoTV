@@ -37,6 +37,12 @@ interface RegisterProgramInput {
   thumbnailUrl?: string;
 }
 
+export interface AccountProfilePatch {
+  name?: string;
+  bankStatus?: "登録済" | "未登録";
+  subscriptionStatus?: SubscriptionStatus;
+}
+
 interface PlatformContextValue {
   // Unified CRM & RBAC accounts
   accounts: UserAccount[];
@@ -65,6 +71,11 @@ interface PlatformContextValue {
   logout: () => void;
   toggleUserRole: (userId: string, role: "isPlayer" | "isReferrer" | "isAdmin") => void;
   setSubscriptionStatus: (userId: string, status: SubscriptionStatus) => void;
+  updateAccountProfile: (
+    userId: string,
+    patch: AccountProfilePatch,
+    options?: { selfService?: boolean }
+  ) => Promise<UserAccount | null>;
   // Programs & players
   programs: ProgramItem[];
   players: PlayerProfile[];
@@ -398,6 +409,73 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }).catch(() => {});
   };
 
+  const updateAccountProfile: PlatformContextValue["updateAccountProfile"] = async (
+    userId,
+    patch,
+    options
+  ) => {
+    const cleanName =
+      typeof patch.name === "string" ? patch.name.trim().slice(0, 60) : undefined;
+    const normalizedPatch: AccountProfilePatch = {
+      ...(cleanName ? { name: cleanName } : {}),
+      ...(patch.bankStatus ? { bankStatus: patch.bankStatus } : {}),
+      ...(patch.subscriptionStatus ? { subscriptionStatus: patch.subscriptionStatus } : {}),
+    };
+    if (Object.keys(normalizedPatch).length === 0) return null;
+
+    setAccounts((prev) =>
+      prev.map((acc) => (acc.id === userId ? { ...acc, ...normalizedPatch } : acc))
+    );
+
+    if (!isUuid(userId)) {
+      return null;
+    }
+
+    try {
+      if (options?.selfService) {
+        const supabase = getSupabaseBrowserClient();
+        const { data: sessionData } = supabase
+          ? await supabase.auth.getSession()
+          : { data: { session: null } };
+        const token = sessionData.session?.access_token;
+        if (token) {
+          const res = await fetch("/api/account", {
+            method: "PATCH",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify(normalizedPatch),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as { account?: UserAccount };
+            if (data.account) {
+              upsertAccountInState(data.account);
+              return data.account;
+            }
+          }
+          return null;
+        }
+      }
+
+      const res = await fetch("/api/crm/accounts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId, ...normalizedPatch }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { account?: UserAccount };
+        if (data.account) {
+          upsertAccountInState(data.account);
+          return data.account;
+        }
+      }
+    } catch {
+      // Keep optimistic state if offline
+    }
+    return null;
+  };
+
   const addWatchMinutes = useCallback((programId: string, mins: number) => {
     const activeUserId = currentUserIdRef.current;
     setViewerWatchMap((prev) => ({
@@ -559,6 +637,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       logout,
       toggleUserRole,
       setSubscriptionStatus,
+      updateAccountProfile,
       programs,
       players,
       currentPlayer,

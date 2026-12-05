@@ -296,7 +296,7 @@ export default function DropoutStyleBrowsePage() {
                     CRM
                   </Link>
                 )}
-                <Link href="/login" className="dropout-nav-item">
+                <Link href="/account" className="dropout-nav-item">
                   {currentUser.name}
                 </Link>
               </>

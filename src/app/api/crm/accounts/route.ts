@@ -65,10 +65,12 @@ export async function PATCH(request: Request) {
   try {
     const body = (await request.json()) as {
       userId?: string;
+      name?: string;
       isPlayer?: boolean;
       isReferrer?: boolean;
       isAdmin?: boolean;
       subscriptionStatus?: SubscriptionStatus;
+      bankStatus?: "登録済" | "未登録";
     };
 
     if (!isUuid(body.userId)) {
@@ -78,11 +80,17 @@ export async function PATCH(request: Request) {
     const updates: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
     };
+    if (typeof body.name === "string" && body.name.trim().length > 0) {
+      updates.display_name = body.name.trim().slice(0, 60);
+    }
     if (typeof body.isPlayer === "boolean") updates.is_player = body.isPlayer;
     if (typeof body.isReferrer === "boolean") updates.is_referrer = body.isReferrer;
     if (typeof body.isAdmin === "boolean") updates.is_admin = body.isAdmin;
     if (body.subscriptionStatus) {
       updates.subscription_status = appStatusToDb(body.subscriptionStatus);
+    }
+    if (body.bankStatus === "登録済" || body.bankStatus === "未登録") {
+      updates.bank_status = body.bankStatus === "登録済" ? "registered" : "unregistered";
     }
 
     const { data, error } = await supabase
@@ -96,9 +104,19 @@ export async function PATCH(request: Request) {
       return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
+    const account = mapProfileRowToUserAccount(data as ProfileRow);
+    const billingMonth = getCurrentBillingMonthJst();
+    const { data: watchRows } = await supabase
+      .from("watch_logs")
+      .select("watched_seconds")
+      .eq("viewer_id", body.userId)
+      .eq("billing_month", billingMonth);
+    const totalSec = (watchRows || []).reduce((acc, w) => acc + (w.watched_seconds || 0), 0);
+    account.monthlyWatchMinutes = Math.round(totalSec / 60);
+
     return NextResponse.json({
       updated: true,
-      account: mapProfileRowToUserAccount(data as ProfileRow),
+      account,
     });
   } catch (error) {
     return NextResponse.json(
