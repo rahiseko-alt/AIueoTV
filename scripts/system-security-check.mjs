@@ -283,6 +283,12 @@ for (const rel of routeFiles) {
     (inviteTokensRoute.match(/requireAdmin\(/g) || []).length >= 3,
     "src/app/api/admin/invite-tokens/route.ts: GET, POST, PATCH must all call requireAdmin"
   );
+
+  const adminPayoutsRoute = readFile("src/app/api/admin/payouts/route.ts");
+  assertInvariant(
+    (adminPayoutsRoute.match(/requireAdmin\(/g) || []).length >= 3,
+    "src/app/api/admin/payouts/route.ts: GET, POST, PATCH must all call requireAdmin"
+  );
 }
 
 if (failures.length > 0) {

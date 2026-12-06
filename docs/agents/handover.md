@@ -8,6 +8,23 @@
 
 ---
 
+## 2026-12-06 フェーズ2（P1報酬集計厳密化・異常視聴検知・月次締め確定）PR作成（`feat/p1-payout-integrity`）
+
+### 決めたこと
+- PR #21（フェーズ1: P0）を `master` へマージ済み。続いてフェーズ2（P1）を小分けPR化（詳細は [`payouts.ts`](../../src/lib/payouts.ts)・[`watchAnomaly.ts`](../../src/lib/security/watchAnomaly.ts)・[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)・[`AdminMonthlyClosePanel.tsx`](../../src/components/AdminMonthlyClosePanel.tsx)・[`20261206_p1_payout_integrity.sql`](../../supabase/migrations/20261206_p1_payout_integrity.sql) を参照）。
+- **判断理由（Why）**: 手動・テスト会員が売上・報酬原資に混在していた問題と、月途中の番組削除で視聴実績が消える問題を根本解消するため、本番計算は Stripe 検証済会員（または `payment_transactions` の `paid` 実績）のみ・対象月の `watch_logs` 直接集計へ統一。さらに1日有効視聴上限を8時間→4時間へ引き締め、異常視聴パターンを検知して支払い前保留（`payoutHold`）に回す仕組みと、イミュータブルな月次確定スナップショット／振込管理を実装した。
+- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（17 APIルート静的検査＋14単体テスト）・`node scripts/live-api-audit.mjs`（15シナリオ）すべて通過。
+
+### 次にやること
+1. フェーズ2 PR をレビュー・マージし、Supabase SQL Editor で [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql) と [`20261206_p1_payout_integrity.sql`](../../supabase/migrations/20261206_p1_payout_integrity.sql) を本番DBへ適用する。
+2. フェーズ3（P1: Stripe Checkout / Webhook 連携、`payment_transactions` 自動記録・返金/解約同期）に着手する。
+3. 本番（https://aiueotv.vercel.app ）で Bunny 実動画再生・ランダムローディング・専用無料招待トークン・月次締め画面を実機確認する。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未適用（運営操作待ち）**: `20261206_p0_security_hardening.sql` および `20261206_p1_payout_integrity.sql` の本番Supabase適用。
+- **未着手（フェーズ3）**: Stripe Checkout / Webhook の実決済連携。
+
 ## 2026-12-06 フェーズ1（P0セキュリティ残課題）改修・PR作成（`feat/p0-security-hardening`）
 
 ### 決めたこと
@@ -41,20 +58,4 @@
 ### 未解決の問題
 - **未確認**: 本番で新規登録した動画が Bunny 側「Processing video」完了後に署名付きで最後まで再生・視聴計測されるかは実機確認待ち。
 - **未接続**: Stripe 決済・Webhook は未実装（現在は管理者が `manual_test` / `manual_comp` のみ切替可能）。
-
-## 2026-12-06 ログイン画面の文言とプロフィール表示を整理（PR #14・#15 マージ）
-
-**決めたこと**
-
-- Googleボタンは「Googleアカウントで始める／（新規登録・ログイン）」の2行表示（PR #14）
-- 権利表示は「ライセンス：運営 + プレイヤー + 紹介者 + 視聴者」（視聴者は全員）、トップ右上はアイコンのみ、マイページの名前見出しは削除（PR #15）
-
-**次にやること**
-
-- 本番で Googleログイン→Googleアイコン表示を確認（Supabase の URL Configuration と `avatar_url` 列追加が済んでいるか）
-- マイページに名前が出なくてよいか利用者に確認済みか見直す
-
-**未解決の問題**
-
-- Stripe 実決済連携は未接続
 

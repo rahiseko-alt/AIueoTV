@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
+import { AdminMonthlyClosePanel } from "@/components/AdminMonthlyClosePanel";
 import {
   FreeAccessType,
   FREE_ACCESS_LABELS,
@@ -1603,11 +1604,13 @@ function OperatorCrmContent() {
 
           {/* TAB 3: 仕訳 */}
           {activeTab === "ledger" && (
-            <section style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "18px" }}>
+            <div>
+              <AdminMonthlyClosePanel />
+              <section style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "18px" }}>
               <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "12px", flexWrap: "wrap" }}>
                 <div>
                   <div style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a" }}>
-                    月次売上・分配仕訳（{billingMonth} / 有料会員 {ledger.activeCustomers.length}名）
+                    月次売上・分配仕訳（{billingMonth} / 実決済会員 {ledger.activeCustomers.length}名）
                   </div>
                   <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "6px" }}>
                     <span
@@ -1634,8 +1637,8 @@ function OperatorCrmContent() {
                         fontWeight: 700,
                       }}
                     >
-                      手動設定・テスト含む: {ledger.manualActiveCount}名
-                      {ledger.manualActiveCount > 0 ? "（試算値含む）" : ""}
+                      手動設定・テスト会員: {ledger.manualActiveCount}名
+                      {ledger.manualActiveCount > 0 ? "（支払原資から除外済）" : ""}
                     </span>
                   </div>
                 </div>
@@ -1691,6 +1694,7 @@ function OperatorCrmContent() {
                 </div>
               </div>
             </section>
+            </div>
           )}
         </main>
       </div>
