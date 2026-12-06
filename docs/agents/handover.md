@@ -8,28 +8,21 @@
 
 ---
 
-## 2026-12-06 フェーズ3（Stripe連携）＋20シナリオ二面ブラインドテスト検出P0/P1修正（PR #23）
+## 2026-12-06 PR #21〜#23 本番マージ・Supabase SQL 3本適用完了（Stripe設定は保留方針）
 
 ### 決めたこと
-- PR #21（P0）・PR #22（P1報酬厳密化）を `master` へマージ後、フェーズ3（Stripe Checkout・Portal・Webhook）を PR #23（`feat/p1-stripe-billing`）で実装。
-- 致命的バッドシナリオ20件の二面ブラインドテスト（コードのみ監査 × ブラウザ操作のみ検証）を実施し、検出された **P0（BS-06）＋P1（BS-05/07/09/12/14/16/20）** をすべて PR #23 に追加修正した：
-  - **BS-06/BS-05**: `stripe_webhook_events` 全イベント冪等テーブル追加、`charge.refunded` での元請求月紐づけ＋全額返金自動解約、`admin/payouts` での `paid - refunded` 純額計算＆実決済0件時の架空売上フォールバック廃止。
-  - **BS-07**: [`watchAccess.ts`](../../src/lib/auth/watchAccess.ts) と紹介者系API（`partner/summary`・`account`・`bootstrap`）を `billing_source === 'stripe'` 限定に統一。
-  - **BS-09/BS-12**: 異常検知を DB 側全件集計 RPC `get_monthly_viewer_player_watch_summary` へ変更し、`PATCH /api/admin/payouts` に未解除 `payoutHold` の409拒否・未来月確定400拒否を追加。
-  - **BS-14/BS-16/BS-20**: 未エンコード動画の仮尺上限600秒クランプ、本番での Bunny 設定欠損・`/api/session` RPC欠損時503フェイルクローズ、[`PlatformContext.tsx`](../../src/context/PlatformContext.tsx) の本番モックフォールバック禁止。
-- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（20 APIルート静的検査＋16単体テスト）・`node scripts/live-api-audit.mjs`（16シナリオ＋返金自動解約/純額除外）すべて通過。
+- PR #21（P0セキュリティ）・PR #22（P1報酬厳密化・月次締め）・PR #23（Stripe連携コード＋20シナリオ二面ブラインドテストP0/P1修正）をすべて `master` へマージ＆Vercel 本番反映完了。
+- **本番DB適用済み**: Supabase SQL Editor で [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql)・[`20261206_p1_payout_integrity.sql`](../../supabase/migrations/20261206_p1_payout_integrity.sql)・[`20261206_p1_stripe_billing.sql`](../../supabase/migrations/20261206_p1_stripe_billing.sql) の3本を実行完了。
+- **方針（Why）**: 利用者指示により、**Stripe のダッシュボード設定（商品・Webhook登録）と Vercel 環境変数登録はまだ行わない**（課金開始直前に実施する。コードは未設定時に503フェイルクローズするため試験運用には支障なし）。
 
 ### 次にやること
-1. PR #23 をレビュー・マージする。
-2. Supabase SQL Editor で3本の冪等マイグレーションを順に適用する：
-   - [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql)
-   - [`20261206_p1_payout_integrity.sql`](../../supabase/migrations/20261206_p1_payout_integrity.sql)
-   - [`20261206_p1_stripe_billing.sql`](../../supabase/migrations/20261206_p1_stripe_billing.sql)
-3. Vercel 本番環境変数へ Stripe 本番キー（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を設定し、Stripe Dashboard に Webhook URL（`https://aiueotv.vercel.app/api/webhooks/stripe`）を登録する。
+1. 本番（https://aiueotv.vercel.app ）で Bunny 実動画再生・視聴計測・専用無料招待トークン発行・管理画面の月次締めパネルを実機確認する。
+2. 課金開始の準備ができたら、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を作成し、Vercel 本番環境変数へ `STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET` を登録して再デプロイする。
 - 次回使うスキル: `dev-flow`
 
 ### 未解決の問題
-- **未適用（運営操作待ち）**: 上記3本の SQL マイグレーション本番適用、および Stripe 本番キー・Webhook 登録。
+- **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）および Vercel 環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）はまだ未登録。
+- **未確認**: 本番での実動画再生・視聴計測・専用無料招待トークンの実機動作確認。
 
 ## 2026-12-06 フェーズ2（P1報酬集計厳密化・異常視聴検知・月次締め確定）PR作成（`feat/p1-payout-integrity`）
 
