@@ -8,6 +8,22 @@
 
 ---
 
+## 2026-12-06 ログイン画面の文言とプロフィール表示を整理（PR #14・#15 マージ）
+
+**決めたこと**
+
+- Googleボタンは「Googleアカウントで始める／（新規登録・ログイン）」の2行表示（PR #14）
+- 権利表示は「ライセンス：運営 + プレイヤー + 紹介者 + 視聴者」（視聴者は全員）、トップ右上はアイコンのみ、マイページの名前見出しは削除（PR #15）
+
+**次にやること**
+
+- 本番で Googleログイン→Googleアイコン表示を確認（Supabase の URL Configuration と `avatar_url` 列追加が済んでいるか）
+- マイページに名前が出なくてよいか利用者に確認済みか見直す
+
+**未解決の問題**
+
+- Stripe 実決済連携は未接続
+
 ## 2026-12-06 認証をGoogleアカウントのみに統一（PR #12・#13 マージ）
 
 **決めたこと**
@@ -41,26 +57,6 @@
 
 - PR #12 を利用者確認のうえ `master` へマージする
 - Supabase 管理画面（Authentication → Providers → Google）で Google OAuth を有効化し、URL Configuration に `https://aiueotv.vercel.app/**` を追加、あわせて SQL Editor で `alter table public.profiles add column if not exists avatar_url text;` を実行する
-
-**未解決の問題**
-
-- Stripe 実決済連携（Checkout / Webhook）は未接続
-
-## 2026-12-06 マイページUI刷新・Googleアカウントアイコン対応・最上部3色グラデーションバナーを実装（PR #11 作成）
-
-**決めたこと**
-
-- 一般視聴者にも迷いにくい画面へ改善するため、以下を `fix/account-ux-avatar-and-banner-design` ブランチで実装し PR #11 を作成（本番反映は利用者確認待ち）
-  1. **マイページ（`/account`）のUI整理**（`src/app/account/page.tsx`・`src/app/globals.css`）：太いピル型タブを YouTube 風のシンプルな下線タブへ変更し、緑ピルバッジや重複ピルボタン（`プロフィール編集`・`プラン・視聴権限を確認`）を撤去。視聴権限と役割（運営・紹介者など）は落ち着いたプレーンテキスト2行表示へ統一し、左上戻りリンクも「← トップへ」に整理
-  2. **Googleアカウントアイコン対応**（`src/components/UserAvatar.tsx`・`src/app/api/auth/bootstrap/route.ts`・`src/lib/rbac.ts`・`src/lib/supabase/mappers.ts`・`supabase/schema.sql`）：Supabase Auth の Google `avatar_url` / `picture` を取得・保存し、ヘッダーとマイページに反映（未設定時や読込失敗時は落ち着いた丸型イニシャルへフォールバック）
-  3. **トップ最上部3スライドバナーの配色刷新**（`src/app/page.tsx`）：黄色ベタ塗りから、プレイヤー向け（深いブルー系）・紹介者向け（エメラルドグリーン系）・視聴者向け（ウォームアンバー系）の3色グラデーション＋白文字へ変更し、1枚目の表記も「プレイヤー」で統一
-- Playwright（375×812）でバナー3種・マイページの表示を確認し、一般人想定UXレビュアーサブエージェントから「合格」評価を取得（指摘された改行位置・表記統一・戻るリンク名も反映済み）
-- `npx tsc --noEmit && npm run build` 通過済み
-
-**次にやること**
-
-- PR #11 を利用者確認のうえ `master` へマージする
-- Googleログイン時のアイコンをDBへ永続化したい場合、Supabase SQL Editor で `alter table public.profiles add column if not exists avatar_url text;` を実行する
 
 **未解決の問題**
 
