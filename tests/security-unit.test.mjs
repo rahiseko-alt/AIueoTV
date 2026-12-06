@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   allocatePoolLargestRemainder,
   calculatePlatformLedger,
+  computeRecipientAdjustmentDeltas,
   filterPayoutEligiblePrograms,
 } from "../src/lib/payouts.ts";
 import { buildCsvString, escapeCsvCell } from "../src/lib/csv.ts";
@@ -749,3 +750,195 @@ test("P0 payouts: odd net amounts preserve exact yen conservation across pools",
     333
   );
 });
+
+test("P0 payouts: post-close refund & chargeback_won adjustments offset per-recipient payouts accurately", () => {
+  const referrer = {
+    id: "11111111-1111-4111-8111-111111111111",
+    crmCode: "USR-111111",
+    name: "Referrer",
+    email: "ref@example.com",
+    isPlayer: false,
+    isReferrer: true,
+    isAdmin: false,
+    referredByUserId: null,
+    subscriptionStatus: "未契約",
+    billingSource: "none",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-10-01",
+    bankStatus: "登録済",
+  };
+  const playerA = {
+    ...referrer,
+    id: "22222222-2222-4222-8222-222222222222",
+    name: "PlayerA",
+    isPlayer: true,
+    isReferrer: false,
+  };
+  const playerB = {
+    ...referrer,
+    id: "33333333-3333-4333-8333-333333333333",
+    name: "PlayerB",
+    isPlayer: true,
+    isReferrer: false,
+  };
+  const member1 = {
+    ...referrer,
+    id: "44444444-4444-4444-8444-444444444444",
+    name: "Member1",
+    isReferrer: false,
+    referredByUserId: referrer.id,
+    subscriptionStatus: "継続中",
+    billingSource: "stripe",
+  };
+  const member2 = {
+    ...member1,
+    id: "55555555-5555-4555-8555-555555555555",
+    name: "Member2",
+  };
+
+  // Original closed month 2026-10 had 75% watch on PlayerA and 25% on PlayerB
+  const closedSnapshots = new Map([
+    [
+      "2026-10",
+      {
+        playerPayoutRows: [
+          { id: playerA.id, watchSeconds: 750 },
+          { id: playerB.id, watchSeconds: 250 },
+        ],
+      },
+    ],
+  ]);
+
+  // ¥1,000 chargeback debit + ¥400 partial win credit = net -¥600 adjustment (-¥360 player, -¥120 ref, -¥120 op)
+  const adjSummary = computeRecipientAdjustmentDeltas(
+    [
+      {
+        id: "adj-1",
+        original_billing_month: "2026-10",
+        user_id: member1.id,
+        direction: "debit",
+        reason: "chargeback_dispute",
+        amount_jpy: 1000,
+        status: "pending",
+      },
+      {
+        id: "adj-2",
+        original_billing_month: "2026-10",
+        user_id: member1.id,
+        direction: "credit",
+        reason: "chargeback_won",
+        amount_jpy: 400,
+        status: "pending",
+      },
+    ],
+    [referrer, playerA, playerB, member1, member2],
+    closedSnapshots
+  );
+
+  // PlayerA: 75% of -600 = -450, + 75% of 240 = +180 => -270
+  // PlayerB: 25% of -600 = -150, + 25% of 240 = +60  => -90
+  assert.equal(adjSummary.playerDeltas[playerA.id], -270);
+  assert.equal(adjSummary.playerDeltas[playerB.id], -90);
+  assert.equal(adjSummary.referrerDeltas[referrer.id], -120);
+  assert.equal(adjSummary.operatorDelta, -120);
+
+  // Next month has ¥2,000 gross revenue (¥1,200 player pool split 50/50 -> ¥600 each; ¥400 referrer pool)
+  const ledger = calculatePlatformLedger(
+    [referrer, playerA, playerB, member1, member2],
+    [],
+    {
+      includeDemo: false,
+      includeManualForSimulation: false,
+      netPaidAmountByUser: {
+        [member1.id]: 1000,
+        [member2.id]: 1000,
+      },
+      watchSecondsByPlayer: {
+        [playerA.id]: { validSeconds: 500, freeSeconds: 0 },
+        [playerB.id]: { validSeconds: 500, freeSeconds: 0 },
+      },
+      recipientAdjustments: adjSummary,
+    }
+  );
+
+  const rowA = ledger.playerPayoutRows.find((r) => r.id === playerA.id);
+  const rowB = ledger.playerPayoutRows.find((r) => r.id === playerB.id);
+  const rowRef = ledger.referrerPayoutRows.find((r) => r.id === referrer.id);
+  assert.equal(rowA?.watchPayout, 330); // 600 - 270
+  assert.equal(rowB?.watchPayout, 510); // 600 - 90
+  assert.equal(rowRef?.monthlyPayout, 280); // 400 - 120
+  assert.equal(ledger.totalPlayerPool, 840);
+  assert.equal(ledger.totalReferrerPool, 280);
+  assert.equal(ledger.totalUnrecoveredShortfallJpy, 0);
+});
+
+test("P0 payouts: records explicit unrecoveredShortfalls when next-month earnings cannot cover post-close clawback", () => {
+  const referrer = {
+    id: "11111111-1111-4111-8111-111111111111",
+    crmCode: "USR-111111",
+    name: "Ref",
+    email: "ref@example.com",
+    isPlayer: false,
+    isReferrer: true,
+    isAdmin: false,
+    referredByUserId: null,
+    subscriptionStatus: "未契約",
+    billingSource: "none",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-10-01",
+    bankStatus: "登録済",
+  };
+  const player = {
+    ...referrer,
+    id: "22222222-2222-4222-8222-222222222222",
+    name: "Player",
+    isPlayer: true,
+    isReferrer: false,
+  };
+  const member = {
+    ...referrer,
+    id: "33333333-3333-4333-8333-333333333333",
+    name: "Member",
+    isReferrer: false,
+    referredByUserId: referrer.id,
+    subscriptionStatus: "解約済",
+    billingSource: "stripe",
+  };
+
+  const adjSummary = computeRecipientAdjustmentDeltas(
+    [
+      {
+        id: "adj-shortfall-1",
+        original_billing_month: "2026-10",
+        user_id: member.id,
+        direction: "debit",
+        reason: "post_close_refund",
+        amount_jpy: 1000,
+        status: "pending",
+      },
+    ],
+    [referrer, player, member],
+    new Map([["2026-10", { playerPayoutRows: [{ id: player.id, watchSeconds: 1000 }] }]])
+  );
+
+  // Next month has ¥0 revenue -> player has ¥600 shortfall, referrer has ¥200 shortfall (total ¥800)
+  const ledger = calculatePlatformLedger([referrer, player, member], [], {
+    includeDemo: false,
+    includeManualForSimulation: false,
+    netPaidAmountByUser: {},
+    watchSecondsByPlayer: {},
+    recipientAdjustments: adjSummary,
+  });
+
+  assert.equal(ledger.totalPlayerPool, 0);
+  assert.equal(ledger.totalReferrerPool, 0);
+  assert.equal(ledger.totalUnrecoveredShortfallJpy, 800);
+  assert.equal(ledger.unrecoveredShortfalls.length, 2);
+});
+
