@@ -170,7 +170,13 @@ export function AuthGateView({
                   <span>
                     {isSubmitting
                       ? "Googleへ移動中..."
-                      : "Googleアカウントで始める（新規登録・ログイン）"}
+                      : (
+                          <>
+                            Googleアカウントで始める
+                            <br />
+                            （新規登録・ログイン）
+                          </>
+                        )}
                   </span>
                 </button>
 
