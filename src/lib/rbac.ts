@@ -171,6 +171,16 @@ export function getRoleBadges(user: UserAccount): string[] {
   return badges;
 }
 
+/** 保有する権利を「運営 + プレイヤー + 紹介者 + 視聴者」の形で返す（視聴者は全員に付く） */
+export function getLicenseText(user: UserAccount): string {
+  const parts: string[] = [];
+  if (user.isAdmin) parts.push("運営");
+  if (user.isPlayer) parts.push("プレイヤー");
+  if (user.isReferrer) parts.push("紹介者");
+  parts.push("視聴者");
+  return `ライセンス：${parts.join(" + ")}`;
+}
+
 const DEMO_11_DAYS_LATER = new Date(Date.now() + 11 * 24 * 60 * 60 * 1000).toISOString();
 const DEMO_EXPIRED_2_DAYS_AGO = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
 

@@ -542,19 +542,6 @@ export default function DropoutStyleBrowsePage() {
                       avatarUrl={currentUser.avatarUrl}
                       size={30}
                     />
-                    <span
-                      className="site-header-avatar-name"
-                      style={{
-                        fontSize: "13px",
-                        fontWeight: 700,
-                        maxWidth: "120px",
-                        overflow: "hidden",
-                        textOverflow: "ellipsis",
-                        whiteSpace: "nowrap",
-                      }}
-                    >
-                      {currentUser.name}
-                    </span>
                     <ChevronDown size={14} color="#aaaaaa" />
                   </button>
 

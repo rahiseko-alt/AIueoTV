@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { LogOut, ArrowRight } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
-import { getAccountAccessSummary, getRoleBadges } from "@/lib/rbac";
+import { getAccountAccessSummary, getLicenseText } from "@/lib/rbac";
 import { AuthGateView } from "@/components/AuthGateView";
 import { UserAvatar } from "@/components/UserAvatar";
 
@@ -79,7 +79,7 @@ function LoginContent() {
                 {access.label}
               </div>
               <div style={{ fontSize: "12px", color: "#737373", marginTop: "1px" }}>
-                {getRoleBadges(currentUser).join(" / ")}
+                {getLicenseText(currentUser)}
               </div>
             </div>
           </div>

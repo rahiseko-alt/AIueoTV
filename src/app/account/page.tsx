@@ -29,7 +29,7 @@ import {
   SubscriptionStatus,
   MAX_DEVICES_PER_ACCOUNT,
   getAccountAccessSummary,
-  getRoleBadges,
+  getLicenseText,
 } from "@/lib/rbac";
 import { UserAvatar } from "@/components/UserAvatar";
 import { isUuid } from "@/lib/supabase/mappers";
@@ -557,22 +557,11 @@ function MemberAccountContent() {
                   />
 
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <h1
-                      style={{
-                        fontSize: "20px",
-                        fontWeight: 700,
-                        color: "#ffffff",
-                        overflowWrap: "anywhere",
-                        margin: 0,
-                      }}
-                    >
-                      {currentUser.name}
-                    </h1>
                     <div
                       style={{
                         fontSize: "13px",
                         color: "#9ca3af",
-                        marginTop: "3px",
+                        marginTop: "0px",
                         overflowWrap: "anywhere",
                       }}
                     >
@@ -588,7 +577,7 @@ function MemberAccountContent() {
                     >
                       <div>{accessSummary.label}</div>
                       <div style={{ color: "#8c8c8c", marginTop: "1px" }}>
-                        {getRoleBadges(currentUser).join(" / ")}
+                        {getLicenseText(currentUser)}
                       </div>
                     </div>
                     {!isSubscribed && !isUnlimitedFree && (
