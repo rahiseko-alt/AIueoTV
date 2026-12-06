@@ -1156,72 +1156,292 @@ textarea {
 }
 
 /* ==========================================================================
-   Netflix-Style Member Entry TOP & Login Gate (AuthGateView)
+   Netflix-Exact Full-Bleed Tilted Poster Wall TOP & Login Gate
    ========================================================================== */
 
-.auth-gate-root {
+.nf-root {
   min-height: 100vh;
-  background-color: #0e0e0e;
+  background-color: #000000;
   color: #ffffff;
   display: flex;
   flex-direction: column;
 }
 
-.auth-gate-header {
-  position: sticky;
-  top: 0;
-  z-index: 40;
-  background-color: rgba(14, 14, 14, 0.85);
-  backdrop-filter: blur(8px);
+.nf-hero {
+  position: relative;
+  min-height: 100svh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
 }
 
-.auth-gate-header-inner {
+.nf-wall {
+  position: absolute;
+  inset: -14% -16%;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.nf-wall-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  transform: rotate(-10deg) scale(1.18);
+  transform-origin: center;
+}
+
+.nf-wall-tile {
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: #141414;
+  aspect-ratio: 3 / 4;
+}
+
+.nf-wall-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: saturate(0.95);
+}
+
+.nf-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: radial-gradient(
+      ellipse at center,
+      rgba(0, 0, 0, 0.58) 0%,
+      rgba(0, 0, 0, 0.82) 72%,
+      rgba(0, 0, 0, 0.94) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.72) 0%,
+      rgba(0, 0, 0, 0.25) 35%,
+      rgba(0, 0, 0, 0.55) 75%,
+      #000000 100%
+    );
+}
+
+.nf-header {
+  position: relative;
+  z-index: 10;
+  width: 100%;
   max-width: 1200px;
   margin: 0 auto;
-  padding: 14px 24px;
+  padding: 20px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
 
-.auth-gate-hero {
+.nf-logo {
+  font-family: 'Archivo Black', 'Impact', sans-serif;
+  font-weight: 900;
+  font-size: 26px;
+  letter-spacing: -0.03em;
+  color: #feea3b;
+  white-space: nowrap;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
+}
+
+.nf-header-btn {
+  padding: 7px 16px;
+  border-radius: 4px;
+  border: none;
+  background-color: #feea3b;
+  color: #000000;
+  font-size: 13.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nf-content {
   position: relative;
-  overflow: hidden;
-  padding: 56px 20px 64px;
+  z-index: 10;
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-}
-
-.auth-gate-backdrop {
-  position: absolute;
-  inset: 0;
-  background-size: cover;
-  background-position: center;
-  opacity: 0.34;
-  transform: scale(1.03);
-}
-
-.auth-gate-scrim {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    180deg,
-    rgba(14, 14, 14, 0.65) 0%,
-    rgba(14, 14, 14, 0.8) 55%,
-    #0e0e0e 100%
-  );
-}
-
-.auth-gate-center {
-  position: relative;
-  z-index: 2;
-  width: 100%;
-  max-width: 600px;
-  margin: 0 auto;
   text-align: center;
+  padding: 24px 20px 56px;
+  width: 100%;
+  max-width: 660px;
+  margin: 0 auto;
+}
+
+.nf-vip-pill {
+  display: inline-block;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background-color: rgba(254, 234, 59, 0.2);
+  border: 1px solid #feea3b;
+  color: #feea3b;
+  font-size: 12px;
+  font-weight: 800;
+  margin-bottom: 14px;
+}
+
+.nf-title {
+  font-size: clamp(30px, 5.2vw, 52px);
+  font-weight: 900;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  margin: 0 0 14px;
+  text-shadow: 0 4px 20px rgba(0, 0, 0, 0.7);
+}
+
+.nf-price {
+  font-size: clamp(16px, 2.2vw, 20px);
+  font-weight: 600;
+  line-height: 1.5;
+  color: #ffffff;
+  margin: 0 0 20px;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.nf-prompt {
+  font-size: clamp(14.5px, 1.9vw, 17px);
+  font-weight: 500;
+  line-height: 1.55;
+  color: #f3f4f6;
+  margin: 0 0 20px;
+  max-width: 520px;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.7);
+}
+
+.nf-email-form {
+  width: 100%;
+  max-width: 540px;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.nf-input {
+  width: 100%;
+  min-height: 52px;
+  padding: 13px 16px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  background-color: rgba(15, 15, 15, 0.74);
+  color: #ffffff;
+  font-size: 16px;
+  backdrop-filter: blur(4px);
+}
+
+.nf-input::placeholder {
+  color: #b8b8b8;
+}
+
+.nf-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 52px;
+  padding: 0 24px;
+  border-radius: 4px;
+  border: none;
+  background-color: #feea3b;
+  color: #000000;
+  font-size: 18px;
+  font-weight: 900;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.nf-cta-full {
+  width: 100%;
+  font-size: 16px;
+}
+
+.nf-auth-panel {
+  width: 100%;
+  max-width: 400px;
+  background-color: rgba(0, 0, 0, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 28px 24px;
+  text-align: left;
+  backdrop-filter: blur(8px);
+}
+
+.nf-panel-title {
+  font-size: 24px;
+  font-weight: 900;
+  color: #ffffff;
+  margin: 0 0 18px;
+}
+
+.nf-stack-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.nf-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: none;
+  color: #d4d4d4;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  margin-bottom: 12px;
+}
+
+.nf-eye-btn {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #b8b8b8;
+  cursor: pointer;
+  padding: 4px;
+  display: inline-flex;
+  align-items: center;
+}
+
+.nf-switch-link {
+  margin-top: 16px;
+  width: 100%;
+  background: transparent;
+  border: none;
+  color: #d4d4d4;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: center;
+}
+
+.nf-error {
+  font-size: 13px;
+  color: #fca5a5;
+  font-weight: 700;
+  text-align: left;
+}
+
+.nf-info {
+  font-size: 13px;
+  color: #86efac;
+  font-weight: 700;
+  text-align: left;
 }
 
 .auth-gate-container {
@@ -1232,54 +1452,10 @@ textarea {
   margin: 0 auto;
 }
 
-.auth-gate-badge {
-  display: inline-block;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background-color: rgba(254, 234, 59, 0.18);
-  border: 1px solid rgba(254, 234, 59, 0.45);
-  color: #feea3b;
-  font-size: 12px;
-  font-weight: 800;
-  margin-bottom: 12px;
-}
-
-.auth-gate-badge-vip {
-  background-color: rgba(254, 234, 59, 0.24);
-  border-color: #feea3b;
-}
-
-.auth-gate-title {
-  font-size: clamp(24px, 4.2vw, 40px);
-  font-weight: 900;
-  line-height: 1.2;
-  letter-spacing: -0.02em;
-  color: #ffffff;
-  margin: 0 0 8px;
-}
-
-.auth-gate-subline {
-  font-size: 15px;
-  font-weight: 600;
-  color: #d4d4d4;
-  margin: 0 0 22px;
-}
-
-.auth-gate-card {
-  width: 100%;
-  max-width: 420px;
-  margin: 0 auto;
-  background-color: rgba(20, 20, 20, 0.92);
-  border: 1px solid #2e2e2e;
-  border-radius: 12px;
-  padding: 20px 18px;
-  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65);
-}
-
 .auth-gate-preview {
-  padding: 32px 24px 48px;
-  border-top: 1px solid #202020;
-  background-color: #111111;
+  padding: 32px 24px 56px;
+  border-top: 2px solid #1f1f1f;
+  background-color: #000000;
 }
 
 .auth-gate-preview-grid {
@@ -1304,7 +1480,7 @@ textarea {
   aspect-ratio: 16 / 9;
   border-radius: 6px;
   overflow: hidden;
-  background-color: #202020;
+  background-color: #181818;
   margin-bottom: 6px;
 }
 
@@ -1327,6 +1503,10 @@ textarea {
 }
 
 @media (max-width: 900px) {
+  .nf-wall-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
   .auth-gate-preview-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
@@ -1334,21 +1514,30 @@ textarea {
 }
 
 @media (max-width: 640px) {
-  .auth-gate-header-inner {
-    padding: 12px 14px;
+  .nf-header {
+    padding: 18px 18px;
   }
-  .auth-gate-hero {
-    padding: 28px 14px 36px;
+  .nf-logo {
+    font-size: 23px;
   }
-  .auth-gate-subline {
-    font-size: 13.5px;
-    margin-bottom: 16px;
+  .nf-content {
+    padding: 16px 22px 48px;
   }
-  .auth-gate-card {
-    padding: 16px 14px;
+  .nf-email-form {
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+  }
+  .nf-cta {
+    min-width: 210px;
+    padding: 0 26px;
+    font-size: 17px;
+  }
+  .nf-auth-panel {
+    padding: 22px 18px;
   }
   .auth-gate-preview {
-    padding: 22px 14px 36px;
+    padding: 24px 16px 40px;
   }
   .auth-gate-preview-title {
     font-size: 12px;

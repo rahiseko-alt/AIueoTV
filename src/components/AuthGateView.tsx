@@ -3,7 +3,7 @@
 import React, { useState, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Eye, EyeOff } from "lucide-react";
+import { ChevronRight, Eye, EyeOff, ArrowLeft } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { ProgramItem } from "@/data/platformData";
 
@@ -48,42 +48,68 @@ export function AuthGateView({
         ))
   );
 
-  const defaultMode: "login" | "signup" =
-    initialMode ||
-    (variant === "top" || effectiveRefCode || isVerifiedAdminFreeInvite ? "signup" : "login");
+  // "email" = Netflix-style Step 1 (email + 今すぐ始める >)
+  // "signup" = Step 2 (displayName + password)
+  // "login" = Login mode (email + password)
+  const initialStep: "email" | "signup" | "login" =
+    variant === "login"
+      ? initialMode === "signup"
+        ? "signup"
+        : "login"
+      : initialMode === "login"
+        ? "login"
+        : "email";
 
-  const [mode, setMode] = useState<"login" | "signup">(defaultMode);
-  const [displayName, setDisplayName] = useState("");
+  const [step, setStep] = useState<"email" | "signup" | "login">(initialStep);
   const [email, setEmail] = useState("");
+  const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const formCardRef = useRef<HTMLDivElement | null>(null);
-  const featuredBackdrop =
-    programs[0]?.heroBannerUrl ||
-    "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&w=1800&q=85";
-  const previewPrograms = programs.slice(0, 8);
+  const emailInputRef = useRef<HTMLInputElement | null>(null);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  // Build 12-tile poster wall behind the hero from available programs
+  const posterTiles = (() => {
+    const base = programs.map((p) => p.posterUrl || p.thumbnailUrl).filter(Boolean);
+    if (base.length === 0) return [];
+    const out: string[] = [];
+    for (let i = 0; i < 12; i++) {
+      out.push(base[i % base.length]);
+    }
+    return out;
+  })();
+
+  const handleEmailStepSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setInfoMsg(null);
+    const trimmed = email.trim();
+    if (!trimmed || !trimmed.includes("@")) {
+      setErrorMsg("有効なメールアドレスを入力してください");
+      return;
+    }
+    if (!displayName.trim()) {
+      setDisplayName(trimmed.split("@")[0] || "");
+    }
+    setStep("signup");
+  };
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setInfoMsg(null);
     setIsSubmitting(true);
 
     try {
-      if (mode === "signup") {
-        if (!displayName.trim()) {
-          setErrorMsg("表示名を入力してください");
-          setIsSubmitting(false);
-          return;
-        }
+      if (step === "signup") {
+        const finalName = displayName.trim() || email.trim().split("@")[0] || "ユーザー";
         const res = await signUpWithEmail(
           email,
           password,
-          displayName,
+          finalName,
           effectiveRefCode,
           isVerifiedAdminFreeInvite ? "free" : "standard"
         );
@@ -93,8 +119,8 @@ export function AuthGateView({
           return;
         }
         if (res.needsEmailConfirmation) {
-          setInfoMsg("確認メールを送信しました。メール内のリンクから完了してください。");
-          setMode("login");
+          setInfoMsg("確認メールを送信しました。メール内リンクを開いてからログインしてください。");
+          setStep("login");
           setIsSubmitting(false);
           return;
         }
@@ -118,266 +144,218 @@ export function AuthGateView({
     setIsSubmitting(false);
   };
 
-  const handlePreviewClick = () => {
-    formCardRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
-  };
+  const previewPrograms = programs.slice(0, 8);
 
   return (
-    <div className="auth-gate-root">
-      {/* Minimal Header (Logo + Login/Signup button) */}
-      <header className="auth-gate-header">
-        <div className="auth-gate-header-inner">
-          <Link
-            href="/"
-            style={{
-              fontFamily: "'Archivo Black', 'Impact', sans-serif",
-              fontWeight: 900,
-              fontSize: "22px",
-              letterSpacing: "-0.03em",
-              color: "#feea3b",
-              whiteSpace: "nowrap",
-            }}
-          >
+    <div className="nf-root">
+      {/* Full-bleed Netflix-style Hero with Tilted Poster Wall */}
+      <section className="nf-hero">
+        {/* Tilted Poster Collage Background */}
+        <div className="nf-wall" aria-hidden="true">
+          <div className="nf-wall-grid">
+            {posterTiles.map((src, i) => (
+              <div key={i} className="nf-wall-tile">
+                <img src={src} alt="" loading="eager" />
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="nf-scrim" aria-hidden="true" />
+
+        {/* Transparent Floating Top Bar (Logo + Login Button) */}
+        <header className="nf-header">
+          <Link href="/" className="nf-logo">
             AIueo TV
           </Link>
           <button
             type="button"
+            className="nf-header-btn"
             onClick={() => {
-              setMode(mode === "login" ? "signup" : "login");
               setErrorMsg(null);
               setInfoMsg(null);
-            }}
-            style={{
-              padding: "7px 16px",
-              borderRadius: "6px",
-              border: "none",
-              backgroundColor: "#feea3b",
-              color: "#000000",
-              fontSize: "13px",
-              fontWeight: 800,
-              cursor: "pointer",
-              whiteSpace: "nowrap",
+              setStep(step === "login" ? "email" : "login");
             }}
           >
-            {mode === "login" ? "新規登録" : "ログイン"}
+            {step === "login" ? "新規登録" : "ログイン"}
           </button>
-        </div>
-      </header>
+        </header>
 
-      {/* Netflix-Style Clean Centered Hero + Form (Zero bloat, fits in 1 screen) */}
-      <section className="auth-gate-hero">
-        <div
-          className="auth-gate-backdrop"
-          style={{ backgroundImage: `url(${featuredBackdrop})` }}
-        />
-        <div className="auth-gate-scrim" />
+        {/* Centered Foreground Content (Floating directly over poster wall, NO box on Step 1) */}
+        <div className="nf-content">
+          {step === "email" && (
+            <>
+              {isVerifiedAdminFreeInvite && (
+                <div className="nf-vip-pill">無料招待適用中（無期限）</div>
+              )}
 
-        <div className="auth-gate-center">
-          {isVerifiedAdminFreeInvite && (
-            <div className="auth-gate-badge auth-gate-badge-vip">
-              無料招待適用中（無期限）
-            </div>
+              <h1 className="nf-title">オリジナル番組が見放題</h1>
+
+              <p className="nf-price">
+                {isVerifiedAdminFreeInvite
+                  ? "支払不要・無期限。いつでもご視聴いただけます。"
+                  : "月額 ¥1,000。初回2週間無料、いつでもキャンセルできます。"}
+              </p>
+
+              <p className="nf-prompt">
+                まもなくご視聴いただけます！メールアドレスを入力して始めましょう。
+              </p>
+
+              <form onSubmit={handleEmailStepSubmit} className="nf-email-form">
+                <input
+                  ref={emailInputRef}
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="メールアドレス"
+                  required
+                  autoComplete="email"
+                  className="nf-input"
+                />
+                {errorMsg && <div className="nf-error">{errorMsg}</div>}
+                {infoMsg && <div className="nf-info">{infoMsg}</div>}
+                <button type="submit" className="nf-cta">
+                  <span>{isVerifiedAdminFreeInvite ? "無料で始める" : "今すぐ始める"}</span>
+                  <ChevronRight size={20} strokeWidth={2.8} />
+                </button>
+              </form>
+            </>
           )}
 
-          <h1 className="auth-gate-title">オリジナル番組が見放題。</h1>
-          <p className="auth-gate-subline">
-            {isVerifiedAdminFreeInvite
-              ? "支払不要・無期限で視聴できます。"
-              : "初回2週間無料。月額 ¥1,000。"}
-          </p>
-
-          <div ref={formCardRef} id="auth-gate-form" className="auth-gate-card">
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 1fr",
-                gap: "4px",
-                padding: "4px",
-                borderRadius: "8px",
-                backgroundColor: "#121212",
-                border: "1px solid #2a2a2a",
-                marginBottom: "14px",
-              }}
-            >
+          {step === "signup" && (
+            <div className="nf-auth-panel">
               <button
                 type="button"
+                className="nf-back-btn"
                 onClick={() => {
-                  setMode("signup");
                   setErrorMsg(null);
-                  setInfoMsg(null);
-                }}
-                style={{
-                  padding: "9px 8px",
-                  borderRadius: "6px",
-                  border: "none",
-                  backgroundColor: mode === "signup" ? "#feea3b" : "transparent",
-                  color: mode === "signup" ? "#000000" : "#9ca3af",
-                  fontSize: "13.5px",
-                  fontWeight: 800,
-                  cursor: "pointer",
+                  setStep("email");
                 }}
               >
-                新規登録
+                <ArrowLeft size={15} />
+                <span>戻る</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMode("login");
-                  setErrorMsg(null);
-                  setInfoMsg(null);
-                }}
-                style={{
-                  padding: "9px 8px",
-                  borderRadius: "6px",
-                  border: "none",
-                  backgroundColor: mode === "login" ? "#feea3b" : "transparent",
-                  color: mode === "login" ? "#000000" : "#9ca3af",
-                  fontSize: "13.5px",
-                  fontWeight: 800,
-                  cursor: "pointer",
-                }}
-              >
-                ログイン
-              </button>
-            </div>
 
-            <form
-              onSubmit={handleSubmit}
-              style={{ display: "flex", flexDirection: "column", gap: "10px" }}
-            >
-              {mode === "signup" && (
+              <h1 className="nf-panel-title">パスワードを設定して開始</h1>
+              {isVerifiedAdminFreeInvite && (
+                <div className="nf-vip-pill" style={{ marginBottom: "14px" }}>
+                  無料招待適用中（無期限）
+                </div>
+              )}
+
+              <form onSubmit={handleAuthSubmit} className="nf-stack-form">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="メールアドレス"
+                  required
+                  autoComplete="email"
+                  className="nf-input"
+                />
                 <input
                   type="text"
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
                   placeholder="表示名"
                   required
-                  style={{
-                    width: "100%",
-                    padding: "12px 14px",
-                    borderRadius: "6px",
-                    border: "1px solid #3a3a3a",
-                    backgroundColor: "rgba(18, 18, 18, 0.9)",
-                    color: "#ffffff",
-                    fontSize: "16px",
-                  }}
+                  className="nf-input"
                 />
-              )}
+                <div style={{ position: "relative" }}>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="パスワード（6文字以上）"
+                    minLength={6}
+                    required
+                    autoComplete="new-password"
+                    className="nf-input"
+                    style={{ paddingRight: "44px" }}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? "パスワードを隠す" : "パスワードを表示"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="nf-eye-btn"
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
+                </div>
 
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="メールアドレス"
-                required
-                autoComplete="email"
-                style={{
-                  width: "100%",
-                  padding: "12px 14px",
-                  borderRadius: "6px",
-                  border: "1px solid #3a3a3a",
-                  backgroundColor: "rgba(18, 18, 18, 0.9)",
-                  color: "#ffffff",
-                  fontSize: "16px",
-                }}
-              />
+                {errorMsg && <div className="nf-error">{errorMsg}</div>}
+                {infoMsg && <div className="nf-info">{infoMsg}</div>}
 
-              <div style={{ position: "relative" }}>
-                <input
-                  type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={mode === "signup" ? "パスワード（6文字以上）" : "パスワード"}
-                  minLength={6}
-                  required
-                  autoComplete={mode === "signup" ? "new-password" : "current-password"}
-                  style={{
-                    width: "100%",
-                    padding: "12px 42px 12px 14px",
-                    borderRadius: "6px",
-                    border: "1px solid #3a3a3a",
-                    backgroundColor: "rgba(18, 18, 18, 0.9)",
-                    color: "#ffffff",
-                    fontSize: "16px",
-                  }}
-                />
-                <button
-                  type="button"
-                  aria-label={showPassword ? "パスワードを隠す" : "パスワードを表示"}
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  style={{
-                    position: "absolute",
-                    right: "10px",
-                    top: "50%",
-                    transform: "translateY(-50%)",
-                    background: "transparent",
-                    border: "none",
-                    color: "#9ca3af",
-                    cursor: "pointer",
-                    padding: "4px",
-                    display: "inline-flex",
-                    alignItems: "center",
-                  }}
-                >
-                  {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                <button type="submit" disabled={isSubmitting} className="nf-cta nf-cta-full">
+                  {isSubmitting
+                    ? "処理中..."
+                    : isVerifiedAdminFreeInvite
+                      ? "無料で登録して視聴する"
+                      : "登録して視聴を始める"}
                 </button>
-              </div>
+              </form>
+            </div>
+          )}
 
-              {errorMsg && (
-                <div
-                  style={{
-                    fontSize: "12.5px",
-                    color: "#fca5a5",
-                    fontWeight: 700,
-                    textAlign: "left",
-                  }}
-                >
-                  {errorMsg}
-                </div>
-              )}
+          {step === "login" && (
+            <div className="nf-auth-panel">
+              <h1 className="nf-panel-title">ログイン</h1>
 
-              {infoMsg && (
-                <div
-                  style={{
-                    fontSize: "12.5px",
-                    color: "#86efac",
-                    fontWeight: 700,
-                    textAlign: "left",
-                  }}
-                >
-                  {infoMsg}
+              <form onSubmit={handleAuthSubmit} className="nf-stack-form">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="メールアドレス"
+                  required
+                  autoComplete="email"
+                  className="nf-input"
+                />
+                <div style={{ position: "relative" }}>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="パスワード"
+                    minLength={6}
+                    required
+                    autoComplete="current-password"
+                    className="nf-input"
+                    style={{ paddingRight: "44px" }}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showPassword ? "パスワードを隠す" : "パスワードを表示"}
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    className="nf-eye-btn"
+                  >
+                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
+                  </button>
                 </div>
-              )}
+
+                {errorMsg && <div className="nf-error">{errorMsg}</div>}
+                {infoMsg && <div className="nf-info">{infoMsg}</div>}
+
+                <button type="submit" disabled={isSubmitting} className="nf-cta nf-cta-full">
+                  {isSubmitting ? "ログイン中..." : "ログイン"}
+                </button>
+              </form>
 
               <button
-                type="submit"
-                disabled={isSubmitting}
-                style={{
-                  marginTop: "4px",
-                  padding: "13px 16px",
-                  borderRadius: "6px",
-                  border: "none",
-                  backgroundColor: isSubmitting ? "#6b7280" : "#feea3b",
-                  color: "#000000",
-                  fontSize: "15px",
-                  fontWeight: 900,
-                  cursor: isSubmitting ? "wait" : "pointer",
+                type="button"
+                className="nf-switch-link"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setStep("email");
                 }}
               >
-                {isSubmitting
-                  ? "処理中..."
-                  : mode === "signup"
-                    ? isVerifiedAdminFreeInvite
-                      ? "無料で始める"
-                      : "2週間無料で始める"
-                    : "ログイン"}
+                初めての方はこちら（新規登録）
               </button>
-            </form>
-          </div>
+            </div>
+          )}
         </div>
       </section>
 
-      {/* Visual-only Featured Programs Grid */}
+      {/* Below the fold: Featured Programs */}
       {variant === "top" && previewPrograms.length > 0 && (
         <section className="auth-gate-preview">
           <div className="auth-gate-container">
@@ -397,7 +375,11 @@ export function AuthGateView({
                 <button
                   key={prog.id}
                   type="button"
-                  onClick={handlePreviewClick}
+                  onClick={() => {
+                    setStep("email");
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                    setTimeout(() => emailInputRef.current?.focus(), 350);
+                  }}
                   className="auth-gate-preview-card"
                 >
                   <div className="auth-gate-preview-thumb">
@@ -411,19 +393,6 @@ export function AuthGateView({
           </div>
         </section>
       )}
-
-      <footer
-        className="site-footer"
-        style={{
-          borderTop: "1px solid #222222",
-          backgroundColor: "#0e0e0e",
-          fontSize: "12px",
-          color: "#6b7280",
-          textAlign: "center",
-        }}
-      >
-        AIueo TV
-      </footer>
     </div>
   );
 }
