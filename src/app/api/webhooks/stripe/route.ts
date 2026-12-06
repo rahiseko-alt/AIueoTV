@@ -171,6 +171,10 @@ export async function POST(request: Request) {
       amountJpy = amountTotal;
       isFullRefund =
         obj.refunded === true || (amountTotal > 0 && cumulativeRefundedJpy >= amountTotal);
+    } else if (eventType === "charge.dispute.created") {
+      chargeId = typeof obj.charge === "string" ? obj.charge : null;
+      amountJpy = Math.max(0, Math.round(Number(obj.amount || 0)));
+      isFullRefund = true;
     } else if (
       eventType === "customer.subscription.deleted" ||
       eventType === "customer.subscription.updated"
@@ -206,7 +210,12 @@ export async function POST(request: Request) {
 
     const result =
       rpcData && typeof rpcData === "object"
-        ? (rpcData as { status?: string; reason?: string; refundDeltaJpy?: number })
+        ? (rpcData as {
+            status?: string;
+            reason?: string;
+            refundDeltaJpy?: number;
+            adjustmentRecorded?: boolean;
+          })
         : {};
 
     if (result.status === "duplicate") {
@@ -224,6 +233,9 @@ export async function POST(request: Request) {
       status: result.status || "ok",
       ...(typeof result.refundDeltaJpy === "number"
         ? { refundDeltaJpy: result.refundDeltaJpy }
+        : {}),
+      ...(typeof result.adjustmentRecorded === "boolean"
+        ? { adjustmentRecorded: result.adjustmentRecorded }
         : {}),
     });
   } catch (error) {

@@ -8,6 +8,24 @@
 
 ---
 
+## 2026-12-07 フェーズB（P1運用整合性・異常系テスト拡充）PR作成（`fix/p1-billing-payout-controls`）
+
+### 決めたこと
+- PR #24（フェーズA: P0 決済・会計整合性修正）を `master` へマージ完了。続いて第3回レビューの P1 指摘をすべて解消するフェーズB PR を作成（詳細は [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql)・[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)・[`webhooks/stripe/route.ts`](../../src/app/api/webhooks/stripe/route.ts)・[`stripe/server.ts`](../../src/lib/stripe/server.ts)・[`checkout/route.ts`](../../src/app/api/billing/checkout/route.ts)・[`AdminMonthlyClosePanel.tsx`](../../src/components/AdminMonthlyClosePanel.tsx) を参照）。
+- **判断理由（Why）**: 当月途中での不可逆な確定、未振込残存での振込完了登録、確定後の返金・チャージバックの記録漏れ、`past_due` の無課金視聴抜け道、および複数タブ同時 Checkout による重複契約をすべて防ぐため。`past_due` はフェイルクローズ（即時停止・Stripe 自動リトライ成功で自動復帰）を明示仕様とした。
+- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（20 API ルート静的検査＋19単体テスト）・`node scripts/live-api-audit.mjs`（21シナリオ：当月確定拒否・未振込完了拒否・順序逆転防止・`past_due`停止・確定後返金＆チャージバック調整記録を含む）すべて通過。
+
+### 次にやること
+1. フェーズB PR（`fix/p1-billing-payout-controls`）をレビュー・マージする。
+2. Supabase SQL Editor で [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) と [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql) の2本を本番 DB へ適用する。
+3. 本番（https://aiueotv.vercel.app ）で実機確認後、課金開始直前に Stripe ダッシュボード設定・Vercel 環境変数登録を実施する。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未適用（運営操作待ち）**: [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) および [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql) の本番 Supabase 適用。
+- **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）および Vercel 環境変数登録。
+- **P2（運用後調整）**: 実データに基づく異常視聴検知しきい値のチューニング。
+
 ## 2026-12-07 フェーズA（P0決済・会計整合性修正）PR作成（`fix/p0-billing-accounting-integrity`）
 
 ### 決めたこと
@@ -41,21 +59,4 @@
 ### 未解決の問題
 - **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）および Vercel 環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）はまだ未登録。
 - **未確認**: 本番での実動画再生・視聴計測・専用無料招待トークンの実機動作確認。
-
-## 2026-12-06 フェーズ2（P1報酬集計厳密化・異常視聴検知・月次締め確定）PR作成（`feat/p1-payout-integrity`）
-
-### 決めたこと
-- PR #21（フェーズ1: P0）を `master` へマージ済み。続いてフェーズ2（P1）を小分けPR化（詳細は [`payouts.ts`](../../src/lib/payouts.ts)・[`watchAnomaly.ts`](../../src/lib/security/watchAnomaly.ts)・[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)・[`AdminMonthlyClosePanel.tsx`](../../src/components/AdminMonthlyClosePanel.tsx)・[`20261206_p1_payout_integrity.sql`](../../supabase/migrations/20261206_p1_payout_integrity.sql) を参照）。
-- **判断理由（Why）**: 手動・テスト会員が売上・報酬原資に混在していた問題と、月途中の番組削除で視聴実績が消える問題を根本解消するため、本番計算は Stripe 検証済会員（または `payment_transactions` の `paid` 実績）のみ・対象月の `watch_logs` 直接集計へ統一。さらに1日有効視聴上限を8時間→4時間へ引き締め、異常視聴パターンを検知して支払い前保留（`payoutHold`）に回す仕組みと、イミュータブルな月次確定スナップショット／振込管理を実装した。
-- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（17 APIルート静的検査＋14単体テスト）・`node scripts/live-api-audit.mjs`（15シナリオ）すべて通過。
-
-### 次にやること
-1. フェーズ2 PR をレビュー・マージし、Supabase SQL Editor で [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql) と [`20261206_p1_payout_integrity.sql`](../../supabase/migrations/20261206_p1_payout_integrity.sql) を本番DBへ適用する。
-2. フェーズ3（P1: Stripe Checkout / Webhook 連携、`payment_transactions` 自動記録・返金/解約同期）に着手する。
-3. 本番（https://aiueotv.vercel.app ）で Bunny 実動画再生・ランダムローディング・専用無料招待トークン・月次締め画面を実機確認する。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **未適用（運営操作待ち）**: `20261206_p0_security_hardening.sql` および `20261206_p1_payout_integrity.sql` の本番Supabase適用。
-- **未着手（フェーズ3）**: Stripe Checkout / Webhook の実決済連携。
 

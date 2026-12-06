@@ -3,6 +3,7 @@ import { requireAuth, safeJsonError } from "@/lib/auth/guard";
 import { checkDistributedRateLimit } from "@/lib/security/rateLimit";
 import {
   createStripeCheckoutSession,
+  hasActiveStripeSubscription,
   isStripeCheckoutConfigured,
 } from "@/lib/stripe/server";
 
@@ -62,14 +63,30 @@ export async function POST(request: Request) {
       .eq("id", ctx.authUser.id)
       .maybeSingle();
 
+    const existingCustomerId =
+      typeof billingRow?.stripe_customer_id === "string" && billingRow.stripe_customer_id.trim()
+        ? billingRow.stripe_customer_id.trim()
+        : null;
+
+    // Live check against Stripe to prevent duplicate subscriptions when local webhook sync is pending
+    if (existingCustomerId) {
+      const activeCheck = await hasActiveStripeSubscription(existingCustomerId);
+      if (!activeCheck.ok) {
+        return safeJsonError(activeCheck.status, activeCheck.message);
+      }
+      if (activeCheck.hasActive) {
+        return safeJsonError(
+          409,
+          "すでにStripe上で有効なサブスクリプション契約が存在します。契約管理画面をご確認ください。"
+        );
+      }
+    }
+
     const origin = getTrustedSiteOrigin();
     const session = await createStripeCheckoutSession({
       userId: ctx.authUser.id,
       email: ctx.authUser.email || ctx.profile.email || "",
-      stripeCustomerId:
-        typeof billingRow?.stripe_customer_id === "string"
-          ? billingRow.stripe_customer_id
-          : null,
+      stripeCustomerId: existingCustomerId,
       successUrl: `${origin}/account?billing=success`,
       cancelUrl: `${origin}/account?billing=canceled`,
     });

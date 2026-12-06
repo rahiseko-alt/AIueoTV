@@ -1,6 +1,7 @@
 import crypto from "crypto";
 
 const STRIPE_API_BASE = "https://api.stripe.com/v1";
+const STRIPE_API_VERSION = "2025-02-24.acacia";
 const WEBHOOK_TOLERANCE_SEC = 300;
 
 export interface VerifiedStripeWebhookResult {
@@ -75,6 +76,45 @@ export function isStripeCheckoutConfigured(): boolean {
   );
 }
 
+export async function hasActiveStripeSubscription(
+  stripeCustomerId: string
+): Promise<{ ok: true; hasActive: boolean } | { ok: false; status: number; message: string }> {
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!secretKey) {
+    return {
+      ok: false,
+      status: 503,
+      message: "Stripe決済がまだ設定されていません",
+    };
+  }
+
+  const query = new URLSearchParams({
+    customer: stripeCustomerId,
+    status: "active",
+    limit: "1",
+  });
+  const res = await fetch(`${STRIPE_API_BASE}/subscriptions?${query.toString()}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Stripe-Version": STRIPE_API_VERSION,
+    },
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: 502,
+      message: "Stripe契約状態の確認に失敗しました",
+    };
+  }
+
+  const data = (await res.json()) as { data?: Array<{ id?: string; status?: string }> };
+  const hasActive = Array.isArray(data.data) && data.data.length > 0;
+  return { ok: true, hasActive };
+}
+
 export async function createStripeCheckoutSession(params: {
   userId: string;
   email: string;
@@ -111,11 +151,17 @@ export async function createStripeCheckoutSession(params: {
     form.set("customer_email", params.email);
   }
 
+  // Deduplicate rapid multi-tab / double-click Checkout creation within a 5-minute window
+  const bucket5m = Math.floor(Date.now() / (5 * 60 * 1000));
+  const idempotencyKey = `checkout_${params.userId}_${priceId}_${bucket5m}`;
+
   const res = await fetch(`${STRIPE_API_BASE}/checkout/sessions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${secretKey}`,
       "Content-Type": "application/x-www-form-urlencoded",
+      "Stripe-Version": STRIPE_API_VERSION,
+      "Idempotency-Key": idempotencyKey,
     },
     body: form.toString(),
     cache: "no-store",
@@ -166,6 +212,7 @@ export async function createStripeBillingPortalSession(params: {
     headers: {
       Authorization: `Bearer ${secretKey}`,
       "Content-Type": "application/x-www-form-urlencoded",
+      "Stripe-Version": STRIPE_API_VERSION,
     },
     body: form.toString(),
     cache: "no-store",

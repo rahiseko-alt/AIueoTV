@@ -208,6 +208,7 @@ function createMockDb() {
       },
     ],
     monthly_payout_snapshots: [],
+    payout_adjustments: [],
   };
 
   let nextCommentId = 1;
@@ -770,23 +771,35 @@ function createMockDb() {
         return { status: "ok", eventType };
       }
 
-      if (eventType === "charge.refunded") {
+      if (eventType === "charge.refunded" || eventType === "charge.dispute.created") {
         if (invoiceId) {
           const orig = tables.payment_transactions.find(
             (t) => t.provider_invoice_id === invoiceId && t.status === "paid"
           );
           if (orig?.billing_month) targetMonth = orig.billing_month;
+        } else if (chargeId) {
+          const orig = tables.payment_transactions.find(
+            (t) => t.provider_charge_id === chargeId && t.status === "paid"
+          );
+          if (orig?.billing_month) targetMonth = orig.billing_month;
         }
-        const alreadyRefunded = tables.payment_transactions
-          .filter((t) => {
-            if (t.status !== "refunded") return false;
-            if (chargeId) return t.provider_charge_id === chargeId;
-            if (invoiceId) return t.provider_invoice_id === invoiceId;
-            return false;
-          })
-          .reduce((sum, t) => sum + Number(t.amount_jpy || 0), 0);
 
-        const refundDelta = Math.max(0, cumulativeRefundedJpy - alreadyRefunded);
+        let refundDelta = 0;
+        if (eventType === "charge.dispute.created") {
+          refundDelta = amountJpy;
+        } else {
+          const alreadyRefunded = tables.payment_transactions
+            .filter((t) => {
+              if (t.status !== "refunded") return false;
+              if (chargeId) return t.provider_charge_id === chargeId;
+              if (invoiceId) return t.provider_invoice_id === invoiceId;
+              return false;
+            })
+            .reduce((sum, t) => sum + Number(t.amount_jpy || 0), 0);
+          refundDelta = Math.max(0, cumulativeRefundedJpy - alreadyRefunded);
+        }
+
+        let adjustmentRecorded = false;
         if (refundDelta > 0) {
           tables.payment_transactions.push({
             id: crypto.randomUUID(),
@@ -800,17 +813,49 @@ function createMockDb() {
             billing_month: targetMonth,
             created_at: new Date().toISOString(),
           });
+
+          const isClosed = tables.monthly_payout_snapshots.some(
+            (s) => s.billing_month === targetMonth
+          );
+          if (isClosed) {
+            tables.payout_adjustments.push({
+              id: crypto.randomUUID(),
+              original_billing_month: targetMonth,
+              adjustment_billing_month: month,
+              user_id: userId,
+              provider_event_id: eventId,
+              reason:
+                eventType === "charge.dispute.created"
+                  ? "chargeback_dispute"
+                  : "post_close_refund",
+              amount_jpy: refundDelta,
+              status: "pending",
+              created_at: new Date().toISOString(),
+            });
+            adjustmentRecorded = true;
+          }
         }
 
         const matchesSub =
           !subscriptionId ||
           !profile.stripe_subscription_id ||
           profile.stripe_subscription_id === subscriptionId;
-        if (isFullRefund && profile.billing_source === "stripe" && matchesSub && shouldUpdateStatus) {
+        if (
+          (eventType === "charge.dispute.created" || isFullRefund) &&
+          profile.billing_source === "stripe" &&
+          matchesSub &&
+          shouldUpdateStatus
+        ) {
           profile.subscription_status = "canceled";
           profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
         }
-        return { status: "ok", eventType, refundDeltaJpy: refundDelta, billingMonth: targetMonth };
+        return {
+          status: "ok",
+          eventType,
+          refundDeltaJpy: refundDelta,
+          billingMonth: targetMonth,
+          adjustmentRecorded,
+        };
       }
 
       if (
@@ -826,7 +871,7 @@ function createMockDb() {
           profile.stripe_subscription_id === subscriptionId;
         if (
           (eventType === "customer.subscription.deleted" ||
-            ["canceled", "unpaid", "incomplete_expired"].includes(String(subStatus))) &&
+            ["past_due", "canceled", "unpaid", "incomplete_expired"].includes(String(subStatus))) &&
           profile.billing_source === "stripe" &&
           matchesSub
         ) {
@@ -1613,8 +1658,8 @@ async function main() {
       assert.equal(tables.watch_logs.length, beforeWatchCount);
     });
 
-    // 15. Admin monthly payout close preserves deleted-program watch earnings & prevents double-close
-    await check("POST/PATCH /api/admin/payouts enforces admin, preserves deleted-program earnings, and blocks double-close", async () => {
+    // 15. Admin monthly payout close blocks mid-month close, preserves deleted-program earnings, enforces full recipient payout
+    await check("POST/PATCH /api/admin/payouts blocks mid-month close, enforces all-paid check, and blocks double-close", async () => {
       const nonAdmin = await fetch(`${baseUrl}/api/admin/payouts`, {
         headers: { Authorization: `Bearer ${TOKENS.playerA}` },
       });
@@ -1631,13 +1676,50 @@ async function main() {
       assert.ok(previewJson.preview.playerPoolJpy >= 600);
       assert.equal(playerARow.watchPayout, previewJson.preview.playerPoolJpy);
 
-      const closeRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+      // Mid-month close for current billing month MUST be rejected with 400
+      const midMonthClose = await fetch(`${baseUrl}/api/admin/payouts`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${TOKENS.admin}`,
         },
         body: JSON.stringify({ billingMonth: previewJson.billingMonth }),
+      });
+      assert.equal(midMonthClose.status, 400);
+
+      // Seed a completed prior month (2026-10) with paid revenue + valid watch logs to test close & payout flow
+      const closedTargetMonth = "2026-10";
+      tables.payment_transactions.push({
+        id: crypto.randomUUID(),
+        user_id: IDS.paidViewer,
+        provider: "stripe",
+        provider_event_id: "evt_seed_prior_paid_001",
+        provider_invoice_id: "in_seed_prior_001",
+        provider_charge_id: "ch_seed_prior_001",
+        amount_jpy: 1000,
+        status: "paid",
+        billing_month: closedTargetMonth,
+        created_at: new Date().toISOString(),
+      });
+      tables.watch_logs.push({
+        id: 9999,
+        viewer_id: IDS.paidViewer,
+        program_id: IDS.progA,
+        player_id: IDS.playerA,
+        watched_seconds: 600,
+        watch_type: "paid",
+        is_counted_for_payout: true,
+        billing_month: closedTargetMonth,
+        recorded_at: new Date().toISOString(),
+      });
+
+      const closeRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({ billingMonth: closedTargetMonth }),
       });
       assert.equal(closeRes.status, 200);
       const closeJson = await closeRes.json();
@@ -1650,11 +1732,51 @@ async function main() {
           "Content-Type": "application/json",
           Authorization: `Bearer ${TOKENS.admin}`,
         },
-        body: JSON.stringify({ billingMonth: previewJson.billingMonth }),
+        body: JSON.stringify({ billingMonth: closedTargetMonth }),
       });
       assert.equal(dupClose.status, 409);
 
-      // Mark recipient paid & month paid
+      // Marking month paid while payable recipients are still unpaid MUST be rejected with 409
+      const prematureMarkPaid = await fetch(`${baseUrl}/api/admin/payouts`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({
+          snapshotId: closeJson.snapshot.id,
+          action: "mark_month_paid",
+        }),
+      });
+      assert.equal(prematureMarkPaid.status, 409);
+
+      // Mark every payable recipient paid first
+      const breakdown = closeJson.snapshot.breakdown || {};
+      const payableIds = new Set([
+        ...(breakdown.playerPayoutRows || [])
+          .filter((r) => Number(r.totalPayout ?? r.watchPayout ?? 0) > 0)
+          .map((r) => r.id),
+        ...(breakdown.referrerPayoutRows || [])
+          .filter((r) => Number(r.monthlyPayout ?? 0) > 0)
+          .map((r) => r.id),
+      ]);
+      for (const recipientId of payableIds) {
+        const payRecipient = await fetch(`${baseUrl}/api/admin/payouts`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${TOKENS.admin}`,
+          },
+          body: JSON.stringify({
+            snapshotId: closeJson.snapshot.id,
+            action: "mark_recipient_paid",
+            recipientId,
+          }),
+        });
+        assert.equal(payRecipient.status, 200);
+      }
+
+      // Now mark_month_paid MUST succeed with 200
       const markPaid = await fetch(`${baseUrl}/api/admin/payouts`, {
         method: "PATCH",
         headers: {
@@ -1936,6 +2058,150 @@ async function main() {
       } finally {
         tables.__faults = {};
       }
+    });
+
+    await check("P1-24: Out-of-order active event cannot resurrect canceled user; past_due revokes access until invoice.paid", async () => {
+      const baseTs = Math.floor(Date.now() / 1000) + 500;
+      const sendSignedEvent = async (payloadObj) => {
+        const raw = JSON.stringify(payloadObj);
+        const ts = Math.floor(Date.now() / 1000);
+        const sig = crypto
+          .createHmac("sha256", "whsec_audit_stripe_secret")
+          .update(`${ts}.${raw}`, "utf8")
+          .digest("hex");
+        return fetch(`${baseUrl}/api/webhooks/stripe`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "stripe-signature": `t=${ts},v1=${sig}`,
+          },
+          body: raw,
+        });
+      };
+
+      // 1. Activate expiredViewer at baseTs
+      const actRes = await sendSignedEvent({
+        id: "evt_p1_sub_active_1",
+        type: "customer.subscription.updated",
+        created: baseTs,
+        data: {
+          object: {
+            id: "sub_p1_order_001",
+            customer: "cus_retry_001",
+            status: "active",
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      assert.equal(actRes.status, 200);
+      const prof = tables.profiles.find((p) => p.id === IDS.expiredViewer);
+      assert.equal(prof.subscription_status, "active");
+
+      // 2. past_due at baseTs + 10 revokes paid access immediately (fail-closed policy)
+      const pastDueRes = await sendSignedEvent({
+        id: "evt_p1_sub_past_due_1",
+        type: "customer.subscription.updated",
+        created: baseTs + 10,
+        data: {
+          object: {
+            id: "sub_p1_order_001",
+            customer: "cus_retry_001",
+            status: "past_due",
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      assert.equal(pastDueRes.status, 200);
+      assert.equal(prof.subscription_status, "canceled");
+
+      // 3. Stale out-of-order 'active' event from baseTs + 5 MUST NOT resurrect canceled status
+      const staleRes = await sendSignedEvent({
+        id: "evt_p1_sub_stale_active",
+        type: "customer.subscription.updated",
+        created: baseTs + 5,
+        data: {
+          object: {
+            id: "sub_p1_order_001",
+            customer: "cus_retry_001",
+            status: "active",
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      assert.equal(staleRes.status, 200);
+      const staleJson = await staleRes.json();
+      assert.equal(staleJson.status, "ignored_stale_event");
+      assert.equal(prof.subscription_status, "canceled");
+    });
+
+    await check("P1-25: Post-close refund and chargeback dispute record payout_adjustments automatically", async () => {
+      const ts = Math.floor(Date.now() / 1000);
+      const sendSignedEvent = async (payloadObj) => {
+        const raw = JSON.stringify(payloadObj);
+        const sig = crypto
+          .createHmac("sha256", "whsec_audit_stripe_secret")
+          .update(`${ts}.${raw}`, "utf8")
+          .digest("hex");
+        return fetch(`${baseUrl}/api/webhooks/stripe`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "stripe-signature": `t=${ts},v1=${sig}`,
+          },
+          body: raw,
+        });
+      };
+
+      // 2026-10 was closed in scenario 15 with ch_seed_prior_001 / in_seed_prior_001
+      const postCloseRefund = await sendSignedEvent({
+        id: "evt_p1_post_close_refund_1",
+        type: "charge.refunded",
+        created: ts + 600,
+        data: {
+          object: {
+            id: "ch_seed_prior_001",
+            invoice: "in_seed_prior_001",
+            customer: "cus_paid_viewer",
+            amount: 1000,
+            amount_refunded: 400,
+            refunded: false,
+            metadata: { user_id: IDS.paidViewer },
+          },
+        },
+      });
+      assert.equal(postCloseRefund.status, 200);
+      const pcrJson = await postCloseRefund.json();
+      assert.equal(pcrJson.adjustmentRecorded, true);
+
+      // Chargeback dispute on closed month 2026-10
+      const disputeRes = await sendSignedEvent({
+        id: "evt_p1_dispute_created_1",
+        type: "charge.dispute.created",
+        created: ts + 610,
+        data: {
+          object: {
+            id: "dp_audit_001",
+            charge: "ch_seed_prior_001",
+            amount: 600,
+            metadata: { user_id: IDS.paidViewer },
+          },
+        },
+      });
+      assert.equal(disputeRes.status, 200);
+      const disputeJson = await disputeRes.json();
+      assert.equal(disputeJson.adjustmentRecorded, true);
+
+      // Verify /api/admin/payouts?month=2026-10 exposes both adjustments
+      const adjPreview = await fetch(`${baseUrl}/api/admin/payouts?month=2026-10`, {
+        headers: { Authorization: `Bearer ${TOKENS.admin}` },
+      });
+      assert.equal(adjPreview.status, 200);
+      const adjJson = await adjPreview.json();
+      assert.ok(Array.isArray(adjJson.adjustments));
+      assert.equal(adjJson.adjustments.length, 2);
+      const reasons = new Set(adjJson.adjustments.map((a) => a.reason));
+      assert.ok(reasons.has("post_close_refund"));
+      assert.ok(reasons.has("chargeback_dispute"));
     });
 
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);
