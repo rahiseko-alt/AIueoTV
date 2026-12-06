@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 
 interface UserAvatarProps {
   name: string;
@@ -28,6 +28,10 @@ function pickColor(seed: string): string {
 
 export function UserAvatar({ name, email, avatarUrl, size = 40 }: UserAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
 
   const initial = (name || email || "U").trim().slice(0, 1).toUpperCase();
   const bg = pickColor(email || name || "aiueo");

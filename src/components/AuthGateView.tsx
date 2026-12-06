@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronRight, Eye, EyeOff, ArrowLeft } from "lucide-react";
+import { Eye, EyeOff, ArrowLeft } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { ProgramItem } from "@/data/platformData";
 
@@ -16,9 +16,31 @@ interface AuthGateViewProps {
   programs?: ProgramItem[];
 }
 
+function GoogleLogoSvg() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path
+        fill="#4285F4"
+        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+      />
+    </svg>
+  );
+}
+
 export function AuthGateView({
   variant,
-  initialMode,
   nextPath = "/",
   refCodeParam,
   inviteModeParam,
@@ -29,8 +51,8 @@ export function AuthGateView({
     accounts,
     pendingReferralCode,
     pendingInviteMode,
+    signInWithGoogle,
     signInWithPassword,
-    signUpWithEmail,
   } = usePlatform();
 
   const effectiveRefCode = refCodeParam?.trim() || pendingReferralCode || undefined;
@@ -48,28 +70,14 @@ export function AuthGateView({
         ))
   );
 
-  // "email" = Netflix-style Step 1 (email + 今すぐ始める >)
-  // "signup" = Step 2 (displayName + password)
-  // "login" = Login mode (email + password)
-  const initialStep: "email" | "signup" | "login" =
-    variant === "login"
-      ? initialMode === "signup"
-        ? "signup"
-        : "login"
-      : initialMode === "login"
-        ? "login"
-        : "email";
-
-  const [step, setStep] = useState<"email" | "signup" | "login">(initialStep);
+  // "google" = Primary 1-tap Google account authentication
+  // "emailLogin" = Secondary fallback for existing email/password accounts
+  const [step, setStep] = useState<"google" | "emailLogin">("google");
   const [email, setEmail] = useState("");
-  const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [infoMsg, setInfoMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const emailInputRef = useRef<HTMLInputElement | null>(null);
 
   // Build 12-tile dark entertainment poster wall (exclude chef/cooking stock photo from hero collage)
   const posterTiles = (() => {
@@ -85,61 +93,39 @@ export function AuthGateView({
     return out;
   })();
 
-  const handleEmailStepSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleGoogleSignIn = async () => {
     setErrorMsg(null);
-    setInfoMsg(null);
-    const trimmed = email.trim();
-    if (!trimmed || !trimmed.includes("@")) {
-      setErrorMsg("有効なメールアドレスを入力してください");
-      return;
+    setIsSubmitting(true);
+    try {
+      const res = await signInWithGoogle({
+        nextPath,
+        referralCode: effectiveRefCode,
+        inviteMode: isVerifiedAdminFreeInvite ? "free" : "standard",
+      });
+      if (res.error) {
+        setErrorMsg(res.error);
+        setIsSubmitting(false);
+      }
+    } catch {
+      setErrorMsg("Google認証の起動に失敗しました");
+      setIsSubmitting(false);
     }
-    if (!displayName.trim()) {
-      setDisplayName(trimmed.split("@")[0] || "");
-    }
-    setStep("signup");
   };
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
+  const handleEmailLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
-    setInfoMsg(null);
     setIsSubmitting(true);
 
     try {
-      if (step === "signup") {
-        const finalName = displayName.trim() || email.trim().split("@")[0] || "ユーザー";
-        const res = await signUpWithEmail(
-          email,
-          password,
-          finalName,
-          effectiveRefCode,
-          isVerifiedAdminFreeInvite ? "free" : "standard"
-        );
-        if (res.error) {
-          setErrorMsg(res.error);
-          setIsSubmitting(false);
-          return;
-        }
-        if (res.needsEmailConfirmation) {
-          setInfoMsg("確認メールを送信しました。メール内リンクを開いてからログインしてください。");
-          setStep("login");
-          setIsSubmitting(false);
-          return;
-        }
-        if (res.account && variant === "login") {
-          router.push(nextPath);
-        }
-      } else {
-        const res = await signInWithPassword(email, password);
-        if (res.error || !res.account) {
-          setErrorMsg(res.error || "メールアドレスまたはパスワードが正しくありません");
-          setIsSubmitting(false);
-          return;
-        }
-        if (variant === "login") {
-          router.push(nextPath);
-        }
+      const res = await signInWithPassword(email, password);
+      if (res.error || !res.account) {
+        setErrorMsg(res.error || "メールアドレスまたはパスワードが正しくありません");
+        setIsSubmitting(false);
+        return;
+      }
+      if (variant === "login") {
+        router.push(nextPath);
       }
     } catch {
       setErrorMsg("通信エラーが発生しました");
@@ -153,7 +139,6 @@ export function AuthGateView({
     <div className="nf-root">
       {/* Full-bleed Netflix-style Hero with Tilted Poster Wall */}
       <section className="nf-hero">
-        {/* Tilted Poster Collage Background */}
         <div className="nf-wall" aria-hidden="true">
           <div className="nf-wall-grid">
             {posterTiles.map((src, i) => (
@@ -165,7 +150,7 @@ export function AuthGateView({
         </div>
         <div className="nf-scrim" aria-hidden="true" />
 
-        {/* Transparent Floating Top Bar (Logo + Login Button) */}
+        {/* Transparent Floating Top Bar */}
         <header className="nf-header">
           <Link href="/" className="nf-logo">
             AIueo TV
@@ -173,19 +158,23 @@ export function AuthGateView({
           <button
             type="button"
             className="nf-header-btn"
+            disabled={isSubmitting}
             onClick={() => {
-              setErrorMsg(null);
-              setInfoMsg(null);
-              setStep(step === "login" ? "email" : "login");
+              if (step === "emailLogin") {
+                setErrorMsg(null);
+                setStep("google");
+              } else {
+                void handleGoogleSignIn();
+              }
             }}
           >
-            {step === "login" ? "新規登録" : "ログイン"}
+            {step === "emailLogin" ? "Googleログイン" : "ログイン"}
           </button>
         </header>
 
-        {/* Centered Foreground Content (Floating directly over poster wall, NO box on Step 1) */}
+        {/* Centered Foreground Content */}
         <div className="nf-content">
-          {step === "email" && (
+          {step === "google" && (
             <>
               {isVerifiedAdminFreeInvite && (
                 <div className="nf-vip-pill">無料招待適用中（無期限）</div>
@@ -209,107 +198,69 @@ export function AuthGateView({
                 )}
               </p>
 
-              <form onSubmit={handleEmailStepSubmit} className="nf-email-form">
-                <input
-                  ref={emailInputRef}
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="メールアドレス"
-                  required
-                  autoComplete="email"
-                  className="nf-input"
-                />
-                {errorMsg && <div className="nf-error">{errorMsg}</div>}
-                {infoMsg && <div className="nf-info">{infoMsg}</div>}
-                <button type="submit" className="nf-cta">
-                  <span>{isVerifiedAdminFreeInvite ? "無料で始める" : "今すぐ始める"}</span>
-                  <ChevronRight size={20} strokeWidth={2.8} />
+              <div
+                style={{
+                  width: "100%",
+                  display: "flex",
+                  flexDirection: "column",
+                  alignItems: "center",
+                }}
+              >
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleGoogleSignIn}
+                  className="nf-google-btn"
+                >
+                  <GoogleLogoSvg />
+                  <span>
+                    {isSubmitting
+                      ? "Googleへ移動中..."
+                      : isVerifiedAdminFreeInvite
+                        ? "Googleアカウントで無料で始める"
+                        : variant === "login"
+                          ? "Googleアカウントでログイン"
+                          : "Googleアカウントで始める"}
+                  </span>
                 </button>
-              </form>
+
+                {errorMsg && (
+                  <div className="nf-error" style={{ maxWidth: "340px", marginTop: "12px" }}>
+                    {errorMsg}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  className="nf-email-fallback-link"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setStep("emailLogin");
+                  }}
+                >
+                  メールアドレスでログイン（既存アカウント）
+                </button>
+              </div>
             </>
           )}
 
-          {step === "signup" && (
+          {step === "emailLogin" && (
             <div className="nf-auth-panel">
               <button
                 type="button"
                 className="nf-back-btn"
                 onClick={() => {
                   setErrorMsg(null);
-                  setStep("email");
+                  setStep("google");
                 }}
               >
                 <ArrowLeft size={15} />
-                <span>戻る</span>
+                <span>Google認証に戻る</span>
               </button>
 
-              <h1 className="nf-panel-title">パスワードを設定して開始</h1>
-              {isVerifiedAdminFreeInvite && (
-                <div className="nf-vip-pill" style={{ marginBottom: "14px" }}>
-                  無料招待適用中（無期限）
-                </div>
-              )}
+              <h1 className="nf-panel-title">メールアドレスでログイン</h1>
 
-              <form onSubmit={handleAuthSubmit} className="nf-stack-form">
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="メールアドレス"
-                  required
-                  autoComplete="email"
-                  className="nf-input"
-                />
-                <div style={{ position: "relative" }}>
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="パスワード（6文字以上）"
-                    minLength={6}
-                    required
-                    autoComplete="new-password"
-                    className="nf-input"
-                    style={{ paddingRight: "44px" }}
-                  />
-                  <button
-                    type="button"
-                    aria-label={showPassword ? "パスワードを隠す" : "パスワードを表示"}
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="nf-eye-btn"
-                  >
-                    {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
-                  </button>
-                </div>
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="表示名"
-                  required
-                  className="nf-input"
-                />
-
-                {errorMsg && <div className="nf-error">{errorMsg}</div>}
-                {infoMsg && <div className="nf-info">{infoMsg}</div>}
-
-                <button type="submit" disabled={isSubmitting} className="nf-cta nf-cta-full">
-                  {isSubmitting
-                    ? "処理中..."
-                    : isVerifiedAdminFreeInvite
-                      ? "無料で登録して視聴する"
-                      : "登録して視聴を始める"}
-                </button>
-              </form>
-            </div>
-          )}
-
-          {step === "login" && (
-            <div className="nf-auth-panel">
-              <h1 className="nf-panel-title">ログイン</h1>
-
-              <form onSubmit={handleAuthSubmit} className="nf-stack-form">
+              <form onSubmit={handleEmailLoginSubmit} className="nf-stack-form">
                 <input
                   type="email"
                   value={email}
@@ -342,23 +293,11 @@ export function AuthGateView({
                 </div>
 
                 {errorMsg && <div className="nf-error">{errorMsg}</div>}
-                {infoMsg && <div className="nf-info">{infoMsg}</div>}
 
                 <button type="submit" disabled={isSubmitting} className="nf-cta nf-cta-full">
                   {isSubmitting ? "ログイン中..." : "ログイン"}
                 </button>
               </form>
-
-              <button
-                type="button"
-                className="nf-switch-link"
-                onClick={() => {
-                  setErrorMsg(null);
-                  setStep("email");
-                }}
-              >
-                初めての方はこちら（新規登録）
-              </button>
             </div>
           )}
         </div>
@@ -385,9 +324,8 @@ export function AuthGateView({
                   key={prog.id}
                   type="button"
                   onClick={() => {
-                    setStep("email");
+                    setStep("google");
                     window.scrollTo({ top: 0, behavior: "smooth" });
-                    setTimeout(() => emailInputRef.current?.focus(), 350);
                   }}
                   className="auth-gate-preview-card"
                 >
