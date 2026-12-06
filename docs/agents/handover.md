@@ -8,17 +8,16 @@
 
 ---
 
-## 2026-12-07 フェーズB（P1運用整合性・異常系テスト拡充）PR作成（`fix/p1-billing-payout-controls`）
+## 2026-12-07 PR #24・#25（第3回レビュー P0/P1 決済・会計整合性修正）本番マージ完了
 
 ### 決めたこと
-- PR #24（フェーズA: P0 決済・会計整合性修正）を `master` へマージ完了。続いて第3回レビューの P1 指摘をすべて解消するフェーズB PR を作成（詳細は [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql)・[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)・[`webhooks/stripe/route.ts`](../../src/app/api/webhooks/stripe/route.ts)・[`stripe/server.ts`](../../src/lib/stripe/server.ts)・[`checkout/route.ts`](../../src/app/api/billing/checkout/route.ts)・[`AdminMonthlyClosePanel.tsx`](../../src/components/AdminMonthlyClosePanel.tsx) を参照）。
-- **判断理由（Why）**: 当月途中での不可逆な確定、未振込残存での振込完了登録、確定後の返金・チャージバックの記録漏れ、`past_due` の無課金視聴抜け道、および複数タブ同時 Checkout による重複契約をすべて防ぐため。`past_due` はフェイルクローズ（即時停止・Stripe 自動リトライ成功で自動復帰）を明示仕様とした。
-- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（20 API ルート静的検査＋19単体テスト）・`node scripts/live-api-audit.mjs`（21シナリオ：当月確定拒否・未振込完了拒否・順序逆転防止・`past_due`停止・確定後返金＆チャージバック調整記録を含む）すべて通過。
+- **PR #24（フェーズA: P0）** と **PR #25（フェーズB: P1）** をすべて `master` へマージ＆Vercel 本番反映完了（詳細は [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql)・[`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql)・[`webhooks/stripe/route.ts`](../../src/app/api/webhooks/stripe/route.ts)・[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)・[`payouts.ts`](../../src/lib/payouts.ts) を参照）。
+- **判断理由（Why）**: 第3回独立レビューで指摘された P0/P1 決済・会計欠陥（Webhook 非トランザクション、部分返金二重計上、純額未反映、解約後過去売上消失、DB障害時サイレント通過、当月確定許可、未振込残存での完了許可、確定後返金・チャージバック未記録、`past_due`未定義、多重Checkout）をすべて解消し、21シナリオのライブ API 監査＋19単体テストで検証した。
 
 ### 次にやること
-1. フェーズB PR（`fix/p1-billing-payout-controls`）をレビュー・マージする。
-2. Supabase SQL Editor で [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) と [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql) の2本を本番 DB へ適用する。
-3. 本番（https://aiueotv.vercel.app ）で実機確認後、課金開始直前に Stripe ダッシュボード設定・Vercel 環境変数登録を実施する。
+1. Supabase SQL Editor で [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) と [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql) の2本を順に本番 DB へ適用する。
+2. 本番（https://aiueotv.vercel.app ）で Bunny 実動画再生・視聴計測・専用無料招待トークン発行・管理画面の月次締めパネルを実機確認する。
+3. 課金開始の準備ができたら、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）と Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイする。
 - 次回使うスキル: `dev-flow`
 
 ### 未解決の問題
