@@ -4,6 +4,27 @@ handover.md の保存上限（3 件）を超えて押し出された古いメモ
 会話開始時には読み込まれない。過去の経緯を掘り返すときだけ開く。新しいものを一番上に来るよう足す。
 
 ---
+## 2026-12-05 支払無し権限（無し/2週間/無期限）・運営2種QR・有効/無料視聴分離・同時接続禁止・Netflix型TOPゲートを実装
+
+**決めたこと**
+
+- 権限と視聴アクセス制御を拡張し、未ログインTOPの会員制エントリー画面まで一貫して刷新した（PR #5・PR #6 ともに `master` へマージ済み）
+  - **支払無し権限（無料視聴期間：無し / 2週間 / 無期限）**: `profiles` と `rbac.ts` に `freeAccessType`・`freeAccessExpiresAt`・`countFreeWatchForPayout`（原則 `false`）を追加。新規登録は自動で2週間無料（期限後自動ロック・無断課金なし）
+  - **運営専用の2種QR**: 運営権限（`isAdmin`）のみ `/partner`（`/admin` からも導線あり）で「通常QR（2週間無料）」と「無料QR（`?ref=<code>&invite=free`・無期限無料）」を切り替え発行可能。`/api/auth/bootstrap` で紹介元が `is_admin = true` の場合のみ無期限無料を付与するサーバー検証を実装
+  - **無料視聴の原則非カウント＋ON/OFF切替＋内訳表示**: `watch_logs` に `watch_type` / `is_counted_for_payout` を追加し、プレイヤー報酬（60%プール）は有効視聴時間のみで按分。`/studio` と `/admin` に「有効視聴時間（報酬対象）」と「無料視聴時間（非カウント）」の両方を表示し、CRMからアカウント単位でカウント ON/OFF を切替可能にした
+  - **同時接続禁止（後勝ち）＋使い回し防止**: `/api/session`・`user_devices`（最大2台/アカウント）・`user_sessions`（1アクティブ接続＋24h切替回数による使い回し疑い検知）と `SessionGuardOverlay`（BroadcastChannel＋定期ハートビート）を実装。CRMに「使い回し疑い」警告・端末リセット機能を追加
+  - **Netflix型未ログインTOP（`/`）＆ `/login` 刷新**: `AuthGateView` を新設し、未ログイン時はダーク×イエローのパスワード登録・ログイン画面＋注目番組プレビューを表示（運営無料QR時は特別招待バナーを表示）。視聴権限切れユーザーには動画モーダル内で視聴ロック画面を表示
+- `npx tsc --noEmit && npm run build` および Playwright（デスクトップ 1280×800・モバイル 375×812、2タブ同時接続切断/再取得・無料QR登録・期限切れロック・運営/非運営QR分離・Studio有効/無料表示・CRM権限/警告）で全項目パスとスクリーンショット目視を確認
+
+**次にやること**
+
+- 本番 Supabase の SQL Editor で最新の `supabase/schema.sql`（`profiles` / `watch_logs` カラム追加・`user_devices` / `user_sessions` テーブル作成）を実行する
+- 本番サイト（`https://aiueotv.vercel.app/`）で未ログインTOP・運営2種QR・同時接続制御・Studio有効/無料表示の動作を確認する
+
+**未解決の問題**
+
+- Stripe 実決済連携（Checkout / Webhook）は未接続
+
 ## 2026-12-05 実ブラウザ検証を反映し、スマホ（375px〜390px）の個人ページ・トップ・ログイン・紹介者ポータル・CRM詳細を修正
 
 **決めたこと**

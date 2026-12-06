@@ -39,6 +39,21 @@ const POPULAR_SEARCH_KEYWORDS = [
   "脱出ゲーム",
 ];
 
+const TOP_ANNOUNCEMENTS: { tag: string; text: string }[] = [
+  {
+    tag: "プレイヤー向け",
+    text: "月額売上の60%を、有効視聴時間に応じてクリエイターへ直接分配します",
+  },
+  {
+    tag: "紹介者向け",
+    text: "招待QRから入会・継続するごとに、毎月200円の紹介報酬を受け取れます",
+  },
+  {
+    tag: "視聴者向け",
+    text: "初回2週間無料・月額1,000円で、すべてのオリジナル番組が見放題です",
+  },
+];
+
 export default function DropoutStyleBrowsePage() {
   const {
     programs,
@@ -53,6 +68,7 @@ export default function DropoutStyleBrowsePage() {
   } = usePlatform();
 
   const [showPromoBanner, setShowPromoBanner] = useState(true);
+  const [promoSlide, setPromoSlide] = useState(0);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
   const [heroIndex, setHeroIndex] = useState(0);
@@ -67,6 +83,15 @@ export default function DropoutStyleBrowsePage() {
 
   const canWatch = hasWatchAccess(currentUser);
   const watchBillingMode = getWatchBillingMode(currentUser);
+
+  // Auto-slide top 3-audience announcement banner (プレイヤー向け / 紹介者向け / 視聴者向け)
+  useEffect(() => {
+    if (!showPromoBanner) return;
+    const id = window.setInterval(() => {
+      setPromoSlide((prev) => (prev + 1) % TOP_ANNOUNCEMENTS.length);
+    }, 4500);
+    return () => window.clearInterval(id);
+  }, [showPromoBanner]);
 
   // Immediately stop playback if another device takes over the session or device limit is hit
   useEffect(() => {
@@ -267,19 +292,89 @@ export default function DropoutStyleBrowsePage() {
 
   return (
     <div style={{ minHeight: "100vh", backgroundColor: "#141414", color: "#ffffff" }}>
-      {/* Top Dropout.tv Yellow Promo Banner */}
+      {/* Top Auto-Sliding Announcement Banner (プレイヤー向け / 紹介者向け / 視聴者向け) */}
       {showPromoBanner && (
-        <div className="dropout-promo-banner">
-          <div>GET 20% REFERRAL REWARD &amp; 60% CREATOR SHARE!</div>
-          <div style={{ fontWeight: 600 }}>
-            みんなで盛り上げて、みんなでチャンスを作る - use promo code:{" "}
-            <span className="dropout-promo-code-box">AIUEO2026</span> at checkout（月額1,000円見放題）
+        <div
+          className="dropout-promo-banner"
+          style={{
+            overflow: "hidden",
+            fontFamily:
+              '-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif',
+          }}
+        >
+          <div style={{ overflow: "hidden", width: "100%" }}>
+            <div
+              style={{
+                display: "flex",
+                transform: `translateX(-${promoSlide * 100}%)`,
+                transition: "transform 0.45s cubic-bezier(0.22, 1, 0.36, 1)",
+              }}
+            >
+              {TOP_ANNOUNCEMENTS.map((item) => (
+                <div
+                  key={item.tag}
+                  style={{
+                    minWidth: "100%",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                    padding: "0 4px",
+                  }}
+                >
+                  <span
+                    style={{
+                      backgroundColor: "#000000",
+                      color: "#feea3b",
+                      padding: "2px 8px",
+                      borderRadius: "4px",
+                      fontSize: "11.5px",
+                      fontWeight: 800,
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {item.tag}
+                  </span>
+                  <span style={{ fontWeight: 700, color: "#000000" }}>{item.text}</span>
+                </div>
+              ))}
+            </div>
           </div>
+
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "center",
+              gap: "6px",
+              marginTop: "6px",
+            }}
+          >
+            {TOP_ANNOUNCEMENTS.map((item, idx) => (
+              <button
+                key={item.tag}
+                type="button"
+                aria-label={item.tag}
+                onClick={() => setPromoSlide(idx)}
+                style={{
+                  width: promoSlide === idx ? "18px" : "6px",
+                  height: "6px",
+                  borderRadius: "999px",
+                  border: "none",
+                  backgroundColor: promoSlide === idx ? "#000000" : "rgba(0,0,0,0.28)",
+                  cursor: "pointer",
+                  padding: 0,
+                  transition: "width 0.25s ease",
+                }}
+              />
+            ))}
+          </div>
+
           <button
             type="button"
             className="dropout-promo-close"
             onClick={() => setShowPromoBanner(false)}
-            aria-label="Close banner"
+            aria-label="お知らせを閉じる"
           >
             &times;
           </button>
@@ -310,7 +405,7 @@ export default function DropoutStyleBrowsePage() {
               }}
               className={`dropout-nav-item site-header-browse ${!isSearching ? "active" : ""}`}
             >
-              BROWSE
+              番組一覧
             </button>
           </div>
 
@@ -376,17 +471,21 @@ export default function DropoutStyleBrowsePage() {
                     style={{
                       display: "inline-flex",
                       alignItems: "center",
-                      gap: "5px",
-                      padding: "6px 11px",
+                      gap: "6px",
+                      padding: "7px 13px",
                       borderRadius: "999px",
                       backgroundColor: "#feea3b",
                       color: "#000000",
-                      fontSize: "12.5px",
-                      fontWeight: 900,
+                      fontFamily:
+                        '-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif',
+                      fontSize: "13.5px",
+                      fontWeight: 700,
+                      letterSpacing: "0.03em",
+                      lineHeight: 1.2,
                       whiteSpace: "nowrap",
                     }}
                   >
-                    <QrCode size={14} />
+                    <QrCode size={15} />
                     <span>招待QR</span>
                   </Link>
                 )}
