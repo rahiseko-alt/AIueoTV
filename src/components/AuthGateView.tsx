@@ -261,14 +261,6 @@ export function AuthGateView({
                   autoComplete="email"
                   className="nf-input"
                 />
-                <input
-                  type="text"
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="表示名"
-                  required
-                  className="nf-input"
-                />
                 <div style={{ position: "relative" }}>
                   <input
                     type={showPassword ? "text" : "password"}
@@ -290,6 +282,14 @@ export function AuthGateView({
                     {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
                   </button>
                 </div>
+                <input
+                  type="text"
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="表示名"
+                  required
+                  className="nf-input"
+                />
 
                 {errorMsg && <div className="nf-error">{errorMsg}</div>}
                 {infoMsg && <div className="nf-info">{infoMsg}</div>}

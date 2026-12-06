@@ -141,10 +141,11 @@ function PartnerPortalContent() {
         >
           <h2
             style={{
-              fontSize: "15px",
-              fontWeight: 800,
+              fontSize: "17px",
+              fontWeight: 700,
+              letterSpacing: "0.02em",
               color: "#111827",
-              marginBottom: isAdminUser ? "12px" : "16px",
+              marginBottom: isAdminUser ? "14px" : "16px",
             }}
           >
             {effectiveQrMode === "free" ? "運営専用：無料招待QR" : "招待QR"}
@@ -153,7 +154,7 @@ function PartnerPortalContent() {
           {isAdminUser && (
             <div
               style={{
-                maxWidth: "380px",
+                maxWidth: "400px",
                 margin: "0 auto 14px",
                 display: "grid",
                 gridTemplateColumns: "1fr 1fr",
@@ -171,13 +172,14 @@ function PartnerPortalContent() {
                   setCopied(false);
                 }}
                 style={{
-                  padding: "8px 10px",
+                  padding: "9px 10px",
                   borderRadius: "6px",
                   border: "none",
                   backgroundColor: effectiveQrMode === "standard" ? "#111827" : "transparent",
                   color: effectiveQrMode === "standard" ? "#ffffff" : "#4b5563",
-                  fontSize: "12.5px",
-                  fontWeight: 800,
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  letterSpacing: "0.02em",
                   cursor: "pointer",
                 }}
               >
@@ -190,21 +192,22 @@ function PartnerPortalContent() {
                   setCopied(false);
                 }}
                 style={{
-                  padding: "8px 10px",
+                  padding: "9px 10px",
                   borderRadius: "6px",
                   border: "none",
                   backgroundColor: effectiveQrMode === "free" ? "#eab308" : "transparent",
                   color: effectiveQrMode === "free" ? "#111827" : "#4b5563",
-                  fontSize: "12.5px",
-                  fontWeight: 800,
+                  fontSize: "13px",
+                  fontWeight: 700,
+                  letterSpacing: "0.02em",
                   cursor: "pointer",
                   display: "inline-flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  gap: "4px",
+                  gap: "5px",
                 }}
               >
-                <Sparkles size={13} />
+                <Sparkles size={14} />
                 <span>無料QR（無期限）</span>
               </button>
             </div>
