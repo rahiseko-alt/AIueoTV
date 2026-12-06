@@ -12,7 +12,7 @@
 
 **決めたこと**
 
-- 権限と視聴アクセス制御を拡張し、未ログインTOPの会員制エントリー画面まで一貫して刷新した（ブランチ `feat/access-control-and-netflix-gate`、先に PR #5 を `master` へマージ済み）
+- 権限と視聴アクセス制御を拡張し、未ログインTOPの会員制エントリー画面まで一貫して刷新した（PR #5・PR #6 ともに `master` へマージ済み）
   - **支払無し権限（無料視聴期間：無し / 2週間 / 無期限）**: `profiles` と `rbac.ts` に `freeAccessType`・`freeAccessExpiresAt`・`countFreeWatchForPayout`（原則 `false`）を追加。新規登録は自動で2週間無料（期限後自動ロック・無断課金なし）
   - **運営専用の2種QR**: 運営権限（`isAdmin`）のみ `/partner`（`/admin` からも導線あり）で「通常QR（2週間無料）」と「無料QR（`?ref=<code>&invite=free`・無期限無料）」を切り替え発行可能。`/api/auth/bootstrap` で紹介元が `is_admin = true` の場合のみ無期限無料を付与するサーバー検証を実装
   - **無料視聴の原則非カウント＋ON/OFF切替＋内訳表示**: `watch_logs` に `watch_type` / `is_counted_for_payout` を追加し、プレイヤー報酬（60%プール）は有効視聴時間のみで按分。`/studio` と `/admin` に「有効視聴時間（報酬対象）」と「無料視聴時間（非カウント）」の両方を表示し、CRMからアカウント単位でカウント ON/OFF を切替可能にした
@@ -22,8 +22,8 @@
 
 **次にやること**
 
-- 利用者の確認後に `feat/access-control-and-netflix-gate` の PR を `master` へマージする
-- 本番 Supabase の SQL Editor で最新の `supabase/schema.sql`（`profiles` / `watch_logs` カラム追加・`user_devices` / `user_sessions` テーブル作成）を適用する
+- 本番 Supabase の SQL Editor で最新の `supabase/schema.sql`（`profiles` / `watch_logs` カラム追加・`user_devices` / `user_sessions` テーブル作成）を実行する
+- 本番サイト（`https://aiueotv.vercel.app/`）で未ログインTOP・運営2種QR・同時接続制御・Studio有効/無料表示の動作を確認する
 
 **未解決の問題**
 
