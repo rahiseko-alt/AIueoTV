@@ -21,10 +21,15 @@ import {
   AlertCircle,
   MessageSquare,
   Building2,
+  Smartphone,
 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
-import { SubscriptionStatus } from "@/lib/rbac";
+import {
+  SubscriptionStatus,
+  MAX_DEVICES_PER_ACCOUNT,
+  getAccountAccessSummary,
+} from "@/lib/rbac";
 import { isUuid } from "@/lib/supabase/mappers";
 import type { AccountActivityResponse } from "@/app/api/crm/accounts/[id]/route";
 
@@ -63,6 +68,8 @@ function MemberAccountContent() {
     currentUser,
     programs,
     viewerWatchMap,
+    currentDeviceId,
+    currentDeviceLabel,
     updateAccountProfile,
     logout,
   } = usePlatform();
@@ -199,6 +206,8 @@ function MemberAccountContent() {
   if (!currentUser) return null;
 
   const isSubscribed = currentUser.subscriptionStatus === "継続中";
+  const accessSummary = getAccountAccessSummary(currentUser);
+  const isUnlimitedFree = !isSubscribed && currentUser.freeAccessType === "unlimited";
   const hasCreatorOrPartner = currentUser.isReferrer || currentUser.isPlayer;
   const refCode =
     currentUser.referralCode || `ref-${currentUser.crmCode.toLowerCase()}`;
@@ -563,14 +572,22 @@ function MemberAccountContent() {
                           borderRadius: "999px",
                           fontSize: "11.5px",
                           fontWeight: 800,
-                          backgroundColor: isSubscribed
-                            ? "rgba(34,197,94,0.18)"
-                            : "rgba(255,255,255,0.1)",
-                          color: isSubscribed ? "#4ade80" : "#aaaaaa",
+                          backgroundColor:
+                            accessSummary.tone === "paid"
+                              ? "rgba(34,197,94,0.18)"
+                              : accessSummary.tone === "free"
+                                ? "rgba(254,234,59,0.18)"
+                                : "rgba(255,255,255,0.1)",
+                          color:
+                            accessSummary.tone === "paid"
+                              ? "#4ade80"
+                              : accessSummary.tone === "free"
+                                ? "#feea3b"
+                                : "#aaaaaa",
                           whiteSpace: "nowrap",
                         }}
                       >
-                        {isSubscribed ? "見放題プラン利用中" : "無料アカウント"}
+                        {accessSummary.shortLabel}
                       </span>
                     </div>
                     <div
@@ -607,14 +624,17 @@ function MemberAccountContent() {
                           padding: "7px 14px",
                           borderRadius: "999px",
                           border: "none",
-                          backgroundColor: isSubscribed ? "#272727" : "#feea3b",
-                          color: isSubscribed ? "#f1f1f1" : "#0f0f0f",
+                          backgroundColor:
+                            isSubscribed || isUnlimitedFree ? "#272727" : "#feea3b",
+                          color: isSubscribed || isUnlimitedFree ? "#f1f1f1" : "#0f0f0f",
                           fontSize: "12.5px",
                           fontWeight: 800,
                           cursor: "pointer",
                         }}
                       >
-                        {isSubscribed ? "プラン管理" : "月額 ¥1,000 で見放題を始める"}
+                        {isSubscribed || isUnlimitedFree
+                          ? "プラン・視聴権限を確認"
+                          : "月額 ¥1,000 で見放題を始める"}
                       </button>
                     </div>
                   </div>
@@ -1130,13 +1150,17 @@ function MemberAccountContent() {
                 >
                   <div>
                     <div style={{ fontSize: "12.5px", color: "#aaaaaa", fontWeight: 700 }}>
-                      現在のプラン
+                      現在の視聴権限・プラン
                     </div>
                     <div style={{ fontSize: "20px", fontWeight: 900, marginTop: "4px" }}>
-                      AIueo TV 見放題プラン
+                      {isUnlimitedFree
+                        ? "支払不要・無期限無料権限"
+                        : "AIueo TV 見放題プラン"}
                     </div>
                     <div style={{ fontSize: "14px", color: "#d4d4d4", marginTop: "2px" }}>
-                      月額 ¥1,000（税込）
+                      {isUnlimitedFree
+                        ? "運営付与の特別視聴枠（月額 ¥0）"
+                        : "月額 ¥1,000（税込）"}
                     </div>
                   </div>
                   <span
@@ -1145,19 +1169,31 @@ function MemberAccountContent() {
                       borderRadius: "999px",
                       fontSize: "13px",
                       fontWeight: 800,
-                      backgroundColor: isSubscribed
-                        ? "rgba(34,197,94,0.18)"
-                        : "rgba(255,255,255,0.1)",
-                      color: isSubscribed ? "#4ade80" : "#aaaaaa",
+                      backgroundColor:
+                        accessSummary.tone === "paid"
+                          ? "rgba(34,197,94,0.18)"
+                          : accessSummary.tone === "free"
+                            ? "rgba(254,234,59,0.18)"
+                            : "rgba(255,255,255,0.1)",
+                      color:
+                        accessSummary.tone === "paid"
+                          ? "#4ade80"
+                          : accessSummary.tone === "free"
+                            ? "#feea3b"
+                            : "#aaaaaa",
                     }}
                   >
-                    {currentUser.subscriptionStatus}
+                    {accessSummary.shortLabel}
                   </span>
                 </div>
 
                 <div style={{ padding: "20px 22px", display: "flex", flexDirection: "column", gap: "14px" }}>
                   <p style={{ fontSize: "13.5px", color: "#cccccc", lineHeight: 1.65 }}>
-                    すべてのオリジナル番組が見放題になります。月額料金の60%（600円）は、あなたが見た番組のクリエイターへ視聴時間に応じて届けられます。
+                    {isUnlimitedFree
+                      ? "運営より無期限の無料視聴権限（支払不要）が付与されているため、課金なしですべての番組をご視聴いただけます。"
+                      : accessSummary.tone === "free"
+                        ? `${accessSummary.label}。期間終了後は自動でロックされ、無断で課金されることはありません。見放題プラン（月額 ¥1,000）へ切り替えると、月額の60%が視聴したクリエイターへ還元されます。`
+                        : "すべてのオリジナル番組が見放題になります。月額料金の60%（600円）は、あなたが見た番組のクリエイターへ視聴時間に応じて届けられます。"}
                   </p>
 
                   {referrerAccount && (
@@ -1257,6 +1293,20 @@ function MemberAccountContent() {
                         </button>
                       </div>
                     )
+                  ) : isUnlimitedFree ? (
+                    <div
+                      style={{
+                        padding: "12px 14px",
+                        borderRadius: "8px",
+                        backgroundColor: "rgba(254, 234, 59, 0.1)",
+                        border: "1px solid rgba(254, 234, 59, 0.3)",
+                        fontSize: "13px",
+                        color: "#fde68a",
+                        fontWeight: 700,
+                      }}
+                    >
+                      支払不要（無期限無料）が有効です。お支払い手続きは必要ありません。
+                    </div>
                   ) : (
                     <div>
                       <button
@@ -1517,6 +1567,92 @@ function MemberAccountContent() {
                   </div>
                 </div>
               )}
+
+              {/* Registered Devices & Anti-Sharing Policy */}
+              <div className="account-card">
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    marginBottom: "8px",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: "8px",
+                      fontSize: "14.5px",
+                      fontWeight: 800,
+                    }}
+                  >
+                    <Smartphone size={16} color="#feea3b" />
+                    <span>登録済み端末（最大 {MAX_DEVICES_PER_ACCOUNT} 台）</span>
+                  </div>
+                  <span style={{ fontSize: "11.5px", fontWeight: 700, color: "#9ca3af" }}>
+                    同時接続：1台まで
+                  </span>
+                </div>
+                <p style={{ fontSize: "12.5px", color: "#9ca3af", lineHeight: 1.55, marginBottom: "12px" }}>
+                  別の端末で接続すると先に視聴していた端末は自動停止されます。端末の買い替え等で上限に達した場合は運営までご連絡ください。
+                </p>
+                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                  {(currentUser.registeredDevices && currentUser.registeredDevices.length > 0
+                    ? currentUser.registeredDevices
+                    : [
+                        {
+                          deviceId: currentDeviceId || "current",
+                          deviceLabel: currentDeviceLabel,
+                          firstSeenAt: new Date().toISOString(),
+                          lastSeenAt: new Date().toISOString(),
+                        },
+                      ]
+                  ).map((d) => {
+                    const isCurrent = d.deviceId === currentDeviceId;
+                    return (
+                      <div
+                        key={d.deviceId}
+                        style={{
+                          padding: "10px 12px",
+                          borderRadius: "8px",
+                          backgroundColor: "#0f0f0f",
+                          border: isCurrent ? "1px solid rgba(254,234,59,0.4)" : "1px solid #262626",
+                          display: "flex",
+                          alignItems: "center",
+                          justifyContent: "space-between",
+                          gap: "8px",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <span style={{ fontSize: "13px", fontWeight: 700, color: "#f1f1f1" }}>
+                            {d.deviceLabel}
+                          </span>
+                          {isCurrent && (
+                            <span
+                              style={{
+                                fontSize: "10.5px",
+                                fontWeight: 800,
+                                padding: "2px 7px",
+                                borderRadius: "999px",
+                                backgroundColor: "rgba(254,234,59,0.18)",
+                                color: "#feea3b",
+                              }}
+                            >
+                              この端末
+                            </span>
+                          )}
+                        </div>
+                        <span style={{ fontSize: "11.5px", color: "#8c8c8c" }}>
+                          最終利用: {d.lastSeenAt.slice(0, 10)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
 
               {/* Switch Account / Logout */}
               <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>

@@ -50,7 +50,8 @@ function PlayerStudioContent() {
           (currentUser!.isAdmin && !INITIAL_PROGRAM_IDS.has(p.id))
       )
     : programs.filter((p) => p.playerId === currentPlayer.id);
-  const myTotalWatchMinutes = myPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
+  const myValidWatchMinutes = myPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
+  const myFreeWatchMinutes = myPrograms.reduce((acc, p) => acc + (p.freeWatchMinutes || 0), 0);
 
   const handleVideoFileChange = (file: File | undefined) => {
     if (!file) return;
@@ -503,16 +504,57 @@ function PlayerStudioContent() {
                 alignItems: "baseline",
                 gap: "12px",
                 flexWrap: "wrap",
-                marginBottom: "1rem",
-                borderBottom: "1px solid #2e2e2e",
-                paddingBottom: "0.75rem",
+                marginBottom: "0.85rem",
               }}
             >
-              <h2 style={{ fontSize: "1rem", fontWeight: 800, color: "#feea3b" }}>
+              <h2 style={{ fontSize: "1rem", fontWeight: 800, color: "#feea3b", margin: 0 }}>
                 {activePlayerName}
               </h2>
-              <div style={{ fontSize: "1.05rem", fontWeight: 900, whiteSpace: "nowrap" }}>
-                {myTotalWatchMinutes.toLocaleString()} 分
+              <div style={{ fontSize: "0.78rem", color: "#9ca3af", fontWeight: 700 }}>
+                合計 {(myValidWatchMinutes + myFreeWatchMinutes).toLocaleString()} 分
+              </div>
+            </div>
+
+            {/* 有効視聴時間 vs 無料視聴時間 サマリー */}
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+                gap: "8px",
+                marginBottom: "1rem",
+                paddingBottom: "0.9rem",
+                borderBottom: "1px solid #2e2e2e",
+              }}
+            >
+              <div
+                style={{
+                  backgroundColor: "#141414",
+                  border: "1px solid rgba(254, 234, 59, 0.35)",
+                  borderRadius: "8px",
+                  padding: "10px 12px",
+                }}
+              >
+                <div style={{ fontSize: "11px", color: "#fde68a", fontWeight: 700 }}>
+                  有効視聴時間（報酬対象）
+                </div>
+                <div style={{ fontSize: "1.2rem", fontWeight: 900, color: "#feea3b", marginTop: "3px" }}>
+                  {myValidWatchMinutes.toLocaleString()} 分
+                </div>
+              </div>
+              <div
+                style={{
+                  backgroundColor: "#141414",
+                  border: "1px solid #2e2e2e",
+                  borderRadius: "8px",
+                  padding: "10px 12px",
+                }}
+              >
+                <div style={{ fontSize: "11px", color: "#9ca3af", fontWeight: 700 }}>
+                  無料視聴時間（非カウント）
+                </div>
+                <div style={{ fontSize: "1.2rem", fontWeight: 900, color: "#d4d4d4", marginTop: "3px" }}>
+                  {myFreeWatchMinutes.toLocaleString()} 分
+                </div>
               </div>
             </div>
 
@@ -573,8 +615,30 @@ function PlayerStudioContent() {
                     >
                       {prog.title}
                     </div>
-                    <div style={{ fontSize: "0.76rem", color: "#feea3b", fontWeight: 700, marginTop: "4px" }}>
-                      {prog.totalWatchMinutes.toLocaleString()}分
+                    <div
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "8px",
+                        flexWrap: "wrap",
+                        marginTop: "5px",
+                      }}
+                    >
+                      <span style={{ fontSize: "0.76rem", color: "#feea3b", fontWeight: 800 }}>
+                        有効 {prog.totalWatchMinutes.toLocaleString()}分
+                      </span>
+                      <span
+                        style={{
+                          fontSize: "0.72rem",
+                          color: "#9ca3af",
+                          fontWeight: 700,
+                          padding: "1px 6px",
+                          borderRadius: "4px",
+                          backgroundColor: "#222222",
+                        }}
+                      >
+                        無料 {(prog.freeWatchMinutes || 0).toLocaleString()}分
+                      </span>
                     </div>
                   </div>
 

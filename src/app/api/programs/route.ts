@@ -65,27 +65,51 @@ export async function GET() {
           }
         }
 
-        const watchSecondsByProgram = new Map<string, number>();
+        const validSecondsByProgram = new Map<string, number>();
+        const freeSecondsByProgram = new Map<string, number>();
         if (rows.length > 0) {
           const billingMonth = getCurrentBillingMonthJst();
-          const { data: watchRows } = await supabase
+          const { data: watchRows, error: watchErr } = await supabase
             .from("watch_logs")
-            .select("program_id, watched_seconds")
+            .select("program_id, watched_seconds, is_counted_for_payout")
             .eq("billing_month", billingMonth);
-          for (const w of watchRows || []) {
-            watchSecondsByProgram.set(
-              w.program_id,
-              (watchSecondsByProgram.get(w.program_id) || 0) + (w.watched_seconds || 0)
-            );
+          if (!watchErr && watchRows) {
+            for (const w of watchRows) {
+              const sec = w.watched_seconds || 0;
+              if (w.is_counted_for_payout === false) {
+                freeSecondsByProgram.set(
+                  w.program_id,
+                  (freeSecondsByProgram.get(w.program_id) || 0) + sec
+                );
+              } else {
+                validSecondsByProgram.set(
+                  w.program_id,
+                  (validSecondsByProgram.get(w.program_id) || 0) + sec
+                );
+              }
+            }
+          } else {
+            const { data: legacyWatchRows } = await supabase
+              .from("watch_logs")
+              .select("program_id, watched_seconds")
+              .eq("billing_month", billingMonth);
+            for (const w of legacyWatchRows || []) {
+              validSecondsByProgram.set(
+                w.program_id,
+                (validSecondsByProgram.get(w.program_id) || 0) + (w.watched_seconds || 0)
+              );
+            }
           }
         }
 
         dbPrograms = rows.map((row) => {
-          const sec = watchSecondsByProgram.get(row.id) || 0;
+          const validSec = validSecondsByProgram.get(row.id) || 0;
+          const freeSec = freeSecondsByProgram.get(row.id) || 0;
           return mapProgramRowToProgramItem(
             row,
             playerNameById.get(row.player_id) || "プレイヤー",
-            Math.round(sec / 60)
+            Math.round(validSec / 60),
+            Math.round(freeSec / 60)
           );
         });
       }
@@ -97,9 +121,12 @@ export async function GET() {
   const blobPrograms = await readStoredPrograms();
   const seenIds = new Set(dbPrograms.map((p) => p.id));
   const seenUrls = new Set(dbPrograms.map((p) => p.videoUrl));
-  const legacyPrograms = blobPrograms.filter(
-    (p) => !seenIds.has(p.id) && !seenUrls.has(p.videoUrl)
-  );
+  const legacyPrograms = blobPrograms
+    .filter((p) => !seenIds.has(p.id) && !seenUrls.has(p.videoUrl))
+    .map((p) => ({
+      ...p,
+      freeWatchMinutes: typeof p.freeWatchMinutes === "number" ? p.freeWatchMinutes : 0,
+    }));
 
   const programs = [...dbPrograms, ...legacyPrograms];
 

@@ -12,9 +12,19 @@ import {
   ArrowUpRight,
   ChevronRight,
   Building2,
+  Smartphone,
+  AlertTriangle,
+  RotateCcw,
 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
-import { getRoleBadges, SubscriptionStatus } from "@/lib/rbac";
+import {
+  getRoleBadges,
+  SubscriptionStatus,
+  FreeAccessType,
+  FREE_ACCESS_LABELS,
+  MAX_DEVICES_PER_ACCOUNT,
+  getFreeAccessRemainingDays,
+} from "@/lib/rbac";
 import type { AccountActivityResponse } from "@/app/api/crm/accounts/[id]/route";
 
 interface AdminUserDetailViewProps {
@@ -27,6 +37,7 @@ interface AdminUserDetailViewProps {
 type DetailTab = "overview" | "roles" | "activity";
 
 const SUBSCRIPTION_OPTIONS: SubscriptionStatus[] = ["継続中", "解約済", "未契約"];
+const FREE_ACCESS_OPTIONS: FreeAccessType[] = ["none", "two_weeks", "unlimited"];
 
 function formatDateTime(iso: string): string {
   try {
@@ -54,6 +65,10 @@ export function AdminUserDetailView({
     programs,
     toggleUserRole,
     setSubscriptionStatus,
+    setFreeAccess,
+    setCountFreeWatchForPayout,
+    resetUserDevices,
+    clearSharingAlert,
     updateAccountProfile,
   } = usePlatform();
 
@@ -812,6 +827,274 @@ export function AdminUserDetailView({
                     </button>
                   );
                 })}
+              </div>
+
+              {/* 支払無し権限（無料視聴期間: 無し / 2週間 / 無期限） */}
+              <div
+                style={{
+                  marginTop: "14px",
+                  paddingTop: "14px",
+                  borderTop: "1px solid #f1f5f9",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    marginBottom: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ fontSize: "13px", fontWeight: 800, color: "#0f172a" }}>
+                    支払無し権限（無料視聴期間）
+                  </div>
+                  {user.freeAccessType === "two_weeks" && user.freeAccessExpiresAt && (
+                    <span style={{ fontSize: "11.5px", fontWeight: 700, color: "#b45309" }}>
+                      {getFreeAccessRemainingDays(user) > 0
+                        ? `残り ${getFreeAccessRemainingDays(user)}日（${user.freeAccessExpiresAt.slice(0, 10)}まで）`
+                        : `期限切れ（${user.freeAccessExpiresAt.slice(0, 10)}）`}
+                    </span>
+                  )}
+                </div>
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                    gap: "8px",
+                  }}
+                >
+                  {FREE_ACCESS_OPTIONS.map((opt) => {
+                    const selected = user.freeAccessType === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          setFreeAccess(user.id, opt);
+                          showNotice(`無料視聴期間を「${FREE_ACCESS_LABELS[opt]}」に変更しました`);
+                        }}
+                        style={{
+                          padding: "8px 6px",
+                          borderRadius: "8px",
+                          border: "1px solid",
+                          borderColor: selected
+                            ? opt === "unlimited"
+                              ? "#d97706"
+                              : opt === "two_weeks"
+                                ? "#2563eb"
+                                : "#0f172a"
+                            : "#cbd5e1",
+                          backgroundColor: selected
+                            ? opt === "unlimited"
+                              ? "#fef3c7"
+                              : opt === "two_weeks"
+                                ? "#eff6ff"
+                                : "#f1f5f9"
+                            : "#ffffff",
+                          color: selected
+                            ? opt === "unlimited"
+                              ? "#92400e"
+                              : opt === "two_weeks"
+                                ? "#1d4ed8"
+                                : "#0f172a"
+                            : "#64748b",
+                          fontSize: "12.5px",
+                          fontWeight: 800,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {FREE_ACCESS_LABELS[opt]}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 無料視聴のプレイヤー報酬カウント ON/OFF（原則 OFF） */}
+                <div
+                  style={{
+                    marginTop: "10px",
+                    padding: "10px 12px",
+                    borderRadius: "8px",
+                    backgroundColor: "#f8fafc",
+                    border: "1px solid #e2e8f0",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "10px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: "12.5px", fontWeight: 800, color: "#0f172a" }}>
+                      無料視聴のプレイヤー報酬カウント
+                    </div>
+                    <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                      原則 OFF（無料視聴分は報酬に非カウント）
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !user.countFreeWatchForPayout;
+                      setCountFreeWatchForPayout(user.id, next);
+                      showNotice(
+                        next
+                          ? "無料視聴をプレイヤー報酬にカウントする設定（ON）にしました"
+                          : "無料視聴を非カウント（原則 OFF）に戻しました"
+                      );
+                    }}
+                    style={{
+                      padding: "6px 12px",
+                      borderRadius: "999px",
+                      border: "1px solid",
+                      borderColor: user.countFreeWatchForPayout ? "#16a34a" : "#cbd5e1",
+                      backgroundColor: user.countFreeWatchForPayout ? "#dcfce7" : "#ffffff",
+                      color: user.countFreeWatchForPayout ? "#166534" : "#64748b",
+                      fontSize: "12px",
+                      fontWeight: 800,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    {user.countFreeWatchForPayout ? "ON（カウント）" : "OFF（非カウント）"}
+                  </button>
+                </div>
+              </div>
+
+              {/* 登録端末 & 使い回し防止（最大2台） */}
+              <div
+                style={{
+                  marginTop: "14px",
+                  paddingTop: "14px",
+                  borderTop: "1px solid #f1f5f9",
+                }}
+              >
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    marginBottom: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "6px",
+                      fontSize: "13px",
+                      fontWeight: 800,
+                      color: "#0f172a",
+                    }}
+                  >
+                    <Smartphone size={14} color="#2563eb" />
+                    <span>
+                      登録端末（{(user.registeredDevices || []).length} / {MAX_DEVICES_PER_ACCOUNT}台）
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await resetUserDevices(user.id);
+                      showNotice("登録端末をリセットしました");
+                    }}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "4px",
+                      padding: "4px 10px",
+                      borderRadius: "6px",
+                      border: "1px solid #cbd5e1",
+                      backgroundColor: "#ffffff",
+                      color: "#334155",
+                      fontSize: "11.5px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                    }}
+                  >
+                    <RotateCcw size={12} />
+                    <span>端末リセット</span>
+                  </button>
+                </div>
+
+                {user.sessionSummary?.suspiciousSharingFlag && (
+                  <div
+                    style={{
+                      marginBottom: "8px",
+                      padding: "9px 11px",
+                      borderRadius: "8px",
+                      backgroundColor: "#fef2f2",
+                      border: "1px solid #fecaca",
+                      color: "#991b1b",
+                      fontSize: "12px",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "8px",
+                      flexWrap: "wrap",
+                    }}
+                  >
+                    <span style={{ display: "inline-flex", alignItems: "center", gap: "5px", fontWeight: 800 }}>
+                      <AlertTriangle size={14} />
+                      <span>
+                        使い回し疑い検知（24h端末切替: {user.sessionSummary.switchCount24h}回）
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await clearSharingAlert(user.id);
+                        showNotice("使い回しアラートを解除しました");
+                      }}
+                      style={{
+                        padding: "4px 9px",
+                        borderRadius: "5px",
+                        border: "1px solid #fca5a5",
+                        backgroundColor: "#ffffff",
+                        color: "#b91c1c",
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      警告解除
+                    </button>
+                  </div>
+                )}
+
+                {user.registeredDevices && user.registeredDevices.length > 0 ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                    {user.registeredDevices.map((d) => (
+                      <div
+                        key={d.deviceId}
+                        style={{
+                          padding: "8px 10px",
+                          borderRadius: "6px",
+                          backgroundColor: "#f8fafc",
+                          border: "1px solid #e2e8f0",
+                          display: "flex",
+                          justifyContent: "space-between",
+                          alignItems: "center",
+                          gap: "8px",
+                          fontSize: "12px",
+                        }}
+                      >
+                        <span style={{ fontWeight: 700, color: "#0f172a" }}>{d.deviceLabel}</span>
+                        <span style={{ color: "#64748b", fontSize: "11px" }}>
+                          最終: {d.lastSeenAt.slice(0, 10)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: "12px", color: "#94a3b8" }}>
+                    登録済みの端末はありません
+                  </div>
+                )}
               </div>
 
               {user.isReferrer && (

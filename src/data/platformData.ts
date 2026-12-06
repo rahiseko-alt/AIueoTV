@@ -23,7 +23,10 @@ export interface ProgramItem {
   seasonsCount?: string; // e.g. "3 seasons"
   previewHook: string;
   completionRate: number;
+  /** 報酬分配対象の有効視聴時間（分） */
   totalWatchMinutes: number;
+  /** 無料視聴（非カウント）の視聴時間（分） */
+  freeWatchMinutes: number;
   thumbnailUrl: string; // 16:9 real photographic thumbnail
   posterUrl: string; // 2:3 tall vertical poster thumbnail
   heroBannerUrl: string; // Wide hero banner photograph
@@ -120,6 +123,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "売れない芸人3人がアパートの6畳間を黄色いTシャツで埋め尽くし、予算3,000円で24時間生耐久企画に挑む。",
     completionRate: 94,
     totalWatchMinutes: 1840,
+    freeWatchMinutes: 420,
     thumbnailUrl: "https://images.unsplash.com/photo-1514306191717-452ec28c7814?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1507676184212-d03ab07a01bf?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1516450360452-9312f5e86fc7?auto=format&fit=crop&w=1800&q=85",
@@ -150,6 +154,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "終電を逃した高円寺の路地裏。まだ何者でもない若者たちにマイクを向け、誰にも言えなかった本音を記録する。",
     completionRate: 91,
     totalWatchMinutes: 1420,
+    freeWatchMinutes: 310,
     thumbnailUrl: "https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=1800&q=85",
@@ -179,6 +184,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "東大阪の町工場。鉄を削る旋盤の高音とプレス機の重低音だけをサンプリングしてロックナンバーを完成させる。",
     completionRate: 89,
     totalWatchMinutes: 1650,
+    freeWatchMinutes: 380,
     thumbnailUrl: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1501386761578-eac5c94b800a?auto=format&fit=crop&w=1800&q=85",
@@ -208,6 +214,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "原価150円以内・コンビニで買える食材3つだけを使い、本格フレンチのコース前菜をノーカットで再現する。",
     completionRate: 96,
     totalWatchMinutes: 980,
+    freeWatchMinutes: 215,
     thumbnailUrl: "https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1577219491135-ce391730fb2c?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=1800&q=85",
@@ -237,6 +244,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "0.5倍速再生歓迎。居酒屋で隣り合った初対面の客から借りたレシートの印字を、目の前で書き換える。",
     completionRate: 92,
     totalWatchMinutes: 1310,
+    freeWatchMinutes: 290,
     thumbnailUrl: "https://images.unsplash.com/photo-1517457373958-b7bdd4587205?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1534447677768-be436bb09401?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=1800&q=85",
@@ -266,6 +274,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "事前打ち合わせ一切なし。ステージ上に置かれた謎の小道具とお題だけで即興コントを成立させられるか。",
     completionRate: 95,
     totalWatchMinutes: 1590,
+    freeWatchMinutes: 350,
     thumbnailUrl: "https://images.unsplash.com/photo-1527224857830-43a7acc85260?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1485846234645-a62644f84728?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1527224857830-43a7acc85260?auto=format&fit=crop&w=1800&q=85",
@@ -295,6 +304,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "自分がどんな姿にメイクされたか知らない状態でインタビュー開始。質問のヒントから自分の正体を推理しながらボケ倒す。",
     completionRate: 93,
     totalWatchMinutes: 1210,
+    freeWatchMinutes: 245,
     thumbnailUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=1800&q=85",
@@ -323,6 +333,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     previewHook: "ブザーを押すと減点？正解すると退場？開始0秒までルール非公開の心理戦バラエティ。",
     completionRate: 97,
     totalWatchMinutes: 2100,
+    freeWatchMinutes: 480,
     thumbnailUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=900&q=85",
     posterUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=700&q=85",
     heroBannerUrl: "https://images.unsplash.com/photo-1511512578047-dfb367046420?auto=format&fit=crop&w=1800&q=85",

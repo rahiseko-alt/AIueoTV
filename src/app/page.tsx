@@ -13,10 +13,17 @@ import {
   ShieldCheck,
   LogOut,
   ChevronDown,
+  Lock,
 } from "lucide-react";
 import { usePlatform, ProgramCommentItem } from "@/context/PlatformContext";
 import { ProgramItem } from "@/data/platformData";
 import { isUuid } from "@/lib/supabase/mappers";
+import {
+  getAccountAccessSummary,
+  getWatchBillingMode,
+  hasWatchAccess,
+} from "@/lib/rbac";
+import { AuthGateView } from "@/components/AuthGateView";
 
 const POPULAR_SEARCH_KEYWORDS = [
   "24時間テレビ",
@@ -33,8 +40,17 @@ const POPULAR_SEARCH_KEYWORDS = [
 ];
 
 export default function DropoutStyleBrowsePage() {
-  const { programs, currentUser, pendingReferralCode, addWatchMinutes, addComment, logout } =
-    usePlatform();
+  const {
+    programs,
+    currentUser,
+    isAuthLoading,
+    pendingReferralCode,
+    sessionConflict,
+    deviceLimitError,
+    addWatchMinutes,
+    addComment,
+    logout,
+  } = usePlatform();
 
   const [showPromoBanner, setShowPromoBanner] = useState(true);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -48,6 +64,16 @@ export default function DropoutStyleBrowsePage() {
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [row1Offset, setRow1Offset] = useState(0);
   const hasOpenedDeepLinkRef = useRef(false);
+
+  const canWatch = hasWatchAccess(currentUser);
+  const watchBillingMode = getWatchBillingMode(currentUser);
+
+  // Immediately stop playback if another device takes over the session or device limit is hit
+  useEffect(() => {
+    if (sessionConflict || deviceLimitError) {
+      setActiveVideoProgram(null);
+    }
+  }, [sessionConflict, deviceLimitError]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -73,7 +99,7 @@ export default function DropoutStyleBrowsePage() {
   }, [accountMenuOpen]);
 
   useEffect(() => {
-    if (hasOpenedDeepLinkRef.current || programs.length === 0) return;
+    if (hasOpenedDeepLinkRef.current || programs.length === 0 || !currentUser) return;
     try {
       const showId = new URLSearchParams(window.location.search).get("show");
       if (!showId) return;
@@ -85,7 +111,7 @@ export default function DropoutStyleBrowsePage() {
     } catch {
       // Ignore query access error
     }
-  }, [programs]);
+  }, [programs, currentUser]);
 
   const activeProgramId = activeVideoProgram?.id || null;
 
@@ -93,12 +119,17 @@ export default function DropoutStyleBrowsePage() {
     setProgramComments([]);
     if (!activeProgramId) return;
 
-    const initialTimer = window.setTimeout(() => {
-      addWatchMinutes(activeProgramId, 1);
-    }, 10000);
-    const intervalId = window.setInterval(() => {
-      addWatchMinutes(activeProgramId, 1);
-    }, 60000);
+    const shouldTrackWatch = canWatch && !sessionConflict && !deviceLimitError;
+    const initialTimer = shouldTrackWatch
+      ? window.setTimeout(() => {
+          addWatchMinutes(activeProgramId, 1);
+        }, 10000)
+      : null;
+    const intervalId = shouldTrackWatch
+      ? window.setInterval(() => {
+          addWatchMinutes(activeProgramId, 1);
+        }, 60000)
+      : null;
 
     let cancelled = false;
     if (isUuid(activeProgramId)) {
@@ -116,10 +147,10 @@ export default function DropoutStyleBrowsePage() {
 
     return () => {
       cancelled = true;
-      window.clearTimeout(initialTimer);
-      window.clearInterval(intervalId);
+      if (initialTimer !== null) window.clearTimeout(initialTimer);
+      if (intervalId !== null) window.clearInterval(intervalId);
     };
-  }, [activeProgramId, addWatchMinutes]);
+  }, [activeProgramId, addWatchMinutes, canWatch, sessionConflict, deviceLimitError]);
 
   const heroProgram = programs[heroIndex % programs.length] || programs[0];
   const isSearching = searchQuery.trim().length > 0;
@@ -208,6 +239,31 @@ export default function DropoutStyleBrowsePage() {
       setProgramComments((prev) => [created, ...prev]);
     }
   };
+
+  if (isAuthLoading) {
+    return (
+      <div
+        style={{
+          minHeight: "100vh",
+          backgroundColor: "#0e0e0e",
+          color: "#9ca3af",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          fontSize: "14px",
+          fontWeight: 700,
+        }}
+      >
+        読み込み中...
+      </div>
+    );
+  }
+
+  if (!currentUser) {
+    return <AuthGateView variant="top" programs={programs} />;
+  }
+
+  const accessSummary = getAccountAccessSummary(currentUser);
 
   return (
     <div style={{ minHeight: "100vh", backgroundColor: "#141414", color: "#ffffff" }}>
@@ -450,18 +506,20 @@ export default function DropoutStyleBrowsePage() {
                               fontSize: "11px",
                               fontWeight: 800,
                               backgroundColor:
-                                currentUser.subscriptionStatus === "継続中"
+                                accessSummary.tone === "paid"
                                   ? "rgba(34,197,94,0.18)"
-                                  : "rgba(255,255,255,0.1)",
+                                  : accessSummary.tone === "free"
+                                    ? "rgba(254,234,59,0.18)"
+                                    : "rgba(255,255,255,0.1)",
                               color:
-                                currentUser.subscriptionStatus === "継続中"
+                                accessSummary.tone === "paid"
                                   ? "#4ade80"
-                                  : "#aaaaaa",
+                                  : accessSummary.tone === "free"
+                                    ? "#feea3b"
+                                    : "#aaaaaa",
                             }}
                           >
-                            {currentUser.subscriptionStatus === "継続中"
-                              ? "見放題プラン利用中"
-                              : "無料アカウント"}
+                            {accessSummary.label}
                           </div>
                         </div>
 
@@ -774,8 +832,47 @@ export default function DropoutStyleBrowsePage() {
             )}
 
             <div style={{ maxWidth: "960px", margin: "0 auto" }}>
-              <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000" }}>
-                {activeVideoProgram.videoUrl.includes("iframe.mediadelivery.net") ? (
+              <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000", overflow: "hidden" }}>
+                {!canWatch ? (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      padding: "20px",
+                      textAlign: "center",
+                      background:
+                        "linear-gradient(180deg, rgba(14,14,14,0.88) 0%, rgba(14,14,14,0.96) 100%)",
+                    }}
+                  >
+                    <Lock size={34} color="#feea3b" style={{ marginBottom: "10px" }} />
+                    <div style={{ fontSize: "clamp(16px, 3vw, 20px)", fontWeight: 900, color: "#ffffff", marginBottom: "6px" }}>
+                      {accessSummary.tone === "expired"
+                        ? "無料視聴期間が終了しています"
+                        : "この番組は会員見放題プラン限定です"}
+                    </div>
+                    <p style={{ fontSize: "13px", color: "#bebebb", maxWidth: "420px", lineHeight: 1.6, margin: "0 0 16px" }}>
+                      月額 ¥1,000（税込）の見放題プランを開始すると、すべてのオリジナル番組をすぐに視聴できます。
+                    </p>
+                    <Link
+                      href="/account?tab=plan"
+                      onClick={() => setActiveVideoProgram(null)}
+                      style={{
+                        padding: "11px 22px",
+                        borderRadius: "999px",
+                        backgroundColor: "#feea3b",
+                        color: "#000000",
+                        fontSize: "14px",
+                        fontWeight: 900,
+                      }}
+                    >
+                      見放題プランを見る（月額 ¥1,000）
+                    </Link>
+                  </div>
+                ) : activeVideoProgram.videoUrl.includes("iframe.mediadelivery.net") ? (
                   <iframe
                     key={activeVideoProgram.videoUrl}
                     src={activeVideoProgram.videoUrl}
@@ -803,6 +900,32 @@ export default function DropoutStyleBrowsePage() {
                   />
                 )}
               </div>
+              {watchBillingMode === "free" && (
+                <div
+                  style={{
+                    marginTop: "10px",
+                    padding: "7px 12px",
+                    borderRadius: "8px",
+                    backgroundColor: "rgba(254, 234, 59, 0.1)",
+                    border: "1px solid rgba(254, 234, 59, 0.28)",
+                    fontSize: "12px",
+                    color: "#fde68a",
+                    fontWeight: 700,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    flexWrap: "wrap",
+                    gap: "8px",
+                  }}
+                >
+                  <span>{accessSummary.label}</span>
+                  <span style={{ color: "#9ca3af", fontWeight: 600 }}>
+                    {currentUser.countFreeWatchForPayout
+                      ? "プレイヤー報酬カウント：ON"
+                      : "無料視聴（プレイヤー報酬は原則非カウント）"}
+                  </span>
+                </div>
+              )}
               <h2 style={{ fontSize: "clamp(18px, 3vw, 22px)", fontWeight: 700, marginTop: "14px", lineHeight: 1.35 }}>
                 {activeVideoProgram.title}
               </h2>
