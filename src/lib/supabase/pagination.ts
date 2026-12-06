@@ -263,3 +263,138 @@ export async function fetchViewerMonthlyProgramSeconds(
 
   return allRows;
 }
+
+export interface MonthlyNetPaymentsResult {
+  netByUser: Record<string, number>;
+  paidTransactionsCount: number;
+}
+
+function isRpcMissingError(err: { code?: string; message?: string } | null | undefined): boolean {
+  if (!err) return false;
+  if (err.code === "42883" || err.code === "PGRST202") return true;
+  const msg = (err.message || "").toLowerCase();
+  return msg.includes("could not find the function") || msg.includes("does not exist");
+}
+
+/**
+ * Fetch all profiles with 1,000-row pagination (eliminates PostgREST 1,000-row truncation).
+ * Fail-closed: throws on any DB error.
+ */
+export async function fetchAllProfilesPaginated<T = Record<string, unknown>>(
+  supabase: SupabaseClient
+): Promise<T[]> {
+  const allRows: T[] = [];
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+
+    const { data, error } = await supabase
+      .from("profiles")
+      .select("*")
+      .order("id", { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      throw new Error(`profiles paginated query failed: ${error.message}`);
+    }
+
+    const rows = (data || []) as T[];
+    allRows.push(...rows);
+
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return allRows;
+}
+
+/**
+ * Fetch authoritative per-user net paid amounts (`max(0, sum(paid) - sum(refunded))`)
+ * for a billing month.
+ * Prefers DB-side SQL aggregation RPC `get_monthly_net_payments_by_user`, falling back
+ * to paginated scan ONLY if the RPC function is not yet deployed.
+ * Fail-closed: throws on any DB error so payout calculation/close is strictly aborted.
+ */
+export async function fetchMonthlyNetPaymentsByUser(
+  supabase: SupabaseClient,
+  billingMonth: string
+): Promise<MonthlyNetPaymentsResult> {
+  const rpcRes = await supabase.rpc("get_monthly_net_payments_by_user", {
+    p_billing_month: billingMonth,
+  });
+
+  if (!rpcRes.error && Array.isArray(rpcRes.data)) {
+    const netByUser: Record<string, number> = {};
+    let paidTransactionsCount = 0;
+    for (const row of rpcRes.data as Array<{
+      user_id?: string;
+      net_jpy?: number | string;
+      paid_tx_count?: number | string;
+    }>) {
+      if (typeof row.user_id !== "string" || !row.user_id) continue;
+      const net = Math.max(0, Math.round(Number(row.net_jpy || 0)));
+      if (net > 0) {
+        netByUser[row.user_id] = net;
+      }
+      paidTransactionsCount += Math.max(0, Math.round(Number(row.paid_tx_count || 0)));
+    }
+    return { netByUser, paidTransactionsCount };
+  }
+
+  if (rpcRes.error && !isRpcMissingError(rpcRes.error)) {
+    throw new Error(`get_monthly_net_payments_by_user RPC failed: ${rpcRes.error.message}`);
+  }
+
+  // Fallback when RPC is not yet deployed: paginated full scan (no 1,000-row truncation)
+  const rawNet = new Map<string, number>();
+  let paidTransactionsCount = 0;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+
+    const { data, error } = await supabase
+      .from("payment_transactions")
+      .select("user_id, amount_jpy, status")
+      .eq("billing_month", billingMonth)
+      .in("status", ["paid", "refunded"])
+      .order("id", { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      throw new Error(`payment_transactions query failed: ${error.message}`);
+    }
+
+    const rows = (data || []) as Array<{
+      user_id?: string;
+      amount_jpy?: number | string;
+      status?: string;
+    }>;
+
+    for (const t of rows) {
+      if (typeof t.user_id !== "string" || !t.user_id) continue;
+      const amt = Math.max(0, Math.round(Number(t.amount_jpy || 0)));
+      if (t.status === "paid" && amt > 0) {
+        paidTransactionsCount += 1;
+        rawNet.set(t.user_id, (rawNet.get(t.user_id) || 0) + amt);
+      } else if (t.status === "refunded" && amt > 0) {
+        rawNet.set(t.user_id, (rawNet.get(t.user_id) || 0) - amt);
+      }
+    }
+
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
+  }
+
+  const netByUser: Record<string, number> = {};
+  for (const [uid, amt] of rawNet.entries()) {
+    if (amt > 0) {
+      netByUser[uid] = amt;
+    }
+  }
+
+  return { netByUser, paidTransactionsCount };
+}

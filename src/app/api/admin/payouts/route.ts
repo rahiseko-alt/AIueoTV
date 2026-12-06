@@ -17,7 +17,11 @@ import {
   mapProfileRowToUserAccount,
   ProfileRow,
 } from "@/lib/supabase/mappers";
-import { fetchMonthlyWatchSummaryWithFallback } from "@/lib/supabase/pagination";
+import {
+  fetchAllProfilesPaginated,
+  fetchMonthlyNetPaymentsByUser,
+  fetchMonthlyWatchSummaryWithFallback,
+} from "@/lib/supabase/pagination";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,27 +37,15 @@ async function computeAuthoritativeMonthlyPayoutPreview(
   supabase: SupabaseClient,
   billingMonth: string
 ) {
-  const [profilesRes, watchSummary, txRes, anomalyRpcRes] = await Promise.all([
-    supabase
-      .from("profiles")
-      .select("*")
-      .order("joined_at", { ascending: false }),
+  const [profileRows, watchSummary, netPayments, anomalyRpcRes] = await Promise.all([
+    fetchAllProfilesPaginated<ProfileRow>(supabase),
     fetchMonthlyWatchSummaryWithFallback(supabase, billingMonth),
-    supabase
-      .from("payment_transactions")
-      .select("user_id, amount_jpy, status")
-      .eq("billing_month", billingMonth)
-      .in("status", ["paid", "refunded"]),
+    fetchMonthlyNetPaymentsByUser(supabase, billingMonth),
     supabase.rpc("get_monthly_viewer_player_watch_summary", {
       p_billing_month: billingMonth,
     }),
   ]);
 
-  if (profilesRes.error) {
-    throw new Error(`profiles fetch failed: ${profilesRes.error.message}`);
-  }
-
-  const profileRows = (profilesRes.data || []) as ProfileRow[];
   const accounts = profileRows.map((row) => ({
     ...mapProfileRowToUserAccount(row),
     monthlyWatchMinutes: Math.round((watchSummary.secByViewer[row.id] || 0) / 60),
@@ -72,29 +64,8 @@ async function computeAuthoritativeMonthlyPayoutPreview(
     };
   }
 
-  // Authoritative net payment calculation: sum(paid) - sum(refunded) per user.
-  // NEVER fall back to profiles.billing_source when net paid transactions are 0 (prevents phantom revenue).
-  const txRows = !txRes.error && Array.isArray(txRes.data) ? txRes.data : [];
-  const netByUser = new Map<string, number>();
-  let paidTransactionsCount = 0;
-  for (const t of txRows) {
-    if (typeof t.user_id !== "string") continue;
-    const amt = Math.max(0, Math.round(Number(t.amount_jpy || 0)));
-    if (t.status === "paid" && amt > 0) {
-      paidTransactionsCount += 1;
-      netByUser.set(t.user_id, (netByUser.get(t.user_id) || 0) + amt);
-    } else if (t.status === "refunded" && amt > 0) {
-      netByUser.set(t.user_id, (netByUser.get(t.user_id) || 0) - amt);
-    }
-  }
-  const verifiedPaidUserIds = new Set<string>();
-  for (const [uid, netAmt] of netByUser.entries()) {
-    if (netAmt > 0) {
-      verifiedPaidUserIds.add(uid);
-    }
-  }
-
   // Watch anomaly detection using full-table DB-side grouped RPC (eliminates 1,000-row truncation)
+  // Fail-closed: if both RPC and fallback query fail, abort payout calculation/close.
   let anomalyInputs: WatchLogAnomalyInput[] = [];
   if (!anomalyRpcRes.error && Array.isArray(anomalyRpcRes.data)) {
     anomalyInputs = (
@@ -117,24 +88,30 @@ async function computeAuthoritativeMonthlyPayoutPreview(
       .eq("billing_month", billingMonth)
       .eq("is_counted_for_payout", true)
       .limit(10000);
-    if (!rawFallback.error && Array.isArray(rawFallback.data)) {
+    if (rawFallback.error) {
+      throw new Error(`watch anomaly fallback query failed: ${rawFallback.error.message}`);
+    }
+    if (Array.isArray(rawFallback.data)) {
       anomalyInputs = rawFallback.data as WatchLogAnomalyInput[];
     }
   }
   const anomalies: WatchAnomalySummary = detectWatchAnomalies(anomalyInputs);
 
-  // Strict real-money ledger (NO manual_comp/manual_test, NO demo programs, net paid transactions only, direct watch_logs)
+  // Strict real-money ledger:
+  // - Uses authoritative per-user net paid amounts (paid - refunded) for revenue and pool splits
+  // - Decouples paid month eligibility from current subscription cancellation status
+  // - Excludes manual_comp/manual_test and demo programs
   const ledger = calculatePlatformLedger(accounts, [], {
     includeDemo: false,
     includeManualForSimulation: false,
-    verifiedPaidUserIds,
+    netPaidAmountByUser: netPayments.netByUser,
     watchSecondsByPlayer,
     anomalyHoldPlayerIds: new Set(anomalies.flaggedPlayerIds),
   });
 
   return {
     billingMonth,
-    paidTransactionsCount,
+    paidTransactionsCount: netPayments.paidTransactionsCount,
     anomalies,
     ledger,
   };

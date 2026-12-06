@@ -639,6 +639,211 @@ function createMockDb() {
       return Array.from(map.values());
     }
 
+    if (name === "get_monthly_net_payments_by_user") {
+      if (tables.__faults?.failNetPaymentsRpc) {
+        return { __rpcError: { code: "XX000", message: "Simulated DB failure on net payments RPC" } };
+      }
+      const byUser = new Map();
+      for (const tx of tables.payment_transactions) {
+        if (tx.billing_month !== params.p_billing_month) continue;
+        if (tx.status !== "paid" && tx.status !== "refunded") continue;
+        const cur = byUser.get(tx.user_id) || {
+          user_id: tx.user_id,
+          paid_jpy: 0,
+          refunded_jpy: 0,
+          net_jpy: 0,
+          paid_tx_count: 0,
+        };
+        const amt = Math.max(0, Math.round(Number(tx.amount_jpy || 0)));
+        if (tx.status === "paid" && amt > 0) {
+          cur.paid_jpy += amt;
+          cur.paid_tx_count += 1;
+        } else if (tx.status === "refunded" && amt > 0) {
+          cur.refunded_jpy += amt;
+        }
+        cur.net_jpy = Math.max(0, cur.paid_jpy - cur.refunded_jpy);
+        byUser.set(tx.user_id, cur);
+      }
+      return Array.from(byUser.values());
+    }
+
+    if (name === "process_stripe_webhook_event") {
+      if (tables.__faults?.failNextWebhookRpc) {
+        tables.__faults.failNextWebhookRpc = false;
+        // Simulated DB error inside transaction: nothing is persisted (atomic rollback)
+        return { __rpcError: { code: "XX000", message: "Simulated transient DB error" } };
+      }
+
+      const eventId = String(params.p_event_id || "").trim();
+      const eventType = String(params.p_event_type || "").trim();
+      const eventCreated = Math.max(0, Number(params.p_event_created || 0));
+      const userId = params.p_user_id || null;
+      const customerId = params.p_customer_id || null;
+      const subscriptionId = params.p_subscription_id || null;
+      const invoiceId = params.p_invoice_id || null;
+      const chargeId = params.p_charge_id || null;
+      const amountJpy = Math.max(0, Math.round(Number(params.p_amount_jpy || 0)));
+      const cumulativeRefundedJpy = Math.max(
+        0,
+        Math.round(Number(params.p_cumulative_refunded_jpy || 0))
+      );
+      const isFullRefund = Boolean(params.p_is_full_refund);
+      const subStatus = params.p_subscription_status || null;
+      let targetMonth = String(params.p_billing_month || currentMonth);
+
+      if (
+        tables.stripe_webhook_events.some((e) => e.event_id === eventId) ||
+        tables.payment_transactions.some((t) => t.provider_event_id === eventId)
+      ) {
+        return { status: "duplicate", eventId };
+      }
+
+      tables.stripe_webhook_events.push({
+        event_id: eventId,
+        event_type: eventType,
+        event_created: eventCreated,
+        processed_at: new Date().toISOString(),
+      });
+
+      if (!userId) {
+        return { status: "ignored_no_user", eventType };
+      }
+
+      const profile = tables.profiles.find((p) => p.id === userId);
+      if (!profile) {
+        return { status: "user_not_found", eventType };
+      }
+
+      const lastTs = Number(profile.stripe_last_event_created || 0);
+      const shouldUpdateStatus = eventCreated === 0 || eventCreated >= lastTs;
+
+      if (eventType === "checkout.session.completed") {
+        if (customerId) profile.stripe_customer_id = customerId;
+        if (subscriptionId) profile.stripe_subscription_id = subscriptionId;
+        if (subStatus === "active" && amountJpy > 0 && shouldUpdateStatus) {
+          profile.subscription_status = "active";
+          profile.billing_source = "stripe";
+          profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
+        }
+        return { status: "ok", eventType };
+      }
+
+      if (eventType === "invoice.paid") {
+        if (amountJpy <= 0) {
+          return { status: "ignored", reason: "zero-amount-invoice" };
+        }
+        tables.payment_transactions.push({
+          id: crypto.randomUUID(),
+          user_id: userId,
+          provider: "stripe",
+          provider_event_id: eventId,
+          provider_invoice_id: invoiceId,
+          provider_charge_id: chargeId,
+          amount_jpy: amountJpy,
+          status: "paid",
+          billing_month: targetMonth,
+          created_at: new Date().toISOString(),
+        });
+        if (customerId) profile.stripe_customer_id = customerId;
+        if (subscriptionId) profile.stripe_subscription_id = subscriptionId;
+        if (shouldUpdateStatus) {
+          profile.subscription_status = "active";
+          profile.billing_source = "stripe";
+          profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
+        }
+        return { status: "ok", eventType, amountJpy, billingMonth: targetMonth };
+      }
+
+      if (eventType === "invoice.payment_failed") {
+        tables.payment_transactions.push({
+          id: crypto.randomUUID(),
+          user_id: userId,
+          provider: "stripe",
+          provider_event_id: eventId,
+          provider_invoice_id: invoiceId,
+          provider_charge_id: chargeId,
+          amount_jpy: amountJpy,
+          status: "failed",
+          billing_month: targetMonth,
+          created_at: new Date().toISOString(),
+        });
+        return { status: "ok", eventType };
+      }
+
+      if (eventType === "charge.refunded") {
+        if (invoiceId) {
+          const orig = tables.payment_transactions.find(
+            (t) => t.provider_invoice_id === invoiceId && t.status === "paid"
+          );
+          if (orig?.billing_month) targetMonth = orig.billing_month;
+        }
+        const alreadyRefunded = tables.payment_transactions
+          .filter((t) => {
+            if (t.status !== "refunded") return false;
+            if (chargeId) return t.provider_charge_id === chargeId;
+            if (invoiceId) return t.provider_invoice_id === invoiceId;
+            return false;
+          })
+          .reduce((sum, t) => sum + Number(t.amount_jpy || 0), 0);
+
+        const refundDelta = Math.max(0, cumulativeRefundedJpy - alreadyRefunded);
+        if (refundDelta > 0) {
+          tables.payment_transactions.push({
+            id: crypto.randomUUID(),
+            user_id: userId,
+            provider: "stripe",
+            provider_event_id: eventId,
+            provider_invoice_id: invoiceId,
+            provider_charge_id: chargeId,
+            amount_jpy: refundDelta,
+            status: "refunded",
+            billing_month: targetMonth,
+            created_at: new Date().toISOString(),
+          });
+        }
+
+        const matchesSub =
+          !subscriptionId ||
+          !profile.stripe_subscription_id ||
+          profile.stripe_subscription_id === subscriptionId;
+        if (isFullRefund && profile.billing_source === "stripe" && matchesSub && shouldUpdateStatus) {
+          profile.subscription_status = "canceled";
+          profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
+        }
+        return { status: "ok", eventType, refundDeltaJpy: refundDelta, billingMonth: targetMonth };
+      }
+
+      if (
+        eventType === "customer.subscription.deleted" ||
+        eventType === "customer.subscription.updated"
+      ) {
+        if (!shouldUpdateStatus) {
+          return { status: "ignored_stale_event", eventType };
+        }
+        const matchesSub =
+          !subscriptionId ||
+          !profile.stripe_subscription_id ||
+          profile.stripe_subscription_id === subscriptionId;
+        if (
+          (eventType === "customer.subscription.deleted" ||
+            ["canceled", "unpaid", "incomplete_expired"].includes(String(subStatus))) &&
+          profile.billing_source === "stripe" &&
+          matchesSub
+        ) {
+          profile.subscription_status = "canceled";
+          profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
+        } else if (subStatus === "active") {
+          profile.subscription_status = "active";
+          profile.billing_source = "stripe";
+          if (subscriptionId) profile.stripe_subscription_id = subscriptionId;
+          profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
+        }
+        return { status: "ok", eventType };
+      }
+
+      return { status: "ignored", eventType };
+    }
+
     return null;
   }
 
@@ -679,6 +884,11 @@ function createMockDb() {
         const rpcName = pathname.replace("/rest/v1/rpc/", "");
         const params = rawBody ? JSON.parse(rawBody) : {};
         const result = handleRpc(rpcName, params);
+        if (result && typeof result === "object" && result.__rpcError) {
+          res.writeHead(500, { "content-type": "application/json" });
+          res.end(JSON.stringify(result.__rpcError));
+          return;
+        }
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(result));
         return;
@@ -1574,6 +1784,158 @@ async function main() {
       assert.equal(afterRefundPreview.status, 200);
       const afterRefundJson = await afterRefundPreview.json();
       assert.equal(afterRefundJson.preview.activePaidMembers, 1); // only seeded paidViewer remains
+    });
+
+    await check("P0-21: Webhook DB failure rolls back cleanly and succeeds on Stripe retry", async () => {
+      const nowSec = Math.floor(Date.now() / 1000) + 100;
+      const retryPayload = JSON.stringify({
+        id: "evt_retry_db_fail_001",
+        type: "invoice.paid",
+        created: nowSec,
+        data: {
+          object: {
+            id: "in_retry_001",
+            charge: "ch_retry_001",
+            customer: "cus_retry_001",
+            subscription: "sub_retry_001",
+            amount_paid: 1000,
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      const retrySig = crypto
+        .createHmac("sha256", "whsec_audit_stripe_secret")
+        .update(`${nowSec}.${retryPayload}`, "utf8")
+        .digest("hex");
+
+      // Inject transient DB error on first delivery
+      tables.__faults = { failNextWebhookRpc: true };
+      const failedRes = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "stripe-signature": `t=${nowSec},v1=${retrySig}`,
+        },
+        body: retryPayload,
+      });
+      assert.equal(failedRes.status, 500);
+      assert.ok(
+        !tables.stripe_webhook_events.some((e) => e.event_id === "evt_retry_db_fail_001"),
+        "Failed webhook must NOT be recorded in stripe_webhook_events"
+      );
+
+      // Stripe retries the exact same event_id -> must process and NOT be treated as duplicate
+      const recoveredRes = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "stripe-signature": `t=${nowSec},v1=${retrySig}`,
+        },
+        body: retryPayload,
+      });
+      assert.equal(recoveredRes.status, 200);
+      const recoveredJson = await recoveredRes.json();
+      assert.notEqual(recoveredJson.duplicate, true);
+      assert.ok(
+        tables.payment_transactions.some(
+          (t) => t.provider_event_id === "evt_retry_db_fail_001" && t.status === "paid" && t.amount_jpy === 1000
+        ),
+        "Retried webhook must record paid transaction"
+      );
+    });
+
+    await check("P0-22: Multiple partial refunds (¥300 + ¥300) record exact delta (¥600 total) and net ¥400 in payouts", async () => {
+      const nowSec = Math.floor(Date.now() / 1000) + 200;
+      const sendRefund = async (eventId, cumulativeAmount, offsetSec) => {
+        const ts = nowSec + offsetSec;
+        const payload = JSON.stringify({
+          id: eventId,
+          type: "charge.refunded",
+          created: ts,
+          data: {
+            object: {
+              id: "ch_retry_001",
+              invoice: "in_retry_001",
+              customer: "cus_retry_001",
+              amount: 1000,
+              amount_refunded: cumulativeAmount,
+              refunded: false,
+              metadata: { user_id: IDS.expiredViewer },
+            },
+          },
+        });
+        const sig = crypto
+          .createHmac("sha256", "whsec_audit_stripe_secret")
+          .update(`${ts}.${payload}`, "utf8")
+          .digest("hex");
+        return fetch(`${baseUrl}/api/webhooks/stripe`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "stripe-signature": `t=${ts},v1=${sig}`,
+          },
+          body: payload,
+        });
+      };
+
+      const r1 = await sendRefund("evt_partial_refund_1", 300, 1);
+      assert.equal(r1.status, 200);
+      const r1Json = await r1.json();
+      assert.equal(r1Json.refundDeltaJpy, 300);
+
+      // 2nd partial refund: Stripe sends cumulative amount_refunded = 600
+      const r2 = await sendRefund("evt_partial_refund_2", 600, 2);
+      assert.equal(r2.status, 200);
+      const r2Json = await r2.json();
+      assert.equal(r2Json.refundDeltaJpy, 300);
+
+      const refundedRows = tables.payment_transactions.filter(
+        (t) => t.provider_charge_id === "ch_retry_001" && t.status === "refunded"
+      );
+      const totalRefunded = refundedRows.reduce((s, t) => s + t.amount_jpy, 0);
+      assert.equal(totalRefunded, 600, "Cumulative partial refunds must total ¥600, not ¥900");
+
+      // Now cancel expiredViewer in profile (simulating later cancellation) and verify
+      // their ¥400 net revenue for this billing month is STILL retained in /api/admin/payouts
+      const expProfile = tables.profiles.find((p) => p.id === IDS.expiredViewer);
+      expProfile.subscription_status = "canceled";
+
+      const previewRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+        headers: { Authorization: `Bearer ${TOKENS.admin}` },
+      });
+      assert.equal(previewRes.status, 200);
+      const previewJson = await previewRes.json();
+      // paidViewer (¥1,000) + expiredViewer (¥400 net, even though currently canceled) = ¥1,400
+      assert.equal(previewJson.preview.totalRevenueJpy, 1400);
+      assert.equal(previewJson.preview.playerPoolJpy, 840);
+      assert.equal(
+        previewJson.preview.playerPoolJpy +
+          previewJson.preview.referrerPoolJpy +
+          previewJson.preview.operatorPoolJpy,
+        1400
+      );
+    });
+
+    await check("P0-23: Admin payouts fails closed (500) when payment data query fails", async () => {
+      tables.__faults = { failNetPaymentsRpc: true };
+      try {
+        const getRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+          headers: { Authorization: `Bearer ${TOKENS.admin}` },
+        });
+        assert.equal(getRes.status, 500, "GET /api/admin/payouts must fail closed on DB error");
+
+        const postRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${TOKENS.admin}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ billingMonth: "2026-11" }),
+        });
+        assert.equal(postRes.status, 500, "POST /api/admin/payouts must abort close on DB error");
+      } finally {
+        tables.__faults = {};
+      }
     });
 
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);

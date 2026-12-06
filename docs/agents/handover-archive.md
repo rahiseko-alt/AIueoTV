@@ -4,6 +4,23 @@ handover.md の保存上限（3 件）を超えて押し出された古いメモ
 会話開始時には読み込まれない。過去の経緯を掘り返すときだけ開く。新しいものを一番上に来るよう足す。
 
 ---
+## 2026-12-06 フェーズ1（P0セキュリティ残課題）改修・PR作成（`feat/p0-security-hardening`）
+
+### 決めたこと
+- 再レビュー指摘のうち P0 項目に絞って小分けPR化（詳細は [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql)・[`freeInviteToken.ts`](../../src/lib/security/freeInviteToken.ts)・[`verifyVideo.ts`](../../src/lib/bunny/verifyVideo.ts)・[`watchToken.ts`](../../src/lib/security/watchToken.ts) を参照）。
+- **判断理由（Why）**: 旧 `?ref=...&invite=free` は運営の通常紹介コードから誰でも無期限無料に昇格できたため廃止し、期限・回数・失効管理つきの専用トークン（SHA-256ハッシュ保存＋原子的消費RPC）へ完全分離した。本番での署名なし動画URL返却やメモリフォールバックもフェイルクローズ（503拒否）に統一。
+- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（11単体テスト＋静的検査）・`node scripts/live-api-audit.mjs`（14シナリオ）すべて通過。
+
+### 次にやること
+1. PR をレビュー・マージし、Supabase SQL Editor で [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql) を本番DBへ適用する（`check_distributed_rate_limit` / `consume_free_invite_token` / `bunny_video_uploads` / 旧 `watch_logs` 隔離）。
+2. フェーズ2（P1: 削除済み番組を含む月次視聴直接集計・実決済のみの報酬分離・異常視聴検知と保留フラグ・月次確定スナップショット）に着手する。
+3. フェーズ3（P1: Stripe Checkout / Webhook 連携と `payment_transactions` 自動記録）を実装する。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未適用（運営操作待ち）**: [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql) の本番Supabase適用。
+- **未着手（フェーズ2・3）**: 報酬計算からの手動会員分離、削除番組を含む直接集計、視聴不正検知・保留フロー、Stripe実決済連携。
+
 ## 2026-12-06 セキュリティ強化・本番反映・2層引き継ぎガードレール導入（PR #17・#18 マージ）
 
 ### 決めたこと

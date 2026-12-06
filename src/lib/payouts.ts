@@ -47,6 +47,14 @@ export interface CalculateLedgerOptions {
    */
   verifiedPaidUserIds?: Set<string>;
   /**
+   * Authoritative per-user net payment amounts in JPY (`max(0, sum(paid) - sum(refunded))`)
+   * for the target billing month.
+   * When provided (non-simulation mode), eligibility is determined strictly by net paid amount > 0
+   * regardless of whether the user later canceled in a subsequent month, and pools are computed
+   * from actual net revenue (60% player / 20% referrer / 20% operator, or 60%/40% direct).
+   */
+  netPaidAmountByUser?: Record<string, number>;
+  /**
    * Optional authoritative per-player watch seconds aggregated directly from monthly `watch_logs`
    * (includes soft-deleted and unpublished programs so mid-month deletion never erases earnings).
    */
@@ -184,16 +192,34 @@ export function calculatePlatformLedger(
   const eligiblePrograms = filterPayoutEligiblePrograms(programs, { includeDemo });
 
   const allActiveCustomers = accounts.filter((a) => a.subscriptionStatus === "継続中");
-  const isStripeVerifiedAccount = (a: UserAccount): boolean => {
-    if (options?.verifiedPaidUserIds) {
-      return options.verifiedPaidUserIds.has(a.id);
-    }
-    return a.billingSource === "stripe";
+  const netPaidMap = options?.netPaidAmountByUser;
+  const hasAuthoritativeNetMap = !isSimulationMode && Boolean(netPaidMap);
+
+  const getAuthoritativeNetJpy = (userId: string): number => {
+    if (!netPaidMap) return 0;
+    const raw = Number(netPaidMap[userId] || 0);
+    return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : 0;
   };
 
-  const stripeVerifiedCustomers = allActiveCustomers.filter(isStripeVerifiedAccount);
+  let stripeVerifiedCustomers: UserAccount[];
+  if (hasAuthoritativeNetMap) {
+    // Decouple historical billing month revenue from current subscriptionStatus:
+    // anyone with net paid amount > 0 for the billing month is included even if canceled later.
+    stripeVerifiedCustomers = accounts.filter((a) => getAuthoritativeNetJpy(a.id) > 0);
+  } else {
+    const isStripeVerifiedAccount = (a: UserAccount): boolean => {
+      if (options?.verifiedPaidUserIds) {
+        return options.verifiedPaidUserIds.has(a.id);
+      }
+      return a.billingSource === "stripe";
+    };
+    stripeVerifiedCustomers = allActiveCustomers.filter(isStripeVerifiedAccount);
+  }
+
   const stripeVerifiedActiveCount = stripeVerifiedCustomers.length;
-  const manualActiveCount = Math.max(0, allActiveCustomers.length - stripeVerifiedActiveCount);
+  const manualActiveCount = hasAuthoritativeNetMap
+    ? allActiveCustomers.filter((a) => getAuthoritativeNetJpy(a.id) <= 0).length
+    : Math.max(0, allActiveCustomers.length - stripeVerifiedActiveCount);
 
   // Strict separation: real payout pools ONLY count Stripe-verified paid customers
   // unless explicitly running in local demo or manual simulation mode.
@@ -206,21 +232,52 @@ export function calculatePlatformLedger(
   ).length;
   const directActiveCount = activeCustomers.length - referredActiveCount;
 
-  const totalRevenue = activeCustomers.length * 1000;
-  const stripeVerifiedRevenue = stripeVerifiedActiveCount * 1000;
-  const totalPlayerPool = activeCustomers.length * 600;
-  const totalReferrerPool = referredActiveCount * 200;
-  const totalOperatorPool = referredActiveCount * 200 + directActiveCount * 400;
+  // Compute revenue and pool splits from actual net payment per user (or ¥1,000 in simulation/fallback)
+  let totalRevenue = 0;
+  let stripeVerifiedRevenue = 0;
+  let totalPlayerPool = 0;
+  let totalReferrerPool = 0;
+  let totalOperatorPool = 0;
+  const referrerEarningsById = new Map<string, number>();
+
+  for (const c of activeCustomers) {
+    const netJpy = hasAuthoritativeNetMap ? getAuthoritativeNetJpy(c.id) : 1000;
+    const hasReferrer = c.referredByUserId !== null && accountById.has(c.referredByUserId);
+    const playerShare = Math.round(netJpy * 0.6);
+    const referrerShare = hasReferrer ? Math.round(netJpy * 0.2) : 0;
+    const operatorShare = netJpy - playerShare - referrerShare;
+
+    totalRevenue += netJpy;
+    totalPlayerPool += playerShare;
+    totalReferrerPool += referrerShare;
+    totalOperatorPool += operatorShare;
+
+    if (hasReferrer && c.referredByUserId) {
+      referrerEarningsById.set(
+        c.referredByUserId,
+        (referrerEarningsById.get(c.referredByUserId) || 0) + referrerShare
+      );
+    }
+  }
+
+  if (hasAuthoritativeNetMap) {
+    stripeVerifiedRevenue = totalRevenue;
+  } else {
+    stripeVerifiedRevenue = stripeVerifiedActiveCount * 1000;
+  }
 
   const referrerPayoutRows: ReferrerPayoutRow[] = accounts
     .map((ref) => {
       const invited = accounts.filter((u) => u.referredByUserId === ref.id);
       const activeCount = invited.filter((u) => payoutEligibleCustomerIds.has(u.id)).length;
       const churnedCount = invited.filter((u) => u.subscriptionStatus === "解約済").length;
-      return { ref, activeCount, churnedCount };
+      const monthlyPayout = referrerEarningsById.get(ref.id) || 0;
+      return { ref, activeCount, churnedCount, monthlyPayout };
     })
-    .filter(({ ref, activeCount, churnedCount }) => ref.isReferrer || activeCount > 0 || churnedCount > 0)
-    .map(({ ref, activeCount, churnedCount }) => ({
+    .filter(({ ref, activeCount, churnedCount, monthlyPayout }) =>
+      ref.isReferrer || activeCount > 0 || churnedCount > 0 || monthlyPayout > 0
+    )
+    .map(({ ref, activeCount, churnedCount, monthlyPayout }) => ({
       id: ref.id,
       name: ref.name,
       type: ref.isPlayer
@@ -230,7 +287,7 @@ export function calculatePlatformLedger(
           : "運営・その他紹介",
       activeCount,
       churnedCount,
-      monthlyPayout: activeCount * 200,
+      monthlyPayout,
       bankStatus: ref.bankStatus,
     }));
 
