@@ -589,3 +589,163 @@ test("BS-07 evaluateWatchAccess: only Stripe-billed active accounts get paid pay
   });
   assert.deepEqual(manualCompActive, { allowed: true, watchType: "free", isCountedForPayout: false });
 });
+
+test("P0 payouts: partial refund net amount (¥500) scales revenue, player pool, referrer payout, and operator pool accurately", () => {
+  const referrer = {
+    id: "11111111-1111-4111-8111-111111111111",
+    crmCode: "USR-111111",
+    name: "Referrer",
+    email: "ref@example.com",
+    isPlayer: false,
+    isReferrer: true,
+    isAdmin: false,
+    referredByUserId: null,
+    subscriptionStatus: "未契約",
+    billingSource: "none",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-11-01",
+    bankStatus: "登録済",
+  };
+  const player = {
+    ...referrer,
+    id: "22222222-2222-4222-8222-222222222222",
+    crmCode: "USR-222222",
+    name: "Player",
+    email: "player@example.com",
+    isPlayer: true,
+    isReferrer: false,
+  };
+  const partialRefundMember = {
+    ...referrer,
+    id: "33333333-3333-4333-8333-333333333333",
+    crmCode: "USR-333333",
+    name: "PartialMember",
+    email: "partial@example.com",
+    isReferrer: false,
+    referredByUserId: referrer.id,
+    subscriptionStatus: "継続中",
+    billingSource: "stripe",
+  };
+
+  // ¥1,000 paid minus ¥500 refunded = ¥500 net
+  const ledger = calculatePlatformLedger([referrer, player, partialRefundMember], [], {
+    includeDemo: false,
+    includeManualForSimulation: false,
+    netPaidAmountByUser: {
+      [partialRefundMember.id]: 500,
+    },
+    watchSecondsByPlayer: {
+      [player.id]: { validSeconds: 600, freeSeconds: 0 },
+    },
+  });
+
+  assert.equal(ledger.totalRevenue, 500);
+  assert.equal(ledger.totalPlayerPool, 300);
+  assert.equal(ledger.totalReferrerPool, 100);
+  assert.equal(ledger.totalOperatorPool, 100);
+  assert.equal(
+    ledger.totalPlayerPool + ledger.totalReferrerPool + ledger.totalOperatorPool,
+    ledger.totalRevenue
+  );
+  const refRow = ledger.referrerPayoutRows.find((r) => r.id === referrer.id);
+  assert.equal(refRow?.monthlyPayout, 100);
+  const playerRow = ledger.playerPayoutRows.find((r) => r.id === player.id);
+  assert.equal(playerRow?.watchPayout, 300);
+});
+
+test("P0 payouts: retains historical paid month revenue even if member canceled in a later month", () => {
+  const player = {
+    id: "22222222-2222-4222-8222-222222222222",
+    crmCode: "USR-222222",
+    name: "Player",
+    email: "player@example.com",
+    isPlayer: true,
+    isReferrer: false,
+    isAdmin: false,
+    referredByUserId: null,
+    subscriptionStatus: "未契約",
+    billingSource: "none",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-11-01",
+    bankStatus: "登録済",
+  };
+  const laterCanceledMember = {
+    ...player,
+    id: "44444444-4444-4444-8444-444444444444",
+    crmCode: "USR-444444",
+    name: "CanceledInJan",
+    email: "canceled@example.com",
+    isPlayer: false,
+    // Currently canceled, but paid ¥1,000 in the target historical billing month
+    subscriptionStatus: "解約済",
+    billingSource: "stripe",
+  };
+
+  const ledger = calculatePlatformLedger([player, laterCanceledMember], [], {
+    includeDemo: false,
+    includeManualForSimulation: false,
+    netPaidAmountByUser: {
+      [laterCanceledMember.id]: 1000,
+    },
+    watchSecondsByPlayer: {
+      [player.id]: { validSeconds: 1200, freeSeconds: 0 },
+    },
+  });
+
+  assert.equal(ledger.activeCustomers.length, 1);
+  assert.equal(ledger.totalRevenue, 1000);
+  assert.equal(ledger.totalPlayerPool, 600);
+  assert.equal(ledger.totalOperatorPool, 400);
+});
+
+test("P0 payouts: odd net amounts preserve exact yen conservation across pools", () => {
+  const referrer = {
+    id: "11111111-1111-4111-8111-111111111111",
+    crmCode: "USR-111111",
+    name: "Ref",
+    email: "r@example.com",
+    isPlayer: false,
+    isReferrer: true,
+    isAdmin: false,
+    referredByUserId: null,
+    subscriptionStatus: "未契約",
+    billingSource: "none",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-11-01",
+    bankStatus: "登録済",
+  };
+  const member = {
+    ...referrer,
+    id: "55555555-5555-4555-8555-555555555555",
+    crmCode: "USR-555555",
+    name: "OddNet",
+    email: "odd@example.com",
+    isReferrer: false,
+    referredByUserId: referrer.id,
+    subscriptionStatus: "継続中",
+    billingSource: "stripe",
+  };
+
+  const ledger = calculatePlatformLedger([referrer, member], [], {
+    includeDemo: false,
+    includeManualForSimulation: false,
+    netPaidAmountByUser: {
+      [member.id]: 333,
+    },
+  });
+
+  assert.equal(ledger.totalRevenue, 333);
+  assert.equal(
+    ledger.totalPlayerPool + ledger.totalReferrerPool + ledger.totalOperatorPool,
+    333
+  );
+});
