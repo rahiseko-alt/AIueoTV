@@ -405,3 +405,122 @@ test("P0 distributedRateLimit: uses Supabase RPC result and enforces limit", asy
   assert.equal(r3.allowed, false);
   assert.equal(r3.retryAfterSec, 42);
 });
+
+test("P1 payouts: strictly excludes manual_comp/manual_test from revenue, player pool, and referrer payouts by default", () => {
+  const referrer = {
+    id: "11111111-1111-4111-8111-111111111111",
+    crmCode: "USR-111111",
+    name: "Referrer",
+    email: "ref@example.com",
+    isPlayer: false,
+    isReferrer: true,
+    isAdmin: false,
+    referredByUserId: null,
+    subscriptionStatus: "未契約",
+    billingSource: "none",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-12-01",
+    bankStatus: "登録済",
+  };
+  const stripePaid = {
+    ...referrer,
+    id: "22222222-2222-4222-8222-222222222222",
+    crmCode: "USR-222222",
+    name: "StripePaid",
+    email: "stripe@example.com",
+    isReferrer: false,
+    referredByUserId: referrer.id,
+    subscriptionStatus: "継続中",
+    billingSource: "stripe",
+  };
+  const manualComp = {
+    ...stripePaid,
+    id: "33333333-3333-4333-8333-333333333333",
+    crmCode: "USR-333333",
+    name: "ManualComp",
+    email: "comp@example.com",
+    billingSource: "manual_comp",
+  };
+  const manualTest = {
+    ...stripePaid,
+    id: "44444444-4444-4444-8444-444444444444",
+    crmCode: "USR-444444",
+    name: "ManualTest",
+    email: "test@example.com",
+    billingSource: "manual_test",
+  };
+
+  const ledger = calculatePlatformLedger([referrer, stripePaid, manualComp, manualTest], []);
+  assert.equal(ledger.allActiveCount, 3);
+  assert.equal(ledger.stripeVerifiedActiveCount, 1);
+  assert.equal(ledger.manualActiveCount, 2);
+  assert.equal(ledger.totalRevenue, 1000);
+  assert.equal(ledger.totalPlayerPool, 600);
+  assert.equal(ledger.totalReferrerPool, 200);
+  assert.equal(ledger.referrerPayoutRows[0]?.activeCount, 1);
+  assert.equal(ledger.referrerPayoutRows[0]?.monthlyPayout, 200);
+});
+
+test("P1 payouts: preserves earnings from soft-deleted programs via direct watchSecondsByPlayer aggregation", () => {
+  const player = {
+    id: "11111111-1111-4111-8111-111111111111",
+    crmCode: "USR-111111",
+    name: "DeletedProgPlayer",
+    email: "p@example.com",
+    isPlayer: true,
+    isReferrer: false,
+    isAdmin: false,
+    referredByUserId: null,
+    subscriptionStatus: "継続中",
+    billingSource: "stripe",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-12-01",
+    bankStatus: "登録済",
+  };
+
+  // Published programs list is empty (e.g. player deleted program mid-month),
+  // but direct monthly watch_logs still has 1800 valid seconds for this player.
+  const ledger = calculatePlatformLedger([player], [], {
+    watchSecondsByPlayer: {
+      [player.id]: { validSeconds: 1800, freeSeconds: 600 },
+    },
+    anomalyHoldPlayerIds: new Set([player.id]),
+  });
+
+  assert.equal(ledger.totalValidWatchSeconds, 1800);
+  assert.equal(ledger.playerPayoutRows[0]?.watchSeconds, 1800);
+  assert.equal(ledger.playerPayoutRows[0]?.watchPayout, 600);
+  assert.equal(ledger.playerPayoutRows[0]?.payoutHold, true);
+});
+
+test("P1 watchAnomaly: flags automated playback farming and single-player concentration", async () => {
+  const { detectWatchAnomalies } = await import("../src/lib/security/watchAnomaly.ts");
+
+  const summary = detectWatchAnomalies([
+    {
+      viewer_id: "v-farmer",
+      player_id: "p-target",
+      program_id: "prog-1",
+      watched_seconds: 45 * 3600, // 45 hours from one viewer on one player
+      is_counted_for_payout: true,
+    },
+    {
+      viewer_id: "v-normal",
+      player_id: "p-normal",
+      program_id: "prog-2",
+      watched_seconds: 1200, // 20 mins normal watching
+      is_counted_for_payout: true,
+    },
+  ]);
+
+  assert.ok(summary.flaggedPlayerIds.includes("p-target"));
+  assert.ok(!summary.flaggedPlayerIds.includes("p-normal"));
+  assert.ok(summary.alerts.some((a) => a.type === "high_monthly_volume"));
+  assert.ok(summary.alerts.some((a) => a.type === "single_player_concentration"));
+});

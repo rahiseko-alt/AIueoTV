@@ -193,6 +193,8 @@ function createMockDb() {
     free_invite_redemptions: [],
     bunny_video_uploads: [],
     api_rate_limits: [],
+    payment_transactions: [],
+    monthly_payout_snapshots: [],
   };
 
   let nextCommentId = 1;
@@ -741,6 +743,12 @@ function createMockDb() {
               row.id = crypto.randomUUID();
               row.created_at = new Date().toISOString();
               if (row.revoked_at === undefined) row.revoked_at = null;
+            }
+            if (tableName === "monthly_payout_snapshots" && !row.id) {
+              row.id = crypto.randomUUID();
+              row.closed_at = new Date().toISOString();
+              if (row.status === undefined) row.status = "closed";
+              if (row.paid_at === undefined) row.paid_at = null;
             }
             rows.push(row);
             inserted.push(pickColumns(row, selectParam));
@@ -1367,6 +1375,64 @@ async function main() {
       assert.equal(tables.programs[0].is_published, false);
       assert.ok(tables.programs[0].deleted_at);
       assert.equal(tables.watch_logs.length, beforeWatchCount);
+    });
+
+    // 15. Admin monthly payout close preserves deleted-program watch earnings & prevents double-close
+    await check("POST/PATCH /api/admin/payouts enforces admin, preserves deleted-program earnings, and blocks double-close", async () => {
+      const nonAdmin = await fetch(`${baseUrl}/api/admin/payouts`, {
+        headers: { Authorization: `Bearer ${TOKENS.playerA}` },
+      });
+      assert.equal(nonAdmin.status, 403);
+
+      const previewRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+        headers: { Authorization: `Bearer ${TOKENS.admin}` },
+      });
+      assert.equal(previewRes.status, 200);
+      const previewJson = await previewRes.json();
+      // Even though progA was soft-deleted in scenario 14, playerA's valid watch seconds MUST remain intact
+      const playerARow = previewJson.preview.playerPayoutRows.find((r) => r.id === IDS.playerA);
+      assert.ok(playerARow && playerARow.watchSeconds > 0);
+      assert.ok(previewJson.preview.playerPoolJpy >= 600);
+      assert.equal(playerARow.watchPayout, previewJson.preview.playerPoolJpy);
+
+      const closeRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({ billingMonth: previewJson.billingMonth }),
+      });
+      assert.equal(closeRes.status, 200);
+      const closeJson = await closeRes.json();
+      assert.ok(closeJson.snapshot?.id);
+
+      // Duplicate close for same month MUST be rejected with 409
+      const dupClose = await fetch(`${baseUrl}/api/admin/payouts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({ billingMonth: previewJson.billingMonth }),
+      });
+      assert.equal(dupClose.status, 409);
+
+      // Mark recipient paid & month paid
+      const markPaid = await fetch(`${baseUrl}/api/admin/payouts`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({
+          snapshotId: closeJson.snapshot.id,
+          action: "mark_month_paid",
+        }),
+      });
+      assert.equal(markPaid.status, 200);
+      const markPaidJson = await markPaid.json();
+      assert.equal(markPaidJson.snapshot.status, "paid");
     });
 
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);

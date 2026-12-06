@@ -24,13 +24,47 @@ export interface PlayerPayoutRow {
   watchPayout: number;
   selfRefPayout: number;
   totalPayout: number;
+  payoutHold: boolean;
   bankStatus: "登録済" | "未登録";
 }
 
+export interface PlayerWatchSecondsMapEntry {
+  validSeconds: number;
+  freeSeconds: number;
+}
+
+export interface CalculateLedgerOptions {
+  includeDemo?: boolean;
+  /**
+   * When false (default in production/UUID mode), ONLY Stripe-verified paid accounts
+   * (or accounts in verifiedPaidUserIds) generate revenue, player pool, and referrer payouts.
+   * Manual comp/test accounts are strictly excluded from actual payout calculations.
+   */
+  includeManualForSimulation?: boolean;
+  /**
+   * Optional authoritative set of user IDs with confirmed `paid` rows in `payment_transactions`
+   * for the target billing month.
+   */
+  verifiedPaidUserIds?: Set<string>;
+  /**
+   * Optional authoritative per-player watch seconds aggregated directly from monthly `watch_logs`
+   * (includes soft-deleted and unpublished programs so mid-month deletion never erases earnings).
+   */
+  watchSecondsByPlayer?: Record<string, PlayerWatchSecondsMapEntry>;
+  /**
+   * Optional set of player IDs flagged by anomaly detection to hold before settlement.
+   */
+  anomalyHoldPlayerIds?: Set<string>;
+}
+
 export interface PlatformLedgerSummary {
+  /** Accounts included in the revenue & payout pools (Stripe-only unless simulation/demo mode) */
   activeCustomers: UserAccount[];
+  /** All accounts currently marked subscriptionStatus === "継続中" (including manual_comp/manual_test) */
+  allActiveCount: number;
   stripeVerifiedActiveCount: number;
   manualActiveCount: number;
+  isSimulationMode: boolean;
   referredActiveCount: number;
   directActiveCount: number;
   totalRevenue: number;
@@ -140,18 +174,31 @@ export function allocatePoolLargestRemainder(
 export function calculatePlatformLedger(
   accounts: UserAccount[],
   programs: ProgramItem[],
-  options?: { includeDemo?: boolean }
+  options?: CalculateLedgerOptions
 ): PlatformLedgerSummary {
   const hasRealUsers = accounts.some((a) => isUuid(a.id));
   const includeDemo = options?.includeDemo ?? !hasRealUsers;
+  const includeManualForSimulation = Boolean(options?.includeManualForSimulation);
+  const isSimulationMode = includeDemo || includeManualForSimulation;
 
   const eligiblePrograms = filterPayoutEligiblePrograms(programs, { includeDemo });
 
-  const activeCustomers = accounts.filter((a) => a.subscriptionStatus === "継続中");
-  const stripeVerifiedActiveCount = activeCustomers.filter(
-    (a) => a.billingSource === "stripe"
-  ).length;
-  const manualActiveCount = activeCustomers.length - stripeVerifiedActiveCount;
+  const allActiveCustomers = accounts.filter((a) => a.subscriptionStatus === "継続中");
+  const isStripeVerifiedAccount = (a: UserAccount): boolean => {
+    if (options?.verifiedPaidUserIds) {
+      return options.verifiedPaidUserIds.has(a.id);
+    }
+    return a.billingSource === "stripe";
+  };
+
+  const stripeVerifiedCustomers = allActiveCustomers.filter(isStripeVerifiedAccount);
+  const stripeVerifiedActiveCount = stripeVerifiedCustomers.length;
+  const manualActiveCount = Math.max(0, allActiveCustomers.length - stripeVerifiedActiveCount);
+
+  // Strict separation: real payout pools ONLY count Stripe-verified paid customers
+  // unless explicitly running in local demo or manual simulation mode.
+  const activeCustomers = isSimulationMode ? allActiveCustomers : stripeVerifiedCustomers;
+  const payoutEligibleCustomerIds = new Set(activeCustomers.map((c) => c.id));
 
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const referredActiveCount = activeCustomers.filter(
@@ -168,7 +215,7 @@ export function calculatePlatformLedger(
   const referrerPayoutRows: ReferrerPayoutRow[] = accounts
     .map((ref) => {
       const invited = accounts.filter((u) => u.referredByUserId === ref.id);
-      const activeCount = invited.filter((u) => u.subscriptionStatus === "継続中").length;
+      const activeCount = invited.filter((u) => payoutEligibleCustomerIds.has(u.id)).length;
       const churnedCount = invited.filter((u) => u.subscriptionStatus === "解約済").length;
       return { ref, activeCount, churnedCount };
     })
@@ -191,9 +238,17 @@ export function calculatePlatformLedger(
     referrerPayoutRows.map((r) => [r.id, r.monthlyPayout])
   );
 
+  const directWatchMap = options?.watchSecondsByPlayer;
+  const holdSet = options?.anomalyHoldPlayerIds;
+
   const playerAccounts = accounts.filter(
     (a) =>
       a.isPlayer ||
+      Boolean(
+        directWatchMap &&
+          directWatchMap[a.id] &&
+          (directWatchMap[a.id].validSeconds > 0 || directWatchMap[a.id].freeSeconds > 0)
+      ) ||
       eligiblePrograms.some((p) => {
         if (p.playerId === a.id) return true;
         if (includeDemo && a.playerProfileId && p.playerId === a.playerProfileId) {
@@ -202,6 +257,7 @@ export function calculatePlatformLedger(
         return false;
       })
   );
+
   const playerProgramAggs = playerAccounts.map((pl) => {
     // Strictly match by player UUID (or explicit linked playerProfileId in local demo mode ONLY)
     const plPrograms = eligiblePrograms.filter((p) => {
@@ -211,14 +267,15 @@ export function calculatePlatformLedger(
       }
       return false;
     });
-    const watchSeconds = plPrograms.reduce(
-      (acc, p) => acc + getProgramValidWatchSeconds(p),
-      0
-    );
-    const freeWatchSeconds = plPrograms.reduce(
-      (acc, p) => acc + getProgramFreeWatchSeconds(p),
-      0
-    );
+
+    // Prefer direct monthly watch_logs aggregation when provided (includes soft-deleted programs)
+    const watchSeconds = directWatchMap
+      ? Math.max(0, Math.round(directWatchMap[pl.id]?.validSeconds || 0))
+      : plPrograms.reduce((acc, p) => acc + getProgramValidWatchSeconds(p), 0);
+    const freeWatchSeconds = directWatchMap
+      ? Math.max(0, Math.round(directWatchMap[pl.id]?.freeSeconds || 0))
+      : plPrograms.reduce((acc, p) => acc + getProgramFreeWatchSeconds(p), 0);
+
     return {
       pl,
       plPrograms,
@@ -259,6 +316,7 @@ export function calculatePlatformLedger(
         watchPayout,
         selfRefPayout,
         totalPayout: watchPayout + selfRefPayout,
+        payoutHold: Boolean(holdSet?.has(pl.id)),
         bankStatus: pl.bankStatus,
       };
     })
@@ -269,8 +327,10 @@ export function calculatePlatformLedger(
 
   return {
     activeCustomers,
+    allActiveCount: allActiveCustomers.length,
     stripeVerifiedActiveCount,
     manualActiveCount,
+    isSimulationMode,
     referredActiveCount,
     directActiveCount,
     totalRevenue,
@@ -291,10 +351,11 @@ export function calculateSinglePlayerEconomics(
   player: UserAccount,
   accounts: UserAccount[],
   programs: ProgramItem[],
-  options?: { includeDemo?: boolean }
+  options?: CalculateLedgerOptions
 ) {
   const ledger = calculatePlatformLedger(accounts, programs, options);
   const playerRow = ledger.playerPayoutRows.find((r) => r.id === player.id);
+  const referrerRow = ledger.referrerPayoutRows.find((r) => r.id === player.id);
   const userPrograms = ledger.eligiblePrograms.filter((p) => {
     if (p.playerId === player.id) return true;
     const hasRealUsers = accounts.some((a) => isUuid(a.id));
@@ -305,11 +366,7 @@ export function calculateSinglePlayerEconomics(
     return false;
   });
 
-  const invited = accounts.filter((a) => a.referredByUserId === player.id);
-  const activeInvitedCount = invited.filter(
-    (a) => a.subscriptionStatus === "継続中"
-  ).length;
-  const monthlyReferrerPayout = activeInvitedCount * 200;
+  const monthlyReferrerPayout = referrerRow?.monthlyPayout ?? 0;
 
   return {
     userPrograms,
