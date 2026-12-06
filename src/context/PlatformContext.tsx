@@ -157,6 +157,11 @@ interface PlatformContextValue {
     account: UserAccount | null;
     error?: string;
   }>;
+  signInWithGoogle: (options?: {
+    nextPath?: string;
+    referralCode?: string;
+    inviteMode?: "standard" | "free";
+  }) => Promise<{ error?: string }>;
   logout: () => void;
   // Roles & Free Access Controls
   toggleUserRole: (userId: string, role: "isPlayer" | "isReferrer" | "isAdmin") => void;
@@ -333,8 +338,16 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         if (data?.source === "supabase") {
           const dbAccounts = data.accounts || [];
           setAccounts((prev) => {
-            const dbIds = new Set(dbAccounts.map((a) => a.id));
-            return [...dbAccounts, ...prev.filter((a) => isUuid(a.id) && !dbIds.has(a.id))];
+            const prevById = new Map(prev.map((a) => [a.id, a]));
+            const mergedDbAccounts = dbAccounts.map((a) => {
+              const existing = prevById.get(a.id);
+              if (!a.avatarUrl && existing?.avatarUrl) {
+                return { ...a, avatarUrl: existing.avatarUrl };
+              }
+              return a;
+            });
+            const dbIds = new Set(mergedDbAccounts.map((a) => a.id));
+            return [...mergedDbAccounts, ...prev.filter((a) => isUuid(a.id) && !dbIds.has(a.id))];
           });
         } else if (data?.source === "mock") {
           setAccounts(INITIAL_ACCOUNTS);
@@ -814,6 +827,48 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     return { account };
   };
 
+  const signInWithGoogle: PlatformContextValue["signInWithGoogle"] = async (options) => {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      return {
+        error: "Supabase が未設定のため Google ログインを起動できません",
+      };
+    }
+
+    try {
+      if (options?.referralCode?.trim()) {
+        window.localStorage.setItem(PENDING_REF_KEY, options.referralCode.trim());
+        setPendingReferralCode(options.referralCode.trim());
+      }
+      if (options?.inviteMode === "free") {
+        window.localStorage.setItem(PENDING_INVITE_MODE_KEY, "free");
+        setPendingInviteMode("free");
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    const safeNext =
+      options?.nextPath && options.nextPath.startsWith("/") ? options.nextPath : "/";
+    const redirectTo =
+      typeof window !== "undefined" ? `${window.location.origin}${safeNext}` : undefined;
+
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: "google",
+      options: {
+        redirectTo,
+        queryParams: {
+          prompt: "select_account",
+        },
+      },
+    });
+
+    if (error) {
+      return { error: error.message };
+    }
+    return {};
+  };
+
   const logout = () => {
     const uid = currentUserIdRef.current;
     if (uid && currentDeviceId && sessionId) {
@@ -1236,6 +1291,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       loginByEmail,
       signUpWithEmail,
       signInWithPassword,
+      signInWithGoogle,
       logout,
       toggleUserRole,
       setSubscriptionStatus,

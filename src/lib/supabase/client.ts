@@ -16,6 +16,7 @@ export function getSupabaseBrowserClient(): SupabaseClient | null {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
+        detectSessionInUrl: true,
       },
     });
   }

@@ -8,6 +8,27 @@
 
 ---
 
+## 2026-12-06 Googleアカウント認証（Google OAuth）をメイン認証方式として実装（PR #12 作成）
+
+**決めたこと**
+
+- Googleアカウントのアイコン・表示名を自動取得できるよう、認証のメイン方式を **Googleアカウント認証（`supabase.auth.signInWithOAuth({ provider: "google" })`）** に切り替え、`feat/google-oauth-auth` ブランチで PR #12 を作成（本番反映は利用者確認待ち）
+  - `src/context/PlatformContext.tsx`：`signInWithGoogle()` を追加（招待コード `?ref=` / `?invite=free` をリダイレクト前に保持）。`/api/crm/accounts` の並列取得時に `avatarUrl` が上書きされないようマージ処理を修正
+  - `src/lib/supabase/client.ts`：`detectSessionInUrl: true` を明示設定
+  - `src/app/api/auth/bootstrap/route.ts`：Google OAuth の `full_name` / `name` および `identities[].identity_data` 側の `avatar_url` / `picture` からも取得・保存するよう強化
+  - `src/components/UserAvatar.tsx`：`avatarUrl` の非同期更新時に画像エラー状態をリセット
+  - `src/components/AuthGateView.tsx`・`src/app/globals.css`・`src/app/login/page.tsx`：未ログインTOP・ログイン画面のメインCTAを「Googleアカウントで始める」へ切替（既存メール登録ユーザー用の「メールアドレスでログイン」導線も控えめに維持）
+- `npx tsc --noEmit && npm run build` および Playwright（375×812）で表示確認済み
+
+**次にやること**
+
+- PR #12 を利用者確認のうえ `master` へマージする
+- Supabase 管理画面（Authentication → Providers → Google）で Google OAuth を有効化し、URL Configuration に `https://aiueotv.vercel.app/**` を追加、あわせて SQL Editor で `alter table public.profiles add column if not exists avatar_url text;` を実行する
+
+**未解決の問題**
+
+- Stripe 実決済連携（Checkout / Webhook）は未接続
+
 ## 2026-12-06 マイページUI刷新・Googleアカウントアイコン対応・最上部3色グラデーションバナーを実装（PR #11 作成）
 
 **決めたこと**
@@ -42,24 +63,6 @@
 **次にやること**
 
 - 本番サイト（`https://aiueotv.vercel.app/`）で未ログインTOP・3スライドバナー・招待QR・シンプル管理画面の動作を確認する
-
-**未解決の問題**
-
-- Stripe 実決済連携（Checkout / Webhook）は未接続
-
-## 2026-12-05 未ログインTOPをNetflix公式と同じ「斜めポスター壁＋枠なしメールアドレス1欄＋今すぐ始める >」2ステップ構成に刷新
-
-**決めたこと**
-
-- 添付の Netflix 公式画面に合わせ、`src/components/AuthGateView.tsx` と `src/app/globals.css` を完全に同一構造へ刷新し、PR #8・PR #9 を `master` へマージ済み
-  - 番組ポスター（料理/シェフ画像を除外）を斜め配置（`rotate(-10deg)`）したフルブリード背景＋透明ヘッダー（`AIueo TV`＋`ログイン`）
-  - フォームを囲う黒い枠と余分な案内文を撤去し、見出し・`月額 ¥1,000。初回2週間無料。` / `いつでもキャンセルできます。` の下に **メールアドレス1欄＋「今すぐ始める >」ボタン** のみを直接配置
-  - メールアドレス入力後に次ステップで表示名・パスワード設定へ遷移（右上「ログイン」押下でログインフォームへ切替）
-- `npx tsc --noEmit && npm run build` および Playwright（375×812 / 1280×800）で Step 1 → Step 2 の遷移と表示を確認済み
-
-**次にやること**
-
-- 本番サイト（`https://aiueotv.vercel.app/`）で未ログインTOP・運営2種QR・同時接続制御・Studio有効/無料表示の動作を確認する
 
 **未解決の問題**
 

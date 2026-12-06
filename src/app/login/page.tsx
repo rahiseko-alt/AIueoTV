@@ -7,6 +7,7 @@ import { LogOut, ArrowRight } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { getAccountAccessSummary, getRoleBadges } from "@/lib/rbac";
 import { AuthGateView } from "@/components/AuthGateView";
+import { UserAvatar } from "@/components/UserAvatar";
 
 function LoginContent() {
   const router = useRouter();
@@ -43,39 +44,10 @@ function LoginContent() {
             boxShadow: "0 20px 50px rgba(0, 0, 0, 0.55)",
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: "18px",
-            }}
-          >
+          <div style={{ marginBottom: "18px" }}>
             <Link href="/" className="dropout-logo-text" style={{ fontSize: "20px" }}>
               AIueo TV
             </Link>
-            <span
-              style={{
-                fontSize: "11px",
-                fontWeight: 800,
-                padding: "3px 9px",
-                borderRadius: "999px",
-                backgroundColor:
-                  access.tone === "paid"
-                    ? "rgba(34, 197, 94, 0.16)"
-                    : access.tone === "free"
-                      ? "rgba(254, 234, 59, 0.16)"
-                      : "rgba(255, 255, 255, 0.1)",
-                color:
-                  access.tone === "paid"
-                    ? "#4ade80"
-                    : access.tone === "free"
-                      ? "#feea3b"
-                      : "#aaaaaa",
-              }}
-            >
-              {access.shortLabel}
-            </span>
           </div>
 
           <div
@@ -85,33 +57,30 @@ function LoginContent() {
               backgroundColor: "#141414",
               border: "1px solid #2c2c2c",
               marginBottom: "18px",
+              display: "flex",
+              alignItems: "center",
+              gap: "12px",
             }}
           >
-            <div style={{ fontSize: "11px", color: "#9ca3af", marginBottom: "4px" }}>
-              ログイン中のアカウント
-            </div>
-            <div style={{ fontSize: "16px", fontWeight: 800, color: "#ffffff" }}>
-              {currentUser.name}
-            </div>
-            <div style={{ fontSize: "12.5px", color: "#9ca3af", marginTop: "2px" }}>
-              {currentUser.email}
-            </div>
-            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "8px" }}>
-              {getRoleBadges(currentUser).map((b) => (
-                <span
-                  key={b}
-                  style={{
-                    fontSize: "11px",
-                    fontWeight: 700,
-                    padding: "2px 8px",
-                    borderRadius: "999px",
-                    backgroundColor: "#262626",
-                    color: "#e5e5e5",
-                  }}
-                >
-                  {b}
-                </span>
-              ))}
+            <UserAvatar
+              name={currentUser.name}
+              email={currentUser.email}
+              avatarUrl={currentUser.avatarUrl}
+              size={44}
+            />
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontSize: "15.5px", fontWeight: 700, color: "#ffffff" }}>
+                {currentUser.name}
+              </div>
+              <div style={{ fontSize: "12.5px", color: "#9ca3af", marginTop: "2px", overflowWrap: "anywhere" }}>
+                {currentUser.email}
+              </div>
+              <div style={{ fontSize: "12px", color: "#8c8c8c", marginTop: "4px" }}>
+                {access.label}
+              </div>
+              <div style={{ fontSize: "12px", color: "#737373", marginTop: "1px" }}>
+                {getRoleBadges(currentUser).join(" / ")}
+              </div>
             </div>
           </div>
 

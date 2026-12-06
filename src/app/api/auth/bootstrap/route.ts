@@ -46,6 +46,12 @@ export async function POST(request: Request) {
     (typeof authUser.user_metadata?.display_name === "string"
       ? authUser.user_metadata.display_name.trim()
       : "") ||
+    (typeof authUser.user_metadata?.full_name === "string"
+      ? authUser.user_metadata.full_name.trim()
+      : "") ||
+    (typeof authUser.user_metadata?.name === "string"
+      ? authUser.user_metadata.name.trim()
+      : "") ||
     authUser.email?.split("@")[0] ||
     "ユーザー";
 
@@ -162,9 +168,15 @@ export async function POST(request: Request) {
     }
   }
 
+  const googleIdentityData = (
+    authUser.identities?.find((id) => id.provider === "google") || authUser.identities?.[0]
+  )?.identity_data as Record<string, unknown> | undefined;
+
   const googleAvatarUrl =
     (typeof authUser.user_metadata?.avatar_url === "string" && authUser.user_metadata.avatar_url.trim()) ||
     (typeof authUser.user_metadata?.picture === "string" && authUser.user_metadata.picture.trim()) ||
+    (typeof googleIdentityData?.avatar_url === "string" && googleIdentityData.avatar_url.trim()) ||
+    (typeof googleIdentityData?.picture === "string" && googleIdentityData.picture.trim()) ||
     null;
 
   if (googleAvatarUrl && googleAvatarUrl !== profile.avatar_url) {
