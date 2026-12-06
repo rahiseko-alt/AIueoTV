@@ -162,6 +162,15 @@ export async function POST(request: Request) {
     }
   }
 
+  const googleAvatarUrl =
+    (typeof authUser.user_metadata?.avatar_url === "string" && authUser.user_metadata.avatar_url.trim()) ||
+    (typeof authUser.user_metadata?.picture === "string" && authUser.user_metadata.picture.trim()) ||
+    null;
+
+  if (googleAvatarUrl && googleAvatarUrl !== profile.avatar_url) {
+    updates.avatar_url = googleAvatarUrl;
+  }
+
   if (Object.keys(updates).length > 0) {
     updates.updated_at = new Date().toISOString();
     const { data: updated, error: updateError } = await supabase
@@ -172,11 +181,12 @@ export async function POST(request: Request) {
       .single();
 
     if (updateError) {
-      // Retry without new free_access_* columns if DB migration hasn't run yet
+      // Retry without new columns if DB migration hasn't run yet
       const fallbackUpdates = { ...updates };
       delete fallbackUpdates.free_access_type;
       delete fallbackUpdates.free_access_expires_at;
       delete fallbackUpdates.count_free_watch_for_payout;
+      delete fallbackUpdates.avatar_url;
       if (Object.keys(fallbackUpdates).length > 1) {
         const { data: legacyUpdated, error: legacyUpdateErr } = await supabase
           .from("profiles")
@@ -194,7 +204,12 @@ export async function POST(request: Request) {
     }
   }
 
+  const mappedAccount = mapProfileRowToUserAccount(profile);
+  if (!mappedAccount.avatarUrl && googleAvatarUrl) {
+    mappedAccount.avatarUrl = googleAvatarUrl;
+  }
+
   return NextResponse.json({
-    account: mapProfileRowToUserAccount(profile),
+    account: mappedAccount,
   });
 }

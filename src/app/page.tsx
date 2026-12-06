@@ -24,6 +24,7 @@ import {
   hasWatchAccess,
 } from "@/lib/rbac";
 import { AuthGateView } from "@/components/AuthGateView";
+import { UserAvatar } from "@/components/UserAvatar";
 
 const POPULAR_SEARCH_KEYWORDS = [
   "24時間テレビ",
@@ -39,18 +40,37 @@ const POPULAR_SEARCH_KEYWORDS = [
   "脱出ゲーム",
 ];
 
-const TOP_ANNOUNCEMENTS: { tag: string; text: string }[] = [
+const TOP_ANNOUNCEMENTS: {
+  tag: string;
+  text: string;
+  bg: string;
+  accent: string;
+  tagBg: string;
+  tagBorder: string;
+}[] = [
   {
     tag: "プレイヤー向け",
-    text: "月額売上の60%を、有効視聴時間に応じてクリエイターへ直接分配します",
+    text: "月額売上の60%を、視聴時間に応じてプレイヤーへ直接分配します",
+    bg: "linear-gradient(90deg, #0f172a 0%, #1e3a8a 52%, #1d4ed8 100%)",
+    accent: "#7dd3fc",
+    tagBg: "rgba(56, 189, 248, 0.16)",
+    tagBorder: "rgba(125, 211, 252, 0.55)",
   },
   {
     tag: "紹介者向け",
     text: "招待QRから入会・継続するごとに、毎月200円の紹介報酬を受け取れます",
+    bg: "linear-gradient(90deg, #042f2e 0%, #065f46 52%, #047857 100%)",
+    accent: "#6ee7b7",
+    tagBg: "rgba(52, 211, 153, 0.16)",
+    tagBorder: "rgba(110, 231, 183, 0.55)",
   },
   {
     tag: "視聴者向け",
     text: "初回2週間無料・月額1,000円で、すべてのオリジナル番組が見放題です",
+    bg: "linear-gradient(90deg, #1c1917 0%, #78350f 52%, #b45309 100%)",
+    accent: "#feea3b",
+    tagBg: "rgba(254, 234, 59, 0.16)",
+    tagBorder: "rgba(254, 234, 59, 0.55)",
   },
 ];
 
@@ -292,12 +312,16 @@ export default function DropoutStyleBrowsePage() {
 
   return (
     <div style={{ minHeight: "100vh", backgroundColor: "#141414", color: "#ffffff" }}>
-      {/* Top Auto-Sliding Announcement Banner (プレイヤー向け / 紹介者向け / 視聴者向け) */}
+      {/* Top Auto-Sliding Announcement Banner (3 distinct gradient themes) */}
       {showPromoBanner && (
         <div
           className="dropout-promo-banner"
           style={{
             overflow: "hidden",
+            background: TOP_ANNOUNCEMENTS[promoSlide].bg,
+            color: "#ffffff",
+            borderBottom: "1px solid rgba(255, 255, 255, 0.12)",
+            transition: "background 0.45s ease",
             fontFamily:
               '-apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif',
           }}
@@ -320,23 +344,25 @@ export default function DropoutStyleBrowsePage() {
                     justifyContent: "center",
                     gap: "8px",
                     flexWrap: "wrap",
-                    padding: "0 4px",
+                    padding: "2px 4px",
                   }}
                 >
                   <span
                     style={{
-                      backgroundColor: "#000000",
-                      color: "#feea3b",
-                      padding: "2px 8px",
-                      borderRadius: "4px",
+                      backgroundColor: item.tagBg,
+                      border: `1px solid ${item.tagBorder}`,
+                      color: item.accent,
+                      padding: "2px 9px",
+                      borderRadius: "999px",
                       fontSize: "11.5px",
-                      fontWeight: 800,
+                      fontWeight: 700,
+                      letterSpacing: "0.02em",
                       whiteSpace: "nowrap",
                     }}
                   >
                     {item.tag}
                   </span>
-                  <span style={{ fontWeight: 700, color: "#000000" }}>{item.text}</span>
+                  <span style={{ fontWeight: 600, color: "#f8fafc" }}>{item.text}</span>
                 </div>
               ))}
             </div>
@@ -358,10 +384,11 @@ export default function DropoutStyleBrowsePage() {
                 onClick={() => setPromoSlide(idx)}
                 style={{
                   width: promoSlide === idx ? "18px" : "6px",
-                  height: "6px",
+                  height: "5px",
                   borderRadius: "999px",
                   border: "none",
-                  backgroundColor: promoSlide === idx ? "#000000" : "rgba(0,0,0,0.28)",
+                  backgroundColor:
+                    promoSlide === idx ? item.accent : "rgba(255, 255, 255, 0.3)",
                   cursor: "pointer",
                   padding: 0,
                   transition: "width 0.25s ease",
@@ -375,6 +402,7 @@ export default function DropoutStyleBrowsePage() {
             className="dropout-promo-close"
             onClick={() => setShowPromoBanner(false)}
             aria-label="お知らせを閉じる"
+            style={{ color: "rgba(255, 255, 255, 0.78)" }}
           >
             &times;
           </button>
@@ -508,23 +536,12 @@ export default function DropoutStyleBrowsePage() {
                       cursor: "pointer",
                     }}
                   >
-                    <span
-                      style={{
-                        width: "30px",
-                        height: "30px",
-                        borderRadius: "50%",
-                        backgroundColor: "#feea3b",
-                        color: "#0f0f0f",
-                        display: "inline-flex",
-                        alignItems: "center",
-                        justifyContent: "center",
-                        fontSize: "13.5px",
-                        fontWeight: 900,
-                        flexShrink: 0,
-                      }}
-                    >
-                      {currentUser.name.slice(0, 1).toUpperCase()}
-                    </span>
+                    <UserAvatar
+                      name={currentUser.name}
+                      email={currentUser.email}
+                      avatarUrl={currentUser.avatarUrl}
+                      size={30}
+                    />
                     <span
                       className="site-header-avatar-name"
                       style={{
