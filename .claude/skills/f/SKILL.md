@@ -52,8 +52,8 @@ git rev-parse --verify --quiet "refs/remotes/origin/$b" >/dev/null \
 `docs/agents/handover.md` の一番上が、今回のセッションの内容になっていること。
 なっていなければ、`.claude/rules/handover.md` の手順どおりに1件追記する：
 
-1. ヘッダの `---` の直下に `## YYYY-MM-DD 一言` で見出しを作り、**決めたこと**・**次にやること**・**未解決の問題** の3項目を書く。
-2. `.claude/hooks/handover-trim.sh` があれば `sh .claude/hooks/handover-trim.sh` を実行する。
+1. ヘッダの `---` の直下に `## YYYY-MM-DD 一言` で見出しを作り、`### 決めたこと`・`### 次にやること`・`### 未解決の問題` の3項目を書く（詳細はファイルパス／PR番号で指すポインタ主義とし、WhatよりWhy・試してダメだったこと・未確認事項・`次回使うスキル` 1行を明記する）。
+2. `.claude/hooks/handover-trim.sh` があれば `sh .claude/hooks/handover-trim.sh` を実行し、`node scripts/check-handover.mjs` で機械チェックを通す。
 3. 変更をコミットして `git push -u origin "$b"` で送信する。
 
 ### 4. 引き継ぎメモが本番ブランチに入っている
