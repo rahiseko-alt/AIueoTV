@@ -5,7 +5,8 @@ import {
   requirePlayerOrAdmin,
   safeJsonError,
 } from "@/lib/auth/guard";
-import { checkRateLimit, hashClientIpSalted } from "@/lib/security/rateLimit";
+import { extractBunnyEmbedInfo, fetchBunnyVideoMetadata } from "@/lib/bunny/verifyVideo";
+import { checkDistributedRateLimit, hashClientIpSalted } from "@/lib/security/rateLimit";
 import {
   isAllowedThumbnailUrl,
   isAllowedVideoUrl,
@@ -123,7 +124,12 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const { ctx } = auth;
 
-  const rl = checkRateLimit(`prog-create:${ctx.authUser.id}`, 10, 3600_000);
+  const rl = await checkDistributedRateLimit(
+    ctx.supabase,
+    `prog-create:${ctx.authUser.id}`,
+    10,
+    3600_000
+  );
   if (!rl.allowed) {
     const res = safeJsonError(
       429,
@@ -191,6 +197,57 @@ export async function POST(request: Request) {
 
   if (durationSeconds === null) {
     return safeJsonError(400, "再生時間（durationSeconds）は1〜14400の整数で指定してください");
+  }
+
+  // Server-side Bunny Stream video ownership & authoritative duration verification
+  const bunnyInfo = extractBunnyEmbedInfo(videoUrl);
+  const bunnyConfigured = Boolean(
+    process.env.BUNNY_STREAM_API_KEY?.trim() && process.env.BUNNY_STREAM_LIBRARY_ID?.trim()
+  );
+
+  if (bunnyConfigured) {
+    if (!bunnyInfo) {
+      return safeJsonError(
+        400,
+        "Bunny Stream の正規エンベッドURLのみ登録できます"
+      );
+    }
+
+    // 1. Verify video uploader ownership (admins may register on behalf of players)
+    if (ctx.profile.is_admin !== true) {
+      const { data: uploadRec, error: uploadRecErr } = await ctx.supabase
+        .from("bunny_video_uploads")
+        .select("video_id, uploader_user_id")
+        .eq("video_id", bunnyInfo.videoId)
+        .maybeSingle();
+
+      if (uploadRecErr) {
+        return safeJsonError(500, "動画所有権の確認に失敗しました", uploadRecErr);
+      }
+      if (!uploadRec || uploadRec.uploader_user_id !== ctx.authUser.id) {
+        return safeJsonError(
+          403,
+          "ご自身でアップロードした動画のみ番組として登録できます"
+        );
+      }
+    }
+
+    // 2. Fetch authoritative metadata (existence, status, and duration) from Bunny Stream API
+    const meta = await fetchBunnyVideoMetadata(bunnyInfo.libraryId, bunnyInfo.videoId);
+    if (!meta.ok) {
+      if (meta.reason === "not_found") {
+        return safeJsonError(400, "指定された動画が配信サーバーに見つかりません");
+      }
+      if (meta.reason === "invalid_status") {
+        return safeJsonError(400, "アップロードまたは変換に失敗した動画は登録できません");
+      }
+      return safeJsonError(502, "動画メタデータの検証に失敗しました");
+    }
+
+    // Override client-reported duration with authoritative Bunny Stream length when available
+    if (meta.metadata.lengthSeconds > 0) {
+      durationSeconds = meta.metadata.lengthSeconds;
+    }
   }
 
   const targetPlayerId =

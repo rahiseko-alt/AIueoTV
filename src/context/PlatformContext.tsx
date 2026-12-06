@@ -34,7 +34,7 @@ import { isUuid } from "@/lib/supabase/mappers";
 
 const STORAGE_USER_KEY = "aiueo_tv_current_user_id";
 const PENDING_REF_KEY = "aiueo_tv_pending_ref";
-const PENDING_INVITE_MODE_KEY = "aiueo_tv_pending_invite_mode";
+const PENDING_FREE_TOKEN_KEY = "aiueo_tv_pending_free_token";
 const DEVICE_ID_KEY = "aiueo_tv_device_id";
 const SESSION_ID_KEY = "aiueo_tv_tab_session_id";
 const LOCAL_ACTIVE_SESSION_KEY = "aiueo_tv_active_session_lock";
@@ -162,7 +162,7 @@ interface PlatformContextValue {
   isAuthLoading: boolean;
   isAccountsLoading: boolean;
   pendingReferralCode: string | null;
-  pendingInviteMode: "standard" | "free";
+  pendingFreeInviteToken: string | null;
   isValidAdminFreeInvite: boolean;
   // Authenticated API helpers
   getAccessToken: () => Promise<string | null>;
@@ -189,7 +189,7 @@ interface PlatformContextValue {
     password: string,
     displayName: string,
     referralCode?: string,
-    inviteMode?: "standard" | "free"
+    freeInviteToken?: string
   ) => Promise<{
     account: UserAccount | null;
     needsEmailConfirmation: boolean;
@@ -205,7 +205,7 @@ interface PlatformContextValue {
   signInWithGoogle: (options?: {
     nextPath?: string;
     referralCode?: string;
-    inviteMode?: "standard" | "free";
+    freeInviteToken?: string;
   }) => Promise<{ error?: string }>;
   logout: () => void;
   // Roles & Free Access Controls
@@ -243,7 +243,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [isAccountsLoading, setIsAccountsLoading] = useState<boolean>(false);
   const [pendingReferralCode, setPendingReferralCode] = useState<string | null>(null);
-  const [pendingInviteMode, setPendingInviteMode] = useState<"standard" | "free">("standard");
+  const [pendingFreeInviteToken, setPendingFreeInviteToken] = useState<string | null>(null);
   const [isValidAdminFreeInvite, setIsValidAdminFreeInvite] = useState<boolean>(false);
   const [programs, setPrograms] = useState<ProgramItem[]>([]);
   const [players] = useState<PlayerProfile[]>(INITIAL_PLAYERS);
@@ -415,7 +415,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       accessToken: string,
       options?: {
         referralCode?: string;
-        inviteMode?: "standard" | "free";
+        freeInviteToken?: string;
         displayName?: string;
       }
     ): Promise<UserAccount | null> => {
@@ -425,17 +425,16 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
 
       const run = async (): Promise<UserAccount | null> => {
         let storedRef = "";
-        let storedInvite: "standard" | "free" = "standard";
+        let storedFreeToken = "";
         try {
           storedRef = window.localStorage.getItem(PENDING_REF_KEY)?.trim() || "";
-          storedInvite =
-            window.localStorage.getItem(PENDING_INVITE_MODE_KEY) === "free" ? "free" : "standard";
+          storedFreeToken = window.localStorage.getItem(PENDING_FREE_TOKEN_KEY)?.trim() || "";
         } catch {
           storedRef = "";
+          storedFreeToken = "";
         }
         const effectiveRef = options?.referralCode?.trim() || storedRef || undefined;
-        const effectiveInviteMode =
-          options?.inviteMode === "free" || storedInvite === "free" ? "free" : "standard";
+        const effectiveFreeToken = options?.freeInviteToken?.trim() || storedFreeToken || undefined;
 
         try {
           const res = await fetch("/api/auth/bootstrap", {
@@ -446,7 +445,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
             },
             body: JSON.stringify({
               referralCode: effectiveRef,
-              inviteMode: effectiveInviteMode,
+              freeInviteToken: effectiveFreeToken,
               displayName: options?.displayName,
             }),
           });
@@ -463,12 +462,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
               const ownCode = mapped.referralCode?.toLowerCase();
               if (
                 mapped.referredByUserId ||
+                mapped.freeAccessType === "unlimited" ||
                 (effectiveRef && ownCode && effectiveRef.toLowerCase() === ownCode)
               ) {
                 window.localStorage.removeItem(PENDING_REF_KEY);
-                window.localStorage.removeItem(PENDING_INVITE_MODE_KEY);
+                window.localStorage.removeItem(PENDING_FREE_TOKEN_KEY);
                 setPendingReferralCode(null);
-                setPendingInviteMode("standard");
+                setPendingFreeInviteToken(null);
               }
             } catch {
               // Ignore
@@ -510,12 +510,12 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }
   }, [fetchWithAuth, applySelfAccountPayload]);
 
-  // Restore persisted session, pending ?ref= & ?invite=free, Supabase auth & public programs
+  // Restore persisted session, pending ?ref= & ?freeToken=, Supabase auth & public programs
   useEffect(() => {
     try {
       const params = new URLSearchParams(window.location.search);
       const urlRef = params.get("ref")?.trim();
-      const urlInvite = params.get("invite")?.trim().toLowerCase();
+      const urlFreeToken = params.get("freeToken")?.trim();
 
       if (urlRef) {
         window.localStorage.setItem(PENDING_REF_KEY, urlRef);
@@ -527,16 +527,13 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (urlInvite === "free") {
-        window.localStorage.setItem(PENDING_INVITE_MODE_KEY, "free");
-        setPendingInviteMode("free");
-      } else if (urlRef) {
-        window.localStorage.setItem(PENDING_INVITE_MODE_KEY, "standard");
-        setPendingInviteMode("standard");
+      if (urlFreeToken) {
+        window.localStorage.setItem(PENDING_FREE_TOKEN_KEY, urlFreeToken);
+        setPendingFreeInviteToken(urlFreeToken);
       } else {
-        const savedMode = window.localStorage.getItem(PENDING_INVITE_MODE_KEY);
-        if (savedMode === "free") {
-          setPendingInviteMode("free");
+        const savedFreeToken = window.localStorage.getItem(PENDING_FREE_TOKEN_KEY)?.trim();
+        if (savedFreeToken) {
+          setPendingFreeInviteToken(savedFreeToken);
         }
       }
     } catch {
@@ -676,21 +673,16 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentUserState?.id, currentUserState?.isAdmin, fetchWithAuth]);
 
-  // Public invite code validation (/api/invites/validate) independent of accounts array
+  // Public free-invite token validation (/api/invites/validate?freeToken=...)
   useEffect(() => {
-    if (pendingInviteMode !== "free" || !pendingReferralCode) {
+    if (!pendingFreeInviteToken) {
       setIsValidAdminFreeInvite(false);
       return;
     }
 
     const supabase = getSupabaseBrowserClient();
     if (!supabase) {
-      const normalized = pendingReferralCode.trim().toLowerCase();
-      setIsValidAdminFreeInvite(
-        INITIAL_ACCOUNTS.some(
-          (a) => a.isAdmin && (a.referralCode || "").toLowerCase() === normalized
-        )
-      );
+      setIsValidAdminFreeInvite(false);
       return;
     }
 
@@ -698,7 +690,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     setIsValidAdminFreeInvite(false);
 
     fetch(
-      `/api/invites/validate?code=${encodeURIComponent(pendingReferralCode)}&invite=free`,
+      `/api/invites/validate?freeToken=${encodeURIComponent(pendingFreeInviteToken)}`,
       { cache: "no-store" }
     )
       .then((res) => (res.ok ? res.json() : null))
@@ -716,7 +708,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [pendingReferralCode, pendingInviteMode]);
+  }, [pendingFreeInviteToken]);
 
   // =========================================================================
   // Single Active Session (Last-Writer-Wins) + Max-2-Device Enforcement
@@ -1022,20 +1014,19 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     password,
     displayName,
     referralCode,
-    inviteMode
+    freeInviteToken
   ) => {
     let storedRef = "";
-    let storedInvite: "standard" | "free" = "standard";
+    let storedFreeToken = "";
     try {
       storedRef = window.localStorage.getItem(PENDING_REF_KEY)?.trim() || "";
-      storedInvite =
-        window.localStorage.getItem(PENDING_INVITE_MODE_KEY) === "free" ? "free" : "standard";
+      storedFreeToken = window.localStorage.getItem(PENDING_FREE_TOKEN_KEY)?.trim() || "";
     } catch {
       storedRef = "";
+      storedFreeToken = "";
     }
     const effectiveRef = referralCode?.trim() || storedRef || undefined;
-    const effectiveInviteMode =
-      inviteMode === "free" || storedInvite === "free" ? "free" : "standard";
+    const effectiveFreeToken = freeInviteToken?.trim() || storedFreeToken || undefined;
 
     if (effectiveRef) {
       try {
@@ -1061,8 +1052,6 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
             (a) => (a.referralCode || "").toLowerCase() === effectiveRef.toLowerCase()
           ) || null
         : null;
-      const grantUnlimitedFree =
-        effectiveInviteMode === "free" && Boolean(matchedReferrer?.isAdmin);
 
       const newId = `usr-local-${Date.now()}`;
       const newAcc: UserAccount = {
@@ -1076,8 +1065,8 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         referralCode: `ref-${newId.slice(-6)}`,
         referredByUserId: matchedReferrer ? matchedReferrer.id : null,
         subscriptionStatus: "未契約",
-        freeAccessType: grantUnlimitedFree ? "unlimited" : "two_weeks",
-        freeAccessExpiresAt: grantUnlimitedFree ? null : computeTwoWeekExpiryIso(),
+        freeAccessType: "two_weeks",
+        freeAccessExpiresAt: computeTwoWeekExpiryIso(),
         countFreeWatchForPayout: false,
         monthlyWatchMinutes: 0,
         joinedDate: new Date().toISOString().slice(0, 10),
@@ -1103,9 +1092,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       loginAs(newAcc.id);
       try {
         window.localStorage.removeItem(PENDING_REF_KEY);
-        window.localStorage.removeItem(PENDING_INVITE_MODE_KEY);
+        window.localStorage.removeItem(PENDING_FREE_TOKEN_KEY);
         setPendingReferralCode(null);
-        setPendingInviteMode("standard");
+        setPendingFreeInviteToken(null);
       } catch {
         // Ignore
       }
@@ -1121,7 +1110,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         data: {
           display_name: displayName.trim(),
           ...(effectiveRef ? { referred_by_code: effectiveRef } : {}),
-          invite_mode: effectiveInviteMode,
+          ...(effectiveFreeToken ? { free_invite_token: effectiveFreeToken } : {}),
         },
       },
     });
@@ -1133,7 +1122,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     }
     const account = await bootstrapSupabaseUser(data.session.access_token, {
       referralCode: effectiveRef,
-      inviteMode: effectiveInviteMode,
+      freeInviteToken: effectiveFreeToken,
       displayName,
     });
     return { account, needsEmailConfirmation: false };
@@ -1181,9 +1170,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
         window.localStorage.setItem(PENDING_REF_KEY, options.referralCode.trim());
         setPendingReferralCode(options.referralCode.trim());
       }
-      if (options?.inviteMode === "free") {
-        window.localStorage.setItem(PENDING_INVITE_MODE_KEY, "free");
-        setPendingInviteMode("free");
+      if (options?.freeInviteToken?.trim()) {
+        window.localStorage.setItem(PENDING_FREE_TOKEN_KEY, options.freeInviteToken.trim());
+        setPendingFreeInviteToken(options.freeInviteToken.trim());
       }
     } catch {
       // Ignore storage errors
@@ -1882,7 +1871,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       isAuthLoading,
       isAccountsLoading,
       pendingReferralCode,
-      pendingInviteMode,
+      pendingFreeInviteToken,
       isValidAdminFreeInvite,
       getAccessToken,
       fetchWithAuth,
@@ -1926,7 +1915,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       isAuthLoading,
       isAccountsLoading,
       pendingReferralCode,
-      pendingInviteMode,
+      pendingFreeInviteToken,
       isValidAdminFreeInvite,
       getAccessToken,
       fetchWithAuth,

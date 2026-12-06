@@ -62,17 +62,101 @@ export function getClientIp(request: Request): string {
   return "unknown";
 }
 
+const ephemeralProductionIpSalt = crypto.randomBytes(32).toString("hex");
+let warnedMissingRateLimitSecret = false;
+
 export function hashClientIpSalted(request: Request): string {
   const rawIp = getClientIp(request);
-  const secret =
+  const configuredSecret =
     process.env.RATE_LIMIT_SECRET?.trim() ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ||
-    "aiueotv-dev-ip-salt";
+    process.env.WATCH_TOKEN_SECRET?.trim();
+
+  let secret: string;
+  if (configuredSecret) {
+    secret = configuredSecret;
+  } else if (process.env.NODE_ENV !== "production") {
+    secret = "aiueotv-dev-ip-salt";
+  } else {
+    if (!warnedMissingRateLimitSecret) {
+      warnedMissingRateLimitSecret = true;
+      console.error(
+        "[Security] RATE_LIMIT_SECRET and WATCH_TOKEN_SECRET are missing in production; using ephemeral per-instance IP salt."
+      );
+    }
+    secret = ephemeralProductionIpSalt;
+  }
+
   return crypto
     .createHmac("sha256", secret)
     .update(rawIp)
     .digest("hex")
     .slice(0, 16);
+}
+
+type RpcCapableSupabase = {
+  rpc: (
+    fn: string,
+    args?: Record<string, unknown>
+  ) => PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>;
+};
+
+/**
+ * Distributed rate limiter backed by PostgreSQL RPC `check_distributed_rate_limit`.
+ * Falls back to in-memory limiter only when RPC is unavailable in non-production
+ * (or when failClosed is false), ensuring consistent multi-instance enforcement on Vercel.
+ */
+export async function checkDistributedRateLimit(
+  supabase: RpcCapableSupabase | null | undefined,
+  key: string,
+  limit: number,
+  windowMs: number,
+  options?: { failClosedInProduction?: boolean }
+): Promise<{ allowed: boolean; retryAfterSec: number; remaining: number; distributed: boolean }> {
+  const windowSec = Math.max(1, Math.ceil(windowMs / 1000));
+  const isProd = process.env.NODE_ENV === "production";
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase.rpc("check_distributed_rate_limit", {
+        p_key: key,
+        p_limit: limit,
+        p_window_sec: windowSec,
+      });
+
+      if (!error && data && typeof data === "object") {
+        const res = data as {
+          allowed?: boolean;
+          retryAfterSec?: number;
+          remaining?: number;
+        };
+        if (typeof res.allowed === "boolean") {
+          return {
+            allowed: res.allowed,
+            retryAfterSec: Number(res.retryAfterSec || 0),
+            remaining: Number(res.remaining || 0),
+            distributed: true,
+          };
+        }
+      }
+
+      if (error) {
+        console.warn("[RateLimit] Distributed RPC failed:", error.message || error.code);
+        if (isProd && options?.failClosedInProduction) {
+          return { allowed: false, retryAfterSec: 30, remaining: 0, distributed: false };
+        }
+      }
+    } catch (err) {
+      console.warn("[RateLimit] Distributed RPC exception:", err);
+      if (isProd && options?.failClosedInProduction) {
+        return { allowed: false, retryAfterSec: 30, remaining: 0, distributed: false };
+      }
+    }
+  } else if (isProd && options?.failClosedInProduction) {
+    return { allowed: false, retryAfterSec: 30, remaining: 0, distributed: false };
+  }
+
+  const local = checkRateLimit(key, limit, windowMs);
+  return { ...local, distributed: false };
 }
 
 /**

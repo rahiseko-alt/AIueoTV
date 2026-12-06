@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth, safeJsonError } from "@/lib/auth/guard";
-import { checkRateLimit, withUserLock } from "@/lib/security/rateLimit";
+import { checkDistributedRateLimit, withUserLock } from "@/lib/security/rateLimit";
 import { sanitizeDisplayText } from "@/lib/security/urlValidator";
 import { isUuid } from "@/lib/supabase/mappers";
 import { getSupabaseAdminClient, isDemoFallbackAllowed } from "@/lib/supabase/server";
@@ -123,7 +123,12 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const { ctx } = auth;
 
-  const rl = checkRateLimit(`comment:${ctx.authUser.id}`, 6, 60_000);
+  const rl = await checkDistributedRateLimit(
+    ctx.supabase,
+    `comment:${ctx.authUser.id}`,
+    6,
+    60_000
+  );
   if (!rl.allowed) {
     const res = safeJsonError(
       429,

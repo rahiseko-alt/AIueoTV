@@ -228,8 +228,9 @@ export async function recordAdminAuditLog(
     beforeData?: Record<string, unknown> | null;
     afterData?: Record<string, unknown> | null;
     ipHash?: string | null;
+    strict?: boolean;
   }
-): Promise<void> {
+): Promise<{ ok: boolean; error?: string }> {
   try {
     const { error } = await supabase.from("admin_audit_logs").insert({
       actor_user_id: entry.actorUserId,
@@ -241,9 +242,21 @@ export async function recordAdminAuditLog(
       ip_hash: entry.ipHash ?? null,
     });
     if (error) {
-      console.warn("[AuditLog] skipped insert:", error.message);
+      if (entry.strict) {
+        console.error("[AuditLog] CRITICAL insert failure:", error.message);
+      } else {
+        console.warn("[AuditLog] skipped insert:", error.message);
+      }
+      return { ok: false, error: error.message };
     }
+    return { ok: true };
   } catch (err) {
-    console.warn("[AuditLog] unexpected error:", err);
+    const message = err instanceof Error ? err.message : String(err);
+    if (entry.strict) {
+      console.error("[AuditLog] CRITICAL unexpected error:", message);
+    } else {
+      console.warn("[AuditLog] unexpected error:", err);
+    }
+    return { ok: false, error: message };
   }
 }

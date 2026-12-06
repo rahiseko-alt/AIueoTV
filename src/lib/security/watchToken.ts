@@ -15,8 +15,6 @@ export interface WatchSessionTokenPayload {
 function getWatchTokenSecret(): string | null {
   const explicit = process.env.WATCH_TOKEN_SECRET?.trim();
   if (explicit) return explicit;
-  const serviceRole = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (serviceRole) return serviceRole;
   if (process.env.NODE_ENV !== "production") {
     return "aiueotv-dev-watch-secret";
   }
@@ -168,54 +166,87 @@ export function verifyWatchSessionToken(
 export function buildSignedBunnyPlaybackUrl(
   rawVideoUrl: string,
   durationSeconds: number,
-  nowSec: number = Math.floor(Date.now() / 1000)
+  nowSec: number = Math.floor(Date.now() / 1000),
+  options?: { requireSigned?: boolean }
 ): {
-  playbackUrl: string;
+  playbackUrl: string | null;
   tokenSigned: boolean;
   expiresAt: number | null;
+  reason?: string;
 } {
+  const mustSign = options?.requireSigned ?? process.env.NODE_ENV === "production";
+
   let parsed: URL;
   try {
     parsed = new URL(rawVideoUrl);
   } catch {
-    return { playbackUrl: rawVideoUrl, tokenSigned: false, expiresAt: null };
+    return {
+      playbackUrl: mustSign ? null : rawVideoUrl,
+      tokenSigned: false,
+      expiresAt: null,
+      reason: "invalid-video-url",
+    };
   }
 
   const tokenAuthKey = process.env.BUNNY_STREAM_TOKEN_AUTH_KEY?.trim();
   const embedMatch = /^\/embed\/([^/]+)\/([^/]+)$/.exec(parsed.pathname);
 
-  if (
-    parsed.hostname.toLowerCase() === "iframe.mediadelivery.net" &&
-    embedMatch &&
-    tokenAuthKey
-  ) {
-    const libraryId = embedMatch[1];
-    const videoId = embedMatch[2];
-    const expires = nowSec + Math.max(Math.round(durationSeconds || 60) * 2, 3600);
-    const token = crypto
-      .createHash("sha256")
-      .update(`${tokenAuthKey}${videoId}${expires}`)
-      .digest("hex");
-
-    const signedUrl = new URL(
-      `https://iframe.mediadelivery.net/embed/${encodeURIComponent(libraryId)}/${encodeURIComponent(videoId)}`
-    );
-    signedUrl.searchParams.set("token", token);
-    signedUrl.searchParams.set("expires", String(expires));
-    signedUrl.searchParams.set("autoplay", "true");
-    signedUrl.searchParams.set("preload", "true");
-    signedUrl.searchParams.set("responsive", "true");
-
+  if (parsed.hostname.toLowerCase() !== "iframe.mediadelivery.net" || !embedMatch) {
+    if (mustSign) {
+      return {
+        playbackUrl: null,
+        tokenSigned: false,
+        expiresAt: null,
+        reason: "unsupported-video-host",
+      };
+    }
     return {
-      playbackUrl: signedUrl.toString(),
-      tokenSigned: true,
-      expiresAt: expires,
+      playbackUrl: rawVideoUrl,
+      tokenSigned: false,
+      expiresAt: null,
+      reason: "unsupported-video-host",
     };
   }
 
+  if (!tokenAuthKey) {
+    if (mustSign) {
+      return {
+        playbackUrl: null,
+        tokenSigned: false,
+        expiresAt: null,
+        reason: "signing-key-missing",
+      };
+    }
+    return {
+      playbackUrl: rawVideoUrl,
+      tokenSigned: false,
+      expiresAt: null,
+      reason: "signing-key-missing",
+    };
+  }
+
+  const libraryId = embedMatch[1];
+  const videoId = embedMatch[2];
+  // Tighter TTL: video duration + 15 min buffer (clamped to 15 min .. 4 hours)
+  const ttlSec = Math.min(Math.max(Math.round(durationSeconds || 60) + 900, 900), 14400);
+  const expires = nowSec + ttlSec;
+  const token = crypto
+    .createHash("sha256")
+    .update(`${tokenAuthKey}${videoId}${expires}`)
+    .digest("hex");
+
+  const signedUrl = new URL(
+    `https://iframe.mediadelivery.net/embed/${encodeURIComponent(libraryId)}/${encodeURIComponent(videoId)}`
+  );
+  signedUrl.searchParams.set("token", token);
+  signedUrl.searchParams.set("expires", String(expires));
+  signedUrl.searchParams.set("autoplay", "true");
+  signedUrl.searchParams.set("preload", "true");
+  signedUrl.searchParams.set("responsive", "true");
+
   return {
-    playbackUrl: rawVideoUrl,
-    tokenSigned: false,
-    expiresAt: null,
+    playbackUrl: signedUrl.toString(),
+    tokenSigned: true,
+    expiresAt: expires,
   };
 }

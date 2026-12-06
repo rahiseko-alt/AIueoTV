@@ -257,6 +257,32 @@ for (const rel of routeFiles) {
       nextConfig.includes("X-Frame-Options"),
     "next.config.ts: security headers must be configured"
   );
+
+  // 4. P0 security invariants
+  const watchTokenSrc = readFile("src/lib/security/watchToken.ts");
+  assertInvariant(
+    !watchTokenSrc.includes("SUPABASE_SERVICE_ROLE_KEY"),
+    "src/lib/security/watchToken.ts: must not fall back to SUPABASE_SERVICE_ROLE_KEY"
+  );
+
+  const bootstrapSrc = readFile("src/app/api/auth/bootstrap/route.ts");
+  assertInvariant(
+    bootstrapSrc.includes("consume_free_invite_token") &&
+      !bootstrapSrc.includes('effectiveInviteMode === "free"'),
+    "src/app/api/auth/bootstrap/route.ts: unlimited free access must only be granted via consume_free_invite_token RPC"
+  );
+
+  const watchRouteSrc = readFile("src/app/api/watch/route.ts");
+  assertInvariant(
+    watchRouteSrc.includes("watch-rpc-unavailable"),
+    "src/app/api/watch/route.ts: must fail closed in production when watch RPC is unavailable"
+  );
+
+  const inviteTokensRoute = readFile("src/app/api/admin/invite-tokens/route.ts");
+  assertInvariant(
+    (inviteTokensRoute.match(/requireAdmin\(/g) || []).length >= 3,
+    "src/app/api/admin/invite-tokens/route.ts: GET, POST, PATCH must all call requireAdmin"
+  );
 }
 
 if (failures.length > 0) {

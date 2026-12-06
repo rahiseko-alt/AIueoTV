@@ -250,6 +250,15 @@ export async function POST(request: Request) {
       return safeJsonError(500, "視聴ログの記録処理に失敗しました", rpcErr);
     }
 
+    if (process.env.NODE_ENV === "production") {
+      return safeJsonError(
+        503,
+        "視聴計測のデータベース関数が利用できないため記録を停止しました",
+        rpcErr,
+        { reason: "watch-rpc-unavailable" }
+      );
+    }
+
     type WatchProgramRow = {
       id: string;
       player_id: string;
