@@ -8,6 +8,22 @@
 
 ---
 
+## 2026-12-06 フェーズ3（P1 Stripe Checkout・Portal・Webhook連携）PR作成（`feat/p1-stripe-billing`）
+
+### 決めたこと
+- PR #22（フェーズ2: P1報酬集計厳密化・異常視聴検知・月次締め確定）を `master` へマージ済み。続いてフェーズ3（Stripe実決済連携）を小分けPR化（詳細は [`server.ts`](../../src/lib/stripe/server.ts)・[`checkout/route.ts`](../../src/app/api/billing/checkout/route.ts)・[`portal/route.ts`](../../src/app/api/billing/portal/route.ts)・[`webhooks/stripe/route.ts`](../../src/app/api/webhooks/stripe/route.ts)・[`20261206_p1_stripe_billing.sql`](../../supabase/migrations/20261206_p1_stripe_billing.sql) を参照）。
+- **判断理由（Why）**: 外部SDKを増やさず公式 Stripe REST API＋Node `crypto.timingSafeEqual` の HMAC-SHA256 署名検証（±300秒リプレイ防止）で実装し、`provider_event_id` によるべき等処理で二重計上を防止。環境変数未設定時は 503 でフェイルクローズし、絶対にモック課金成功にしない設計とした。
+- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（20 APIルート静的検査＋15単体テスト）・`node scripts/live-api-audit.mjs`（16シナリオ）すべて通過。
+
+### 次にやること
+1. 致命的バッドシナリオ20件の二面ブラインドテスト（コードのみ／ブラウザ操作のみ）結果を確認し、検出された不備があれば修正する。
+2. フェーズ3 PR をレビュー・マージし、Supabase SQL Editor で3本のマイグレーション（`20261206_p0_security_hardening.sql` / `20261206_p1_payout_integrity.sql` / `20261206_p1_stripe_billing.sql`）を本番DBへ適用する。
+3. Vercel 本番環境変数へ Stripe 本番キー（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を設定し、Stripe Dashboard に Webhook URL（`https://aiueotv.vercel.app/api/webhooks/stripe`）を登録する。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未適用（運営操作待ち）**: 上記3本の SQL マイグレーション本番適用、および Stripe 本番キー・Webhook 登録。
+
 ## 2026-12-06 フェーズ2（P1報酬集計厳密化・異常視聴検知・月次締め確定）PR作成（`feat/p1-payout-integrity`）
 
 ### 決めたこと
@@ -41,21 +57,4 @@
 ### 未解決の問題
 - **未適用（運営操作待ち）**: [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql) の本番Supabase適用。
 - **未着手（フェーズ2・3）**: 報酬計算からの手動会員分離、削除番組を含む直接集計、視聴不正検知・保留フロー、Stripe実決済連携。
-
-## 2026-12-06 セキュリティ強化・本番反映・2層引き継ぎガードレール導入（PR #17・#18 マージ）
-
-### 決めたこと
-- 詳細は PR #17・#18 と [`guard.ts`](../../src/lib/auth/guard.ts)・[`20261206_security_hardening.sql`](../../supabase/migrations/20261206_security_hardening.sql)・[`MotionLoader.tsx`](../../src/components/MotionLoader.tsx) を参照。
-- **判断理由（Why）**: 旧 Vercel Blob カタログ（`catalog/programs.json`）は無認証で書き換え可能かつ `videoUrl` 露出源だったため読み込みを廃止し、Supabase `programs` テーブル単独に統一した（結果として本番は登録0件になりデモ表示のみとなるが意図通り）。
-- **本番反映済み**: Supabase マイグレーション適用、Bunny Embed View Token Auth 有効化、Vercel 本番環境変数（`BUNNY_STREAM_TOKEN_AUTH_KEY` / `WATCH_TOKEN_SECRET` / `INITIAL_ADMIN_EMAIL`）＋再デプロイを完了。
-- **2層引き継ぎ方式**: 骨格は [`check-handover.mjs`](../../scripts/check-handover.mjs)（`npm run test:security` / CI）で機械強制し、中身はポインタ主義・Why重視・次回スキル明記で運用する。
-
-### 次にやること
-1. 本番（https://aiueotv.vercel.app ）で Bunny エンコード完了後の実動画再生とランダムローディング表示を確認する。
-2. 課金開始前に Stripe Checkout / Webhook を接続し、`payment_transactions` と `billing_source = 'stripe'` の自動同期を実装する。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **未確認**: 本番で新規登録した動画が Bunny 側「Processing video」完了後に署名付きで最後まで再生・視聴計測されるかは実機確認待ち。
-- **未接続**: Stripe 決済・Webhook は未実装（現在は管理者が `manual_test` / `manual_comp` のみ切替可能）。
 

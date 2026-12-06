@@ -4,6 +4,23 @@ handover.md の保存上限（3 件）を超えて押し出された古いメモ
 会話開始時には読み込まれない。過去の経緯を掘り返すときだけ開く。新しいものを一番上に来るよう足す。
 
 ---
+## 2026-12-06 セキュリティ強化・本番反映・2層引き継ぎガードレール導入（PR #17・#18 マージ）
+
+### 決めたこと
+- 詳細は PR #17・#18 と [`guard.ts`](../../src/lib/auth/guard.ts)・[`20261206_security_hardening.sql`](../../supabase/migrations/20261206_security_hardening.sql)・[`MotionLoader.tsx`](../../src/components/MotionLoader.tsx) を参照。
+- **判断理由（Why）**: 旧 Vercel Blob カタログ（`catalog/programs.json`）は無認証で書き換え可能かつ `videoUrl` 露出源だったため読み込みを廃止し、Supabase `programs` テーブル単独に統一した（結果として本番は登録0件になりデモ表示のみとなるが意図通り）。
+- **本番反映済み**: Supabase マイグレーション適用、Bunny Embed View Token Auth 有効化、Vercel 本番環境変数（`BUNNY_STREAM_TOKEN_AUTH_KEY` / `WATCH_TOKEN_SECRET` / `INITIAL_ADMIN_EMAIL`）＋再デプロイを完了。
+- **2層引き継ぎ方式**: 骨格は [`check-handover.mjs`](../../scripts/check-handover.mjs)（`npm run test:security` / CI）で機械強制し、中身はポインタ主義・Why重視・次回スキル明記で運用する。
+
+### 次にやること
+1. 本番（https://aiueotv.vercel.app ）で Bunny エンコード完了後の実動画再生とランダムローディング表示を確認する。
+2. 課金開始前に Stripe Checkout / Webhook を接続し、`payment_transactions` と `billing_source = 'stripe'` の自動同期を実装する。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未確認**: 本番で新規登録した動画が Bunny 側「Processing video」完了後に署名付きで最後まで再生・視聴計測されるかは実機確認待ち。
+- **未接続**: Stripe 決済・Webhook は未実装（現在は管理者が `manual_test` / `manual_comp` のみ切替可能）。
+
 ## 2026-12-06 ログイン画面の文言とプロフィール表示を整理（PR #14・#15 マージ）
 
 **決めたこと**

@@ -30,6 +30,7 @@ import {
   getLicenseText,
 } from "@/lib/rbac";
 import { UserAvatar } from "@/components/UserAvatar";
+import { StripeBillingActions } from "@/components/StripeBillingActions";
 import { isUuid } from "@/lib/supabase/mappers";
 import type { AccountActivityResponse } from "@/app/api/crm/accounts/[id]/route";
 
@@ -1153,9 +1154,15 @@ function MemberAccountContent() {
                         fontSize: "13px",
                         color: "#d4d4d4",
                         lineHeight: 1.65,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "12px",
                       }}
                     >
-                      現在、見放題プランをご利用中です。お支払い方法の変更や解約をご希望の場合は、現在オンライン決済（Stripe）ポータル連携準備中のため、運営管理者へお問い合わせください。
+                      <span>
+                        現在、見放題プランをご利用中です。お支払い方法の変更や解約は下のStripe契約管理ポータルから行えます（手動付与の方は運営管理者へお問い合わせください）。
+                      </span>
+                      <StripeBillingActions mode="portal" />
                     </div>
                   ) : isUnlimitedFree ? (
                     <div
@@ -1181,9 +1188,15 @@ function MemberAccountContent() {
                         fontSize: "13px",
                         color: "#d4d4d4",
                         lineHeight: 1.65,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "12px",
                       }}
                     >
-                      現在オンライン決済（Stripe）の接続準備中です。有料プランのお申し込み・再開をご希望の方は運営管理者へお問い合わせください。
+                      <span>
+                        Stripeの安全な決済ページから、月額 ¥1,000（税込）の見放題プランをお申し込みいただけます。いつでもオンラインで解約可能です。
+                      </span>
+                      <StripeBillingActions mode="subscribe" />
                     </div>
                   )}
                 </div>

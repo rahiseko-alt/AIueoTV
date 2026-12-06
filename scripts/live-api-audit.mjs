@@ -835,6 +835,7 @@ async function main() {
         NEXT_PUBLIC_SUPABASE_ANON_KEY: "mock-anon-key",
         SUPABASE_SERVICE_ROLE_KEY: "mock-service-role-key",
         WATCH_TOKEN_SECRET: "audit-watch-token-secret",
+        STRIPE_WEBHOOK_SECRET: "whsec_audit_stripe_secret",
         BUNNY_STREAM_TOKEN_AUTH_KEY: "audit-bunny-token-secret",
         INITIAL_ADMIN_EMAIL: "admin@aiueo.tv",
       },
@@ -1433,6 +1434,77 @@ async function main() {
       assert.equal(markPaid.status, 200);
       const markPaidJson = await markPaid.json();
       assert.equal(markPaidJson.snapshot.status, "paid");
+    });
+
+    // 16. Stripe checkout requires auth; Stripe webhook verifies HMAC & enforces idempotency
+    await check("POST /api/billing/checkout enforces auth; POST /api/webhooks/stripe verifies HMAC & idempotency", async () => {
+      const unauthCheckout = await fetch(`${baseUrl}/api/billing/checkout`, {
+        method: "POST",
+      });
+      assert.equal(unauthCheckout.status, 401);
+
+      const unconfiguredCheckout = await fetch(`${baseUrl}/api/billing/checkout`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${TOKENS.expiredViewer}` },
+      });
+      assert.equal(unconfiguredCheckout.status, 503);
+
+      const forgedWebhook = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "stripe-signature": "t=1700000000,v1=0000000000000000000000000000000000000000000000000000000000000000",
+        },
+        body: JSON.stringify({ id: "evt_forged", type: "invoice.paid", data: { object: {} } }),
+      });
+      assert.equal(forgedWebhook.status, 400);
+
+      const nowSec = Math.floor(Date.now() / 1000);
+      const validPayload = JSON.stringify({
+        id: "evt_valid_001",
+        type: "invoice.paid",
+        created: nowSec,
+        data: {
+          object: {
+            id: "in_audit_001",
+            customer: "cus_audit_001",
+            subscription: "sub_audit_001",
+            amount_paid: 1000,
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      const validSig = crypto
+        .createHmac("sha256", "whsec_audit_stripe_secret")
+        .update(`${nowSec}.${validPayload}`, "utf8")
+        .digest("hex");
+
+      const okWebhook = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "stripe-signature": `t=${nowSec},v1=${validSig}`,
+        },
+        body: validPayload,
+      });
+      assert.equal(okWebhook.status, 200);
+      assert.equal(tables.payment_transactions.length, 1);
+      assert.equal(tables.payment_transactions[0].user_id, IDS.expiredViewer);
+      assert.equal(tables.payment_transactions[0].amount_jpy, 1000);
+
+      // Replaying the exact same Stripe event must be idempotent (no duplicate row)
+      const dupWebhook = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "stripe-signature": `t=${nowSec},v1=${validSig}`,
+        },
+        body: validPayload,
+      });
+      assert.equal(dupWebhook.status, 200);
+      const dupJson = await dupWebhook.json();
+      assert.equal(dupJson.duplicate, true);
+      assert.equal(tables.payment_transactions.length, 1);
     });
 
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);
