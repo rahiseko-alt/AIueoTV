@@ -71,9 +71,12 @@ export function AuthGateView({
 
   const emailInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Build 12-tile poster wall behind the hero from available programs
+  // Build 12-tile dark entertainment poster wall (exclude chef/cooking stock photo from hero collage)
   const posterTiles = (() => {
-    const base = programs.map((p) => p.posterUrl || p.thumbnailUrl).filter(Boolean);
+    const base = programs
+      .filter((p) => p.id !== "prog-04")
+      .map((p) => p.posterUrl || p.thumbnailUrl)
+      .filter((url) => Boolean(url) && !url.includes("1577219491135") && !url.includes("1556910103"));
     if (base.length === 0) return [];
     const out: string[] = [];
     for (let i = 0; i < 12; i++) {
@@ -191,13 +194,19 @@ export function AuthGateView({
               <h1 className="nf-title">オリジナル番組が見放題</h1>
 
               <p className="nf-price">
-                {isVerifiedAdminFreeInvite
-                  ? "支払不要・無期限。いつでもご視聴いただけます。"
-                  : "月額 ¥1,000。初回2週間無料、いつでもキャンセルできます。"}
-              </p>
-
-              <p className="nf-prompt">
-                まもなくご視聴いただけます！メールアドレスを入力して始めましょう。
+                {isVerifiedAdminFreeInvite ? (
+                  <>
+                    支払不要・無期限。
+                    <br />
+                    いつでもご視聴いただけます。
+                  </>
+                ) : (
+                  <>
+                    月額 ¥1,000。初回2週間無料。
+                    <br />
+                    いつでもキャンセルできます。
+                  </>
+                )}
               </p>
 
               <form onSubmit={handleEmailStepSubmit} className="nf-email-form">
