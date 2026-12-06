@@ -8,6 +8,21 @@
 
 ---
 
+## 2026-12-05 未ログインTOP（AuthGateView）の説明文・箇条書きを全削除し、Netflix基準の1画面完結レイアウトに刷新
+
+**決めたこと**
+
+- 未ログインTOP（`src/components/AuthGateView.tsx` / `src/app/globals.css`）から説明文・箇条書き・ルール表記・注釈をすべて撤去し、大手動画サービスと同じ「ロゴ＋1行見出し＋サブ1行＋入力フォーム＋番組サムネ」のみの中央配置レイアウトへ簡素化した
+- PC（1280×800）・スマホ（375×812）ともに、スクロールなしで「2週間無料で始める」ボタンと下の「配信中の番組」サムネイルまで1画面に収まることを確認し、ブランチ `fix/clean-netflix-top-gate` から PR を提出
+
+**次にやること**
+
+- 利用者の確認後に `fix/clean-netflix-top-gate` の PR を `master` へマージする
+
+**未解決の問題**
+
+- Stripe 実決済連携（Checkout / Webhook）は未接続
+
 ## 2026-12-05 支払無し権限（無し/2週間/無期限）・運営2種QR・有効/無料視聴分離・同時接続禁止・Netflix型TOPゲートを実装
 
 **決めたこと**
@@ -43,24 +58,6 @@
 **次にやること**
 
 - 利用者の確認後に `fix/mobile-personal-pages`（PR #5）を `master` へマージし、スマホ実機で `https://aiueotv.vercel.app/`・`/account`・`/partner`・`/admin` の表示を確認する
-
-**未解決の問題**
-
-- Stripe 実決済連携（Checkout / Webhook）は未接続
-
-## 2026-12-05 YouTube/Netflix 基準でヘッダー・会員マイページ（/account）・運営CRM個人詳細を全面リデザイン
-
-**決めたこと**
-
-- 会員向け画面（`/account`・`/` ヘッダー）から運営専門用語（UCPS・1-IDマルチロール・CRMコード等）を撤廃し、YouTube・Netflix 基準の直感的な導線へ刷新した
-  - トップ画面（`/`）右上をアバター付きドロップダウンメニュー化（マイページ・視聴履歴・プラン・招待QR・スタジオ・運営CRM・ログアウトを整理）
-  - 会員マイページ（`/account`）を左サイドバー（モバイルは横タブ）の4画面構成（ホーム／視聴履歴／プラン・お支払い／アカウント設定）にし、視聴履歴を 16:9 サムネイルカード化
-- 運営 CRM（`/admin`）一覧テーブルを行全体クリック可能にし、個人詳細画面（`AdminUserDetailView`）を「固定3KPIヘッダー＋3タブ（契約・基本情報／権限・紹介・配信／視聴・コメント）」構成へ整理した
-- PR #4 を `master`（`87d481f`）へマージ完了し、作業ブランチ `feat/ux-redesign-account-crm` を削除した
-
-**次にやること**
-
-- 実サイト（`https://aiueotv.vercel.app/`・`https://aiueotv.vercel.app/account`・`https://aiueotv.vercel.app/admin`）で見た目と使いやすさを確認する
 
 **未解決の問題**
 
