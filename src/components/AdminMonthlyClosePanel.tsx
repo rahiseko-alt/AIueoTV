@@ -218,7 +218,12 @@ export function AdminMonthlyClosePanel() {
           {!snap ? (
             <button
               type="button"
-              disabled={submitting || loading}
+              disabled={submitting || loading || selectedMonth >= getCurrentBillingMonthJst()}
+              title={
+                selectedMonth >= getCurrentBillingMonthJst()
+                  ? "当月または未来の請求月は月末締切後の翌月以降に確定できます"
+                  : undefined
+              }
               onClick={handleCloseMonth}
               style={{
                 display: "inline-flex",
@@ -227,15 +232,25 @@ export function AdminMonthlyClosePanel() {
                 padding: "6px 12px",
                 borderRadius: "6px",
                 border: "none",
-                backgroundColor: "#111827",
+                backgroundColor:
+                  selectedMonth >= getCurrentBillingMonthJst() ? "#9ca3af" : "#111827",
                 color: "#ffffff",
                 fontSize: "12px",
                 fontWeight: 700,
-                cursor: submitting ? "wait" : "pointer",
+                cursor:
+                  selectedMonth >= getCurrentBillingMonthJst()
+                    ? "not-allowed"
+                    : submitting
+                      ? "wait"
+                      : "pointer",
               }}
             >
               <Lock size={13} />
-              <span>{selectedMonth} を確定</span>
+              <span>
+                {selectedMonth >= getCurrentBillingMonthJst()
+                  ? `${selectedMonth} は月末締切後に確定可`
+                  : `${selectedMonth} を確定`}
+              </span>
             </button>
           ) : (
             snap.status !== "paid" && (

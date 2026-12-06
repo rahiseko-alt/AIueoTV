@@ -126,13 +126,18 @@ export async function GET(request: Request) {
   const billingMonth = normalizeBillingMonth(monthParam);
 
   try {
-    const [preview, snapshotsRes] = await Promise.all([
+    const [preview, snapshotsRes, adjustmentsRes] = await Promise.all([
       computeAuthoritativeMonthlyPayoutPreview(ctx.supabase, billingMonth),
       ctx.supabase
         .from("monthly_payout_snapshots")
         .select("*")
         .order("billing_month", { ascending: false })
         .limit(24),
+      ctx.supabase
+        .from("payout_adjustments")
+        .select("*")
+        .eq("original_billing_month", billingMonth)
+        .order("created_at", { ascending: false }),
     ]);
 
     const snapshots = !snapshotsRes.error && Array.isArray(snapshotsRes.data)
@@ -140,6 +145,10 @@ export async function GET(request: Request) {
       : [];
     const currentSnapshot =
       snapshots.find((s) => s.billing_month === billingMonth) || null;
+    const adjustments =
+      !adjustmentsRes.error && Array.isArray(adjustmentsRes.data)
+        ? adjustmentsRes.data
+        : [];
 
     return NextResponse.json(
       {
@@ -157,6 +166,7 @@ export async function GET(request: Request) {
           closed_at: s.closed_at,
           paid_at: s.paid_at || null,
         })),
+        adjustments,
         preview: {
           activePaidMembers: preview.ledger.activeCustomers.length,
           manualExcludedCount: preview.ledger.manualActiveCount,
@@ -193,8 +203,11 @@ export async function POST(request: Request) {
 
   const billingMonth = normalizeBillingMonth(body?.billingMonth);
   const currentMonth = getCurrentBillingMonthJst();
-  if (billingMonth > currentMonth) {
-    return safeJsonError(400, "未来の請求月は確定できません");
+  if (billingMonth >= currentMonth) {
+    return safeJsonError(
+      400,
+      "当月または未来の請求月はまだ確定できません（月末締切後の翌月以降に確定してください）"
+    );
   }
 
   try {
@@ -336,10 +349,15 @@ export async function PATCH(request: Request) {
         : {};
 
     const playerRows = Array.isArray(breakdown.playerPayoutRows)
-      ? (breakdown.playerPayoutRows as Array<{ id?: string; payoutHold?: boolean }>)
+      ? (breakdown.playerPayoutRows as Array<{
+          id?: string;
+          payoutHold?: boolean;
+          totalPayout?: number;
+          watchPayout?: number;
+        }>)
       : [];
     const referrerRows = Array.isArray(breakdown.referrerPayoutRows)
-      ? (breakdown.referrerPayoutRows as Array<{ id?: string }>)
+      ? (breakdown.referrerPayoutRows as Array<{ id?: string; monthlyPayout?: number }>)
       : [];
 
     const validPlayerIds = new Set(
@@ -349,6 +367,18 @@ export async function PATCH(request: Request) {
       ...validPlayerIds,
       ...referrerRows.map((r) => r.id).filter((x): x is string => typeof x === "string"),
     ]);
+
+    const payableRecipientIds = new Set<string>();
+    for (const r of playerRows) {
+      if (typeof r.id === "string" && Number(r.totalPayout ?? r.watchPayout ?? 0) > 0) {
+        payableRecipientIds.add(r.id);
+      }
+    }
+    for (const r of referrerRows) {
+      if (typeof r.id === "string" && Number(r.monthlyPayout ?? 0) > 0) {
+        payableRecipientIds.add(r.id);
+      }
+    }
 
     const paidIds = new Set<string>(
       Array.isArray(breakdown.paidRecipientIds)
@@ -392,6 +422,15 @@ export async function PATCH(request: Request) {
         return safeJsonError(
           409,
           `未解除の異常保留プレイヤーが ${unresolvedHoldIds.length} 名残っているため月次振込完了にできません`
+        );
+      }
+      const unpaidRecipientIds = Array.from(payableRecipientIds).filter(
+        (id) => !paidIds.has(id)
+      );
+      if (unpaidRecipientIds.length > 0) {
+        return safeJsonError(
+          409,
+          `未振込の報酬受取人が ${unpaidRecipientIds.length} 名残っているため月次振込完了にできません`
         );
       }
       updates.status = "paid";
