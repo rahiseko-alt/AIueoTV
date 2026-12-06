@@ -8,6 +8,25 @@
 
 ---
 
+## 2026-12-06 セキュリティ監査の全致命・重大項目を修正し自動検査とCIを整備
+
+### 決めたこと
+- サーバー側信頼境界（`src/lib/auth/guard.ts`）を全APIに導入し、CRM・アカウント活動・紹介集計・セッション・番組・アップロード・コメントの権限確認とIDOR・自己課金有効化・動画URL露出を遮断（ブランチ `fix/security-hardening-p0`）。
+- 再生認可（`/api/programs/[id]/playback` の署名付き視聴トークン + Bunny Embed Token Auth）と PostgreSQL 排他ロック付き `record_verified_watch_heartbeat` RPC による視聴ログ検証・自作自演 `self` 除外を実装。
+- 分配計算を純粋関数（`src/lib/payouts.ts`）へ分離し、UUID厳密照合・最大剰余法（BigInt）・Stripe実決済と手動テストの分離を実装。
+- PostgREST 直接バイパスを防ぐため `profiles` の紹介先直読取 RLS・`programs` のクライアント直編集 RLS・`comments` 直INSERT RLS を撤廃（`supabase/migrations/20261206_security_hardening.sql`）。
+- 静的方針検査・単体テスト・擬似DB貫通テスト・ビルドを一括実行する `npm run check:security` と `.github/workflows/ci.yml` を整備。
+
+### 次にやること
+1. PRをレビュー後 `master` へマージする。
+2. Supabase 本番SQLエディタで `supabase/migrations/20261206_security_hardening.sql` を適用する。
+3. Vercel 本番環境変数へ `WATCH_TOKEN_SECRET`、`BUNNY_STREAM_TOKEN_AUTH_KEY`（Bunny側 Embed Token Auth も有効化）、`INITIAL_ADMIN_EMAIL` を設定し再デプロイする。
+4. Stripe Checkout / Webhook を接続し、`payment_transactions` 記録および `billing_source = 'stripe'` の自動同期を本実装する。
+
+### 未解決の問題
+- Stripe 決済・Webhook 連携は未実装（現在は管理者が `manual_test` / `manual_comp` のみ切替可能）。
+- Supabase 本番マイグレーション適用および Bunny / Vercel 本番環境変数の反映は運営者側の本番操作が必要。
+
 ## 2026-12-06 ログイン画面の文言とプロフィール表示を整理（PR #14・#15 マージ）
 
 **決めたこと**
@@ -40,25 +59,4 @@
 **未解決の問題**
 
 - Stripe 実決済連携は未接続
-
-## 2026-12-06 Googleアカウント認証（Google OAuth）をメイン認証方式として実装（PR #12 作成）
-
-**決めたこと**
-
-- Googleアカウントのアイコン・表示名を自動取得できるよう、認証のメイン方式を **Googleアカウント認証（`supabase.auth.signInWithOAuth({ provider: "google" })`）** に切り替え、`feat/google-oauth-auth` ブランチで PR #12 を作成（本番反映は利用者確認待ち）
-  - `src/context/PlatformContext.tsx`：`signInWithGoogle()` を追加（招待コード `?ref=` / `?invite=free` をリダイレクト前に保持）。`/api/crm/accounts` の並列取得時に `avatarUrl` が上書きされないようマージ処理を修正
-  - `src/lib/supabase/client.ts`：`detectSessionInUrl: true` を明示設定
-  - `src/app/api/auth/bootstrap/route.ts`：Google OAuth の `full_name` / `name` および `identities[].identity_data` 側の `avatar_url` / `picture` からも取得・保存するよう強化
-  - `src/components/UserAvatar.tsx`：`avatarUrl` の非同期更新時に画像エラー状態をリセット
-  - `src/components/AuthGateView.tsx`・`src/app/globals.css`・`src/app/login/page.tsx`：未ログインTOP・ログイン画面のメインCTAを「Googleアカウントで始める」へ切替（既存メール登録ユーザー用の「メールアドレスでログイン」導線も控えめに維持）
-- `npx tsc --noEmit && npm run build` および Playwright（375×812）で表示確認済み
-
-**次にやること**
-
-- PR #12 を利用者確認のうえ `master` へマージする
-- Supabase 管理画面（Authentication → Providers → Google）で Google OAuth を有効化し、URL Configuration に `https://aiueotv.vercel.app/**` を追加、あわせて SQL Editor で `alter table public.profiles add column if not exists avatar_url text;` を実行する
-
-**未解決の問題**
-
-- Stripe 実決済連携（Checkout / Webhook）は未接続
 

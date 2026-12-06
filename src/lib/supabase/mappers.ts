@@ -1,4 +1,5 @@
 import type {
+  BillingSource,
   FreeAccessType,
   SubscriptionStatus,
   UserAccount,
@@ -18,6 +19,7 @@ export interface ProfileRow {
   referral_code: string | null;
   referred_by_user_id: string | null;
   subscription_status: string;
+  billing_source?: string | null;
   free_access_type?: string | null;
   free_access_expires_at?: string | null;
   count_free_watch_for_payout?: boolean | null;
@@ -33,6 +35,7 @@ export interface ProgramRow {
   thumbnail_url: string | null;
   duration_seconds: number;
   is_published: boolean;
+  deleted_at?: string | null;
   created_at: string;
 }
 
@@ -53,7 +56,9 @@ export function mapProgramRowToProgramItem(
   row: ProgramRow,
   playerName: string,
   totalWatchMinutes = 0,
-  freeWatchMinutes = 0
+  freeWatchMinutes = 0,
+  validWatchSeconds?: number,
+  freeWatchSeconds?: number
 ): ProgramItem {
   const sec = Math.max(1, Math.round(row.duration_seconds || 60));
   const mins = Math.floor(sec / 60);
@@ -70,12 +75,17 @@ export function mapProgramRowToProgramItem(
     playerRole: "プレイヤー",
     category: "バラエティ・企画",
     durationMinutes: Math.max(1, Math.round(sec / 60)),
+    durationSeconds: sec,
     durationTimestamp: `${String(mins).padStart(2, "0")}:${String(remSec).padStart(2, "0")}`,
     seasonsCount: "1 season",
     previewHook: playerName,
     completionRate: 95,
     totalWatchMinutes,
+    validWatchSeconds:
+      typeof validWatchSeconds === "number" ? validWatchSeconds : totalWatchMinutes * 60,
     freeWatchMinutes,
+    freeWatchSeconds:
+      typeof freeWatchSeconds === "number" ? freeWatchSeconds : freeWatchMinutes * 60,
     thumbnailUrl: thumb,
     posterUrl: thumb,
     heroBannerUrl: thumb,
@@ -86,6 +96,7 @@ export function mapProgramRowToProgramItem(
     danmuSamples: [],
     isNewRelease: true,
     hasNewEpisodeBadge: true,
+    isDemo: false,
   };
 }
 
@@ -110,10 +121,35 @@ export function appStatusToDb(
   return "none";
 }
 
+export function dbBillingSourceToApp(value: string | null | undefined): BillingSource {
+  if (value === "stripe") return "stripe";
+  if (value === "manual_comp") return "manual_comp";
+  if (value === "manual_test") return "manual_test";
+  return "none";
+}
+
 export function dbFreeAccessToApp(value: string | null | undefined): FreeAccessType {
   if (value === "unlimited") return "unlimited";
   if (value === "two_weeks") return "two_weeks";
   return "none";
+}
+
+export function mapSessionRowToPublicSummary(row: {
+  active_session_id?: string | null;
+  active_device_id?: string | null;
+  active_device_label?: string | null;
+  last_heartbeat_at?: string | null;
+  switch_count_24h?: number | null;
+  suspicious_sharing_flag?: boolean | null;
+}): UserSessionSummary {
+  return {
+    hasActiveSession: Boolean(row.active_session_id),
+    activeDeviceId: row.active_device_id ?? null,
+    activeDeviceLabel: row.active_device_label ?? null,
+    lastHeartbeatAt: row.last_heartbeat_at ?? null,
+    switchCount24h: Number(row.switch_count_24h || 0),
+    suspiciousSharingFlag: Boolean(row.suspicious_sharing_flag),
+  };
 }
 
 export function mapProfileRowToUserAccount(
@@ -135,6 +171,7 @@ export function mapProfileRowToUserAccount(
     referralCode: row.referral_code ?? undefined,
     referredByUserId: row.referred_by_user_id ?? null,
     subscriptionStatus: dbStatusToApp(row.subscription_status),
+    billingSource: dbBillingSourceToApp(row.billing_source),
     freeAccessType: dbFreeAccessToApp(row.free_access_type),
     freeAccessExpiresAt: row.free_access_expires_at ?? null,
     countFreeWatchForPayout: Boolean(row.count_free_watch_for_payout),

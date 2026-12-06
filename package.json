@@ -5,7 +5,10 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start"
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test:security": "node scripts/system-security-check.mjs && node --import ./scripts/ts-register.mjs --test tests/*.test.mjs",
+    "check:security": "npm run typecheck && npm run build && npm run test:security && node scripts/live-api-audit.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",

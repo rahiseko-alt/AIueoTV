@@ -1,0 +1,249 @@
+import { NextResponse } from "next/server";
+import type { SupabaseClient, User } from "@supabase/supabase-js";
+import { getSupabaseAdminClient } from "@/lib/supabase/server";
+import type { ProfileRow } from "@/lib/supabase/mappers";
+import { isValidClientIdentifier } from "@/lib/security/urlValidator";
+
+export interface AuthContext {
+  supabase: SupabaseClient;
+  authUser: User;
+  profile: ProfileRow;
+  accessToken: string;
+}
+
+export type AuthGuardResult =
+  | { ok: true; ctx: AuthContext }
+  | { ok: false; response: NextResponse };
+
+export function safeJsonError(
+  status: number,
+  publicMessage: string,
+  internalError?: unknown,
+  extra?: Record<string, unknown>
+): NextResponse {
+  if (internalError !== undefined) {
+    console.error(`[API Error ${status}] ${publicMessage}:`, internalError);
+  }
+  return NextResponse.json(
+    { error: publicMessage, ...(extra || {}) },
+    { status, headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+export function extractBearerToken(request: Request): string {
+  const header = request.headers.get("authorization") || "";
+  if (!header.toLowerCase().startsWith("bearer ")) {
+    return "";
+  }
+  return header.slice(7).trim();
+}
+
+export async function requireAuth(request: Request): Promise<AuthGuardResult> {
+  const supabase = getSupabaseAdminClient();
+  if (!supabase) {
+    return {
+      ok: false,
+      response: safeJsonError(503, "認証サーバーが利用できません"),
+    };
+  }
+
+  const token = extractBearerToken(request);
+  if (!token) {
+    return {
+      ok: false,
+      response: safeJsonError(401, "認証が必要です"),
+    };
+  }
+
+  const { data: userData, error: userError } = await supabase.auth.getUser(token);
+  if (userError || !userData?.user) {
+    return {
+      ok: false,
+      response: safeJsonError(401, "認証トークンが無効または期限切れです", userError),
+    };
+  }
+
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("*")
+    .eq("id", userData.user.id)
+    .maybeSingle();
+
+  if (profileError) {
+    return {
+      ok: false,
+      response: safeJsonError(500, "アカウント情報の取得に失敗しました", profileError),
+    };
+  }
+
+  if (!profile) {
+    return {
+      ok: false,
+      response: safeJsonError(403, "アカウントの初期登録が完了していません"),
+    };
+  }
+
+  return {
+    ok: true,
+    ctx: {
+      supabase,
+      authUser: userData.user,
+      profile: profile as ProfileRow,
+      accessToken: token,
+    },
+  };
+}
+
+export async function requireAdmin(request: Request): Promise<AuthGuardResult> {
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth;
+  if (auth.ctx.profile.is_admin !== true) {
+    return {
+      ok: false,
+      response: safeJsonError(403, "運営管理者権限が必要です"),
+    };
+  }
+  return auth;
+}
+
+export async function requirePlayerOrAdmin(request: Request): Promise<AuthGuardResult> {
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth;
+  if (auth.ctx.profile.is_player !== true && auth.ctx.profile.is_admin !== true) {
+    return {
+      ok: false,
+      response: safeJsonError(403, "プレイヤーまたは運営管理者権限が必要です"),
+    };
+  }
+  return auth;
+}
+
+export async function requireReferrerOrAdmin(request: Request): Promise<AuthGuardResult> {
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth;
+  if (auth.ctx.profile.is_referrer !== true && auth.ctx.profile.is_admin !== true) {
+    return {
+      ok: false,
+      response: safeJsonError(403, "紹介者または運営管理者権限が必要です"),
+    };
+  }
+  return auth;
+}
+
+export function evaluateWatchAccess(
+  profile: ProfileRow,
+  nowMs: number = Date.now()
+): { allowed: boolean; watchType: "paid" | "free"; isCountedForPayout: boolean } {
+  if (!profile) {
+    return { allowed: false, watchType: "free", isCountedForPayout: false };
+  }
+
+  if (profile.subscription_status === "active") {
+    return {
+      allowed: true,
+      watchType: "paid",
+      isCountedForPayout: true,
+    };
+  }
+
+  if (profile.free_access_type === "unlimited") {
+    return {
+      allowed: true,
+      watchType: "free",
+      isCountedForPayout: Boolean(profile.count_free_watch_for_payout),
+    };
+  }
+
+  if (profile.free_access_type === "two_weeks" && profile.free_access_expires_at) {
+    const expMs = Date.parse(profile.free_access_expires_at);
+    if (Number.isFinite(expMs) && expMs > nowMs) {
+      return {
+        allowed: true,
+        watchType: "free",
+        isCountedForPayout: Boolean(profile.count_free_watch_for_payout),
+      };
+    }
+  }
+
+  return {
+    allowed: false,
+    watchType: "free",
+    isCountedForPayout: false,
+  };
+}
+
+export async function verifyActiveUserSession(
+  supabase: SupabaseClient,
+  userId: string,
+  sessionId: unknown,
+  deviceId: unknown
+): Promise<{ ok: true } | { ok: false; status: number; reason: string }> {
+  if (!isValidClientIdentifier(sessionId) || !isValidClientIdentifier(deviceId)) {
+    return { ok: false, status: 403, reason: "invalid-session-identifiers" };
+  }
+
+  const [deviceRes, sessionRes] = await Promise.all([
+    supabase
+      .from("user_devices")
+      .select("device_id")
+      .eq("user_id", userId)
+      .eq("device_id", deviceId)
+      .eq("is_revoked", false)
+      .maybeSingle(),
+    supabase
+      .from("user_sessions")
+      .select("active_session_id, active_device_id")
+      .eq("user_id", userId)
+      .maybeSingle(),
+  ]);
+
+  if (deviceRes.error || sessionRes.error) {
+    return { ok: false, status: 503, reason: "session-verification-unavailable" };
+  }
+
+  if (!deviceRes.data) {
+    return { ok: false, status: 403, reason: "device-not-registered" };
+  }
+
+  const active = sessionRes.data;
+  if (
+    !active ||
+    !active.active_session_id ||
+    active.active_session_id !== sessionId ||
+    active.active_device_id !== deviceId
+  ) {
+    return { ok: false, status: 403, reason: "session-not-active" };
+  }
+
+  return { ok: true };
+}
+
+export async function recordAdminAuditLog(
+  supabase: SupabaseClient,
+  entry: {
+    actorUserId: string;
+    action: string;
+    targetType: string;
+    targetId: string;
+    beforeData?: Record<string, unknown> | null;
+    afterData?: Record<string, unknown> | null;
+    ipHash?: string | null;
+  }
+): Promise<void> {
+  try {
+    const { error } = await supabase.from("admin_audit_logs").insert({
+      actor_user_id: entry.actorUserId,
+      action: entry.action,
+      target_type: entry.targetType,
+      target_id: entry.targetId,
+      before_data: entry.beforeData ?? null,
+      after_data: entry.afterData ?? null,
+      ip_hash: entry.ipHash ?? null,
+    });
+    if (error) {
+      console.warn("[AuditLog] skipped insert:", error.message);
+    }
+  } catch (err) {
+    console.warn("[AuditLog] unexpected error:", err);
+  }
+}

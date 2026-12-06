@@ -1,0 +1,1283 @@
+import http from "node:http";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+const IDS = {
+  admin: "11111111-1111-4111-8111-111111111111",
+  paidViewer: "22222222-2222-4222-8222-222222222222",
+  expiredViewer: "33333333-3333-4333-8333-333333333333",
+  playerA: "44444444-4444-4444-8444-444444444444",
+  playerB: "55555555-5555-4555-8555-555555555555",
+  referrer: "66666666-6666-4666-8666-666666666666",
+  progA: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+};
+
+const TOKENS = {
+  admin: "tok-admin",
+  paidViewer: "tok-paid-viewer",
+  expiredViewer: "tok-expired-viewer",
+  playerA: "tok-player-a",
+  playerB: "tok-player-b",
+  referrer: "tok-referrer",
+};
+
+function currentMonthJst() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+  })
+    .format(new Date())
+    .slice(0, 7);
+}
+
+function createMockDb() {
+  const month = currentMonthJst();
+  const nowIso = new Date().toISOString();
+  const pastIso = new Date(Date.now() - 86_400_000 * 3).toISOString();
+
+  const tables = {
+    profiles: [
+      {
+        id: IDS.admin,
+        email: "admin@aiueo.tv",
+        display_name: "Admin User",
+        avatar_url: null,
+        is_player: true,
+        is_referrer: true,
+        is_admin: true,
+        referral_code: "ADMIN001",
+        referred_by_user_id: null,
+        subscription_status: "none",
+        billing_source: "none",
+        free_access_type: "unlimited",
+        free_access_expires_at: null,
+        count_free_watch_for_payout: false,
+        bank_status: "registered",
+        joined_at: nowIso,
+        updated_at: nowIso,
+      },
+      {
+        id: IDS.paidViewer,
+        email: "viewer@example.com",
+        display_name: "Paid Viewer",
+        avatar_url: null,
+        is_player: false,
+        is_referrer: false,
+        is_admin: false,
+        referral_code: "VIEW0001",
+        referred_by_user_id: IDS.referrer,
+        subscription_status: "active",
+        billing_source: "stripe",
+        free_access_type: "none",
+        free_access_expires_at: null,
+        count_free_watch_for_payout: false,
+        bank_status: "unregistered",
+        joined_at: nowIso,
+        updated_at: nowIso,
+      },
+      {
+        id: IDS.expiredViewer,
+        email: "expired@example.com",
+        display_name: "Expired Viewer",
+        avatar_url: null,
+        is_player: false,
+        is_referrer: false,
+        is_admin: false,
+        referral_code: "EXP00001",
+        referred_by_user_id: null,
+        subscription_status: "none",
+        billing_source: "none",
+        free_access_type: "two_weeks",
+        free_access_expires_at: pastIso,
+        count_free_watch_for_payout: false,
+        bank_status: "unregistered",
+        joined_at: pastIso,
+        updated_at: pastIso,
+      },
+      {
+        id: IDS.playerA,
+        email: "playera@example.com",
+        display_name: "Player A",
+        avatar_url: null,
+        is_player: true,
+        is_referrer: false,
+        is_admin: false,
+        referral_code: "PLAYA001",
+        referred_by_user_id: null,
+        subscription_status: "active",
+        billing_source: "stripe",
+        free_access_type: "unlimited",
+        free_access_expires_at: null,
+        count_free_watch_for_payout: false,
+        bank_status: "registered",
+        joined_at: nowIso,
+        updated_at: nowIso,
+      },
+      {
+        id: IDS.playerB,
+        email: "playerb@example.com",
+        display_name: "Player B",
+        avatar_url: null,
+        is_player: true,
+        is_referrer: false,
+        is_admin: false,
+        referral_code: "PLAYB001",
+        referred_by_user_id: null,
+        subscription_status: "none",
+        billing_source: "none",
+        free_access_type: "unlimited",
+        free_access_expires_at: null,
+        count_free_watch_for_payout: false,
+        bank_status: "registered",
+        joined_at: nowIso,
+        updated_at: nowIso,
+      },
+      {
+        id: IDS.referrer,
+        email: "ref@example.com",
+        display_name: "Referrer User",
+        avatar_url: null,
+        is_player: false,
+        is_referrer: true,
+        is_admin: false,
+        referral_code: "REF00001",
+        referred_by_user_id: null,
+        subscription_status: "none",
+        billing_source: "none",
+        free_access_type: "none",
+        free_access_expires_at: null,
+        count_free_watch_for_payout: false,
+        bank_status: "registered",
+        joined_at: nowIso,
+        updated_at: nowIso,
+      },
+    ],
+    programs: [
+      {
+        id: IDS.progA,
+        player_id: IDS.playerA,
+        title: "Player A Original Show",
+        video_url: "https://iframe.mediadelivery.net/embed/99999/video-secret-guid-1234",
+        thumbnail_url: "https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=900&q=85",
+        duration_seconds: 1200,
+        is_published: true,
+        deleted_at: null,
+        created_at: nowIso,
+      },
+    ],
+    watch_logs: [
+      {
+        id: 1,
+        viewer_id: IDS.paidViewer,
+        program_id: IDS.progA,
+        player_id: IDS.playerA,
+        watched_seconds: 180,
+        watch_type: "paid",
+        is_counted_for_payout: true,
+        billing_month: month,
+        recorded_at: new Date(Date.now() - 120_000).toISOString(),
+      },
+    ],
+    comments: [],
+    user_devices: [],
+    user_sessions: [],
+    watch_sessions: [],
+    admin_audit_logs: [],
+  };
+
+  let nextCommentId = 1;
+  let nextWatchId = 2;
+  let nextAuditId = 1;
+
+  function matchCondition(val, expr) {
+    if (expr.startsWith("eq.")) {
+      const target = expr.slice(3);
+      if (target === "true") return val === true;
+      if (target === "false") return val === false;
+      return String(val ?? "") === target;
+    }
+    if (expr.startsWith("neq.")) {
+      const target = expr.slice(4);
+      return String(val ?? "") !== target;
+    }
+    if (expr.startsWith("ilike.")) {
+      const target = expr.slice(6).toLowerCase();
+      return String(val ?? "").toLowerCase() === target;
+    }
+    if (expr.startsWith("is.")) {
+      const target = expr.slice(3);
+      if (target === "null") return val === null || val === undefined;
+      return true;
+    }
+    if (expr.startsWith("in.(") && expr.endsWith(")")) {
+      const list = expr
+        .slice(4, -1)
+        .split(",")
+        .map((s) => s.replace(/^"|"$/g, ""));
+      return list.includes(String(val));
+    }
+    if (expr.startsWith("gte.")) {
+      return String(val ?? "") >= expr.slice(4);
+    }
+    if (expr.startsWith("gt.")) {
+      return String(val ?? "") > expr.slice(3);
+    }
+    if (expr.startsWith("lte.")) {
+      return String(val ?? "") <= expr.slice(4);
+    }
+    return true;
+  }
+
+  function applyQuery(rows, urlObj) {
+    let out = [...rows];
+    for (const [k, v] of urlObj.searchParams.entries()) {
+      if (["select", "order", "limit", "offset", "on_conflict"].includes(k)) continue;
+      out = out.filter((r) => matchCondition(r[k], v));
+    }
+    const orderParam = urlObj.searchParams.get("order");
+    if (orderParam) {
+      const [col, dir] = orderParam.split(".");
+      out.sort((a, b) => {
+        const av = a[col] ?? "";
+        const bv = b[col] ?? "";
+        if (av < bv) return dir === "desc" ? 1 : -1;
+        if (av > bv) return dir === "desc" ? -1 : 1;
+        return 0;
+      });
+    }
+    const offsetParam = Number(urlObj.searchParams.get("offset") || 0);
+    const limitParam = urlObj.searchParams.get("limit");
+    if (offsetParam > 0 || limitParam) {
+      const lim = limitParam ? Number(limitParam) : out.length;
+      out = out.slice(offsetParam, offsetParam + lim);
+    }
+    return out;
+  }
+
+  function pickColumns(row, selectParam) {
+    if (!selectParam || selectParam === "*") return { ...row };
+    const cols = selectParam.split(",").map((c) => c.trim()).filter(Boolean);
+    const picked = {};
+    for (const c of cols) {
+      picked[c] = row[c] ?? null;
+    }
+    return picked;
+  }
+
+  function handleRpc(name, params) {
+    if (name === "get_monthly_program_watch_summary") {
+      const map = new Map();
+      for (const w of tables.watch_logs) {
+        if (w.billing_month !== params.p_billing_month) continue;
+        const cur = map.get(w.program_id) || { program_id: w.program_id, valid_seconds: 0, free_seconds: 0 };
+        if (w.is_counted_for_payout === true) cur.valid_seconds += w.watched_seconds;
+        else cur.free_seconds += w.watched_seconds;
+        map.set(w.program_id, cur);
+      }
+      return Array.from(map.values());
+    }
+    if (name === "get_monthly_viewer_watch_summary") {
+      const map = new Map();
+      for (const w of tables.watch_logs) {
+        if (w.billing_month !== params.p_billing_month) continue;
+        const cur = map.get(w.viewer_id) || { viewer_id: w.viewer_id, total_seconds: 0 };
+        cur.total_seconds += w.watched_seconds;
+        map.set(w.viewer_id, cur);
+      }
+      return Array.from(map.values());
+    }
+    if (name === "get_monthly_player_watch_summary") {
+      const map = new Map();
+      for (const w of tables.watch_logs) {
+        if (w.billing_month !== params.p_billing_month) continue;
+        const cur = map.get(w.player_id) || { player_id: w.player_id, valid_seconds: 0, free_seconds: 0 };
+        if (w.is_counted_for_payout === true) cur.valid_seconds += w.watched_seconds;
+        else cur.free_seconds += w.watched_seconds;
+        map.set(w.player_id, cur);
+      }
+      return Array.from(map.values());
+    }
+    if (name === "claim_or_heartbeat_session") {
+      const uid = params.p_user_id;
+      const did = params.p_device_id;
+      const sid = params.p_session_id;
+      const label = params.p_device_label || "Browser";
+      const ipHash = params.p_ip_hash || "hash";
+      const action = params.p_action || "heartbeat";
+      const maxDev = Number(params.p_max_devices || 2);
+      const now = new Date().toISOString();
+
+      let activeDevices = tables.user_devices.filter((d) => d.user_id === uid && !d.is_revoked);
+      const known = activeDevices.find((d) => d.device_id === did);
+      if (!known && action !== "release") {
+        if (activeDevices.length >= maxDev) {
+          return {
+            status: "device_limit_exceeded",
+            maxDevices: maxDev,
+            devices: activeDevices.map((d) => ({
+              deviceId: d.device_id,
+              deviceLabel: d.device_label,
+              firstSeenAt: d.first_seen_at,
+              lastSeenAt: d.last_seen_at,
+              ipHash: d.ip_hash,
+            })),
+          };
+        }
+        const dev = {
+          id: `dev-row-${Date.now()}-${Math.random()}`,
+          user_id: uid,
+          device_id: did,
+          device_label: label,
+          user_agent: params.p_user_agent || "",
+          ip_hash: ipHash,
+          first_seen_at: now,
+          last_seen_at: now,
+          is_revoked: false,
+        };
+        tables.user_devices.push(dev);
+        activeDevices = tables.user_devices.filter((d) => d.user_id === uid && !d.is_revoked);
+      } else if (known) {
+        known.last_seen_at = now;
+        known.device_label = label;
+        known.ip_hash = ipHash;
+      }
+
+      let sess = tables.user_sessions.find((s) => s.user_id === uid);
+      if (action === "release") {
+        if (sess && sess.active_session_id === sid) {
+          sess.active_session_id = "";
+          sess.updated_at = now;
+        }
+        return { status: "released" };
+      }
+
+      if (action === "heartbeat") {
+        if (sess && sess.active_session_id && sess.active_session_id !== sid) {
+          return {
+            status: "kicked",
+            activeDeviceLabel: sess.active_device_label || "Other",
+            activeDeviceId: sess.active_device_id,
+          };
+        }
+      }
+
+      if (!sess) {
+        sess = {
+          user_id: uid,
+          active_session_id: sid,
+          active_device_id: did,
+          active_device_label: label,
+          active_ip_hash: ipHash,
+          last_heartbeat_at: now,
+          switch_count_24h: 0,
+          last_switched_at: null,
+          suspicious_sharing_flag: false,
+          updated_at: now,
+        };
+        tables.user_sessions.push(sess);
+      } else {
+        if (action === "claim" && sess.active_device_id !== did) {
+          sess.switch_count_24h += 1;
+          sess.last_switched_at = now;
+          if (sess.switch_count_24h >= Number(params.p_suspicious_threshold || 4)) {
+            sess.suspicious_sharing_flag = true;
+          }
+        }
+        sess.active_session_id = sid;
+        sess.active_device_id = did;
+        sess.active_device_label = label;
+        sess.active_ip_hash = ipHash;
+        sess.last_heartbeat_at = now;
+        sess.updated_at = now;
+      }
+
+      return {
+        status: "ok",
+        devices: activeDevices.map((d) => ({
+          deviceId: d.device_id,
+          deviceLabel: d.device_label,
+          firstSeenAt: d.first_seen_at,
+          lastSeenAt: d.last_seen_at,
+          ipHash: d.ip_hash,
+        })),
+        sessionSummary: {
+          hasActiveSession: Boolean(sess.active_session_id),
+          activeDeviceId: sess.active_device_id,
+          activeDeviceLabel: sess.active_device_label,
+          lastHeartbeatAt: sess.last_heartbeat_at,
+          switchCount24h: sess.switch_count_24h,
+          suspiciousSharingFlag: sess.suspicious_sharing_flag,
+        },
+      };
+    }
+    if (name === "record_verified_watch_heartbeat") {
+      const uid = params.p_viewer_id;
+      const pid = params.p_program_id;
+      const sid = params.p_session_id;
+      const did = params.p_device_id;
+      const jti = params.p_token_jti;
+      const iat = Number(params.p_token_iat || 0);
+      const seq = Number(params.p_seq || 0);
+      const rawPlayed = Number(params.p_raw_played || 0);
+      const watchTypeParam = params.p_watch_type;
+      const accessCounted = Boolean(params.p_access_counted);
+      const billingMonth = params.p_billing_month;
+
+      const viewer = tables.profiles.find((p) => p.id === uid);
+      if (!viewer) return { status: "profile_not_found" };
+      const prog = tables.programs.find((p) => p.id === pid);
+      if (!prog || !prog.is_published || prog.deleted_at) {
+        return { status: "program_not_found" };
+      }
+
+      const nowMs = Date.now();
+      const elapsedSinceStart = nowMs / 1000 - iat;
+      if (elapsedSinceStart < 15) {
+        return {
+          status: "watch_too_short",
+          retryAfterSec: Math.max(1, Math.ceil(15 - elapsedSinceStart)),
+        };
+      }
+
+      const existingWs = tables.watch_sessions.find((s) => s.token_jti === jti);
+      if (existingWs) {
+        if (existingWs.user_id !== uid || existingWs.program_id !== pid) {
+          return { status: "binding_mismatch" };
+        }
+        if (seq <= Number(existingWs.last_seq || 0)) {
+          return { status: "replay_seq", lastSeq: Number(existingWs.last_seq || 0) };
+        }
+      }
+
+      const viewerLogs = tables.watch_logs
+        .filter((w) => w.viewer_id === uid)
+        .sort((a, b) => Date.parse(b.recorded_at) - Date.parse(a.recorded_at));
+      const latestLog = viewerLogs[0];
+      let elapsedSinceLast = Infinity;
+      if (latestLog) {
+        const lastMs = Date.parse(latestLog.recorded_at);
+        elapsedSinceLast = (nowMs - lastMs) / 1000;
+        if (elapsedSinceLast < 25) {
+          return {
+            status: "heartbeat_too_frequent",
+            retryAfterSec: Math.max(1, Math.ceil(25 - elapsedSinceLast)),
+          };
+        }
+      }
+
+      const effectiveElapsed = Math.min(elapsedSinceLast, elapsedSinceStart);
+      const maxElapsed = Math.min(65, Math.max(0, Math.floor(effectiveElapsed) + 1));
+      const claimed = Math.min(65, Math.max(1, Math.round(rawPlayed)));
+      const credited = Math.min(claimed, maxElapsed);
+      if (credited < 1) {
+        return { status: "insufficient_seconds" };
+      }
+
+      const cutoff24h = nowMs - 24 * 60 * 60 * 1000;
+      let prog24hSec = 0;
+      let valid24hSec = 0;
+      for (const w of tables.watch_logs) {
+        if (w.viewer_id === uid && Date.parse(w.recorded_at) >= cutoff24h) {
+          if (w.program_id === pid) prog24hSec += Number(w.watched_seconds || 0);
+          if (w.is_counted_for_payout === true) valid24hSec += Number(w.watched_seconds || 0);
+        }
+      }
+
+      let watchType =
+        watchTypeParam === "paid" || watchTypeParam === "free" || watchTypeParam === "self"
+          ? watchTypeParam
+          : "free";
+      let isCountedForPayout = accessCounted;
+      if (prog.player_id === uid) {
+        watchType = "self";
+        isCountedForPayout = false;
+      } else {
+        const programCapSec = Math.max((prog.duration_seconds || 60) * 2, 600);
+        if (
+          prog24hSec + credited > programCapSec ||
+          valid24hSec + credited > 28800
+        ) {
+          isCountedForPayout = false;
+        }
+      }
+
+      const nowIso = new Date(nowMs).toISOString();
+      if (existingWs) {
+        existingWs.session_id = sid;
+        existingWs.device_id = did;
+        existingWs.last_heartbeat_at = nowIso;
+        existingWs.accumulated_seconds += credited;
+        existingWs.last_seq = seq;
+      } else {
+        tables.watch_sessions.push({
+          id: `ws-${Date.now()}-${Math.random()}`,
+          user_id: uid,
+          program_id: pid,
+          session_id: sid,
+          device_id: did,
+          token_jti: jti,
+          last_seq: seq,
+          started_at: new Date(iat * 1000).toISOString(),
+          last_heartbeat_at: nowIso,
+          accumulated_seconds: credited,
+          is_active: true,
+        });
+      }
+
+      tables.watch_logs.push({
+        id: nextWatchId++,
+        viewer_id: uid,
+        program_id: pid,
+        player_id: prog.player_id,
+        watched_seconds: credited,
+        watch_type: watchType,
+        is_counted_for_payout: isCountedForPayout,
+        billing_month: billingMonth,
+        recorded_at: nowIso,
+      });
+
+      return {
+        status: "ok",
+        persisted: true,
+        creditedSeconds: credited,
+        watchType,
+        isCountedForPayout,
+      };
+    }
+    return null;
+  }
+
+  const server = http.createServer((req, res) => {
+    const urlObj = new URL(req.url || "/", "http://127.0.0.1");
+    let rawBody = "";
+    req.on("data", (c) => {
+      rawBody += c;
+    });
+    req.on("end", () => {
+      const pathname = urlObj.pathname;
+
+      if (pathname === "/auth/v1/user") {
+        const auth = String(req.headers.authorization || "");
+        const token = auth.replace(/^Bearer\s+/i, "").trim();
+        const entry = Object.entries(TOKENS).find(([, t]) => t === token);
+        if (!entry) {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: "Invalid token" }));
+          return;
+        }
+        const uid = IDS[entry[0]];
+        const profile = tables.profiles.find((p) => p.id === uid);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            id: uid,
+            email: profile?.email || `${entry[0]}@example.com`,
+            email_confirmed_at: "2026-12-01T00:00:00.000Z",
+            user_metadata: { full_name: profile?.display_name || "User" },
+            identities: [],
+          })
+        );
+        return;
+      }
+
+      if (pathname.startsWith("/rest/v1/rpc/")) {
+        const rpcName = pathname.replace("/rest/v1/rpc/", "");
+        const params = rawBody ? JSON.parse(rawBody) : {};
+        const result = handleRpc(rpcName, params);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(result));
+        return;
+      }
+
+      if (pathname.startsWith("/rest/v1/")) {
+        const tableName = pathname.replace("/rest/v1/", "");
+        const rows = tables[tableName];
+        if (!rows) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ message: `Unknown table ${tableName}` }));
+          return;
+        }
+
+        const acceptSingle = req.headers.accept === "application/vnd.pgrst.object+json";
+        const selectParam = urlObj.searchParams.get("select") || "*";
+
+        if (req.method === "HEAD" || req.method === "GET") {
+          const filtered = applyQuery(rows, urlObj);
+          const rangeHeader = String(req.headers.range || "");
+          let ranged = filtered;
+          const rangeMatch = /^(?:bytes=)?(\d+)-(\d+)$/.exec(rangeHeader);
+          if (rangeMatch) {
+            const start = Number(rangeMatch[1]);
+            const end = Number(rangeMatch[2]);
+            ranged = filtered.slice(start, end + 1);
+          }
+          if (req.method === "HEAD") {
+            res.writeHead(200, {
+              "content-type": "application/json",
+              "content-range": `*/${filtered.length}`,
+            });
+            res.end();
+            return;
+          }
+          if (acceptSingle) {
+            if (ranged.length !== 1) {
+              res.writeHead(406, { "content-type": "application/json" });
+              res.end(JSON.stringify({ message: "Expected single row" }));
+              return;
+            }
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify(pickColumns(ranged[0], selectParam)));
+            return;
+          }
+          res.writeHead(200, {
+            "content-type": "application/json",
+            "content-range": `0-${Math.max(0, ranged.length - 1)}/${filtered.length}`,
+          });
+          res.end(JSON.stringify(ranged.map((r) => pickColumns(r, selectParam))));
+          return;
+        }
+
+        if (req.method === "POST") {
+          const payload = rawBody ? JSON.parse(rawBody) : {};
+          const items = Array.isArray(payload) ? payload : [payload];
+          const conflictCols = (urlObj.searchParams.get("on_conflict") || "")
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const inserted = [];
+          for (const item of items) {
+            const row = { ...item };
+            if (conflictCols.length > 0) {
+              const existing = rows.find((r) =>
+                conflictCols.every((c) => String(r[c] ?? "") === String(row[c] ?? ""))
+              );
+              if (existing) {
+                Object.assign(existing, row);
+                inserted.push(pickColumns(existing, selectParam));
+                continue;
+              }
+            }
+            if (tableName === "comments" && !row.id) {
+              row.id = nextCommentId++;
+              row.created_at = new Date().toISOString();
+            }
+            if (tableName === "watch_logs" && !row.id) {
+              row.id = nextWatchId++;
+              row.recorded_at = new Date().toISOString();
+            }
+            if (tableName === "admin_audit_logs" && !row.id) {
+              row.id = nextAuditId++;
+              row.created_at = new Date().toISOString();
+            }
+            rows.push(row);
+            inserted.push(pickColumns(row, selectParam));
+          }
+          if (acceptSingle) {
+            res.writeHead(201, { "content-type": "application/json" });
+            res.end(JSON.stringify(inserted[0]));
+            return;
+          }
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify(inserted));
+          return;
+        }
+
+        if (req.method === "PATCH") {
+          const patch = rawBody ? JSON.parse(rawBody) : {};
+          const matched = applyQuery(rows, urlObj);
+          const updated = [];
+          for (const row of matched) {
+            Object.assign(row, patch);
+            updated.push(pickColumns(row, selectParam));
+          }
+          if (acceptSingle) {
+            if (updated.length === 0) {
+              res.writeHead(406, { "content-type": "application/json" });
+              res.end(JSON.stringify({ message: "No row updated" }));
+              return;
+            }
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify(updated[0]));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(updated));
+          return;
+        }
+      }
+
+      res.writeHead(404);
+      res.end("Not found");
+    });
+  });
+
+  return { server, tables };
+}
+
+async function waitForServer(baseUrl, timeoutMs = 20000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${baseUrl}/api/supabase/health`);
+      if (res.ok || res.status === 503) return;
+    } catch {
+      // retry
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  throw new Error("Next.js server did not become ready in time");
+}
+
+async function main() {
+  const { server: mockDb, tables } = createMockDb();
+  await new Promise((resolve) => mockDb.listen(0, "127.0.0.1", resolve));
+  const dbPort = mockDb.address().port;
+
+  // Find a free port for Next.js
+  const tempSrv = http.createServer();
+  await new Promise((resolve) => tempSrv.listen(0, "127.0.0.1", resolve));
+  const appPort = tempSrv.address().port;
+  await new Promise((resolve) => tempSrv.close(resolve));
+
+  const baseUrl = `http://127.0.0.1:${appPort}`;
+  const nextBin = path.join(rootDir, "node_modules", ".bin", "next");
+  const nextProc = spawn(
+    nextBin,
+    ["start", "-p", String(appPort), "-H", "127.0.0.1"],
+    {
+      cwd: rootDir,
+      detached: true,
+      env: {
+        ...process.env,
+        NODE_ENV: "production",
+        NEXT_PUBLIC_SUPABASE_URL: `http://127.0.0.1:${dbPort}`,
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: "mock-anon-key",
+        SUPABASE_SERVICE_ROLE_KEY: "mock-service-role-key",
+        WATCH_TOKEN_SECRET: "audit-watch-token-secret",
+        BUNNY_STREAM_TOKEN_AUTH_KEY: "audit-bunny-token-secret",
+        INITIAL_ADMIN_EMAIL: "admin@aiueo.tv",
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    }
+  );
+
+  let nextStderr = "";
+  nextProc.stderr.on("data", (d) => {
+    nextStderr += d.toString();
+  });
+
+  let exitCode = 0;
+  try {
+    await waitForServer(baseUrl);
+    const results = [];
+    const check = async (name, fn) => {
+      await fn();
+      results.push(name);
+      console.log(`  PASS: ${name}`);
+    };
+
+    // 1. Security headers
+    await check("Security headers present on responses", async () => {
+      const res = await fetch(`${baseUrl}/login`);
+      assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+      assert.equal(res.headers.get("x-frame-options"), "DENY");
+      assert.ok(res.headers.get("content-security-policy")?.includes("default-src 'self'"));
+    });
+
+    // 2. /api/supabase/health hides sensitive counts from unauth
+    await check("GET /api/supabase/health hides DB counts when unauthenticated, shows to admin", async () => {
+      const unauth = await fetch(`${baseUrl}/api/supabase/health`);
+      assert.equal(unauth.status, 200);
+      const unauthJson = await unauth.json();
+      assert.equal(unauthJson.profilesCount, undefined);
+      assert.equal(unauthJson.programsCount, undefined);
+
+      const adminRes = await fetch(`${baseUrl}/api/supabase/health`, {
+        headers: { Authorization: `Bearer ${TOKENS.admin}` },
+      });
+      assert.equal(adminRes.status, 200);
+      const adminJson = await adminRes.json();
+      assert.equal(adminJson.profilesCount, 6);
+    });
+
+    // 3. /api/crm/accounts auth & RBAC + no activeSessionId leak
+    await check("GET /api/crm/accounts blocks unauth(401) and non-admin(403), allows admin(200) without activeSessionId", async () => {
+      const r1 = await fetch(`${baseUrl}/api/crm/accounts`);
+      assert.equal(r1.status, 401);
+
+      const r2 = await fetch(`${baseUrl}/api/crm/accounts`, {
+        headers: { Authorization: `Bearer ${TOKENS.paidViewer}` },
+      });
+      assert.equal(r2.status, 403);
+
+      const r3 = await fetch(`${baseUrl}/api/crm/accounts`, {
+        headers: { Authorization: `Bearer ${TOKENS.admin}` },
+      });
+      assert.equal(r3.status, 200);
+      const body = await r3.json();
+      assert.equal(body.accounts.length, 6);
+      assert.equal(JSON.stringify(body).includes("activeSessionId"), false);
+    });
+
+    // 4. Privilege escalation blocked on PATCH /api/crm/accounts
+    await check("PATCH /api/crm/accounts blocks non-admin privilege escalation", async () => {
+      const res = await fetch(`${baseUrl}/api/crm/accounts`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({ userId: IDS.paidViewer, isAdmin: true }),
+      });
+      assert.equal(res.status, 403);
+      assert.equal(tables.profiles.find((p) => p.id === IDS.paidViewer)?.is_admin, false);
+    });
+
+    // 5. Self-service subscription activation blocked on PATCH /api/account
+    await check("PATCH /api/account blocks self-service subscriptionStatus tampering", async () => {
+      const res = await fetch(`${baseUrl}/api/account`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.expiredViewer}`,
+        },
+        body: JSON.stringify({ subscriptionStatus: "継続中" }),
+      });
+      assert.equal(res.status, 403);
+      assert.equal(
+        tables.profiles.find((p) => p.id === IDS.expiredViewer)?.subscription_status,
+        "none"
+      );
+    });
+
+    // 6. IDOR blocked on /api/crm/accounts/[id], own activity works via /api/account/activity
+    await check("IDOR blocked on GET /api/crm/accounts/[id] and allowed via /api/account/activity", async () => {
+      const idor = await fetch(`${baseUrl}/api/crm/accounts/${IDS.paidViewer}`, {
+        headers: { Authorization: `Bearer ${TOKENS.expiredViewer}` },
+      });
+      assert.equal(idor.status, 403);
+
+      const own = await fetch(`${baseUrl}/api/account/activity`, {
+        headers: { Authorization: `Bearer ${TOKENS.paidViewer}` },
+      });
+      assert.equal(own.status, 200);
+      const ownJson = await own.json();
+      assert.equal(ownJson.watchByProgram.length, 1);
+    });
+
+    // 7. Partner summary scoped & no email leak; invite validate leaks no PII
+    await check("GET /api/partner/summary & /api/invites/validate enforce minimal data", async () => {
+      const nonRef = await fetch(`${baseUrl}/api/partner/summary`, {
+        headers: { Authorization: `Bearer ${TOKENS.paidViewer}` },
+      });
+      assert.equal(nonRef.status, 403);
+
+      const refRes = await fetch(`${baseUrl}/api/partner/summary`, {
+        headers: { Authorization: `Bearer ${TOKENS.referrer}` },
+      });
+      assert.equal(refRes.status, 200);
+      const refJson = await refRes.json();
+      assert.equal(refJson.activeCount, 1);
+      assert.equal(JSON.stringify(refJson).includes("viewer@example.com"), false);
+
+      const invWild = await fetch(`${baseUrl}/api/invites/validate?code=ADMIN%25&invite=free`);
+      assert.equal(invWild.status, 200);
+      assert.deepEqual(await invWild.json(), { valid: false, validFreeInvite: false });
+
+      const invOk = await fetch(`${baseUrl}/api/invites/validate?code=ADMIN001&invite=free`);
+      assert.deepEqual(await invOk.json(), { valid: true, validFreeInvite: true });
+    });
+
+    // 8. Programs GET masks videoUrl; POST/DELETE enforce ownership & soft delete
+    await check("GET /api/programs masks videoUrl; DELETE blocks non-owner and soft-deletes", async () => {
+      const listRes = await fetch(`${baseUrl}/api/programs`);
+      assert.equal(listRes.status, 200);
+      const listJson = await listRes.json();
+      assert.equal(listJson.programs.length, 1);
+      assert.equal(listJson.programs[0].videoUrl, "");
+
+      const delOther = await fetch(`${baseUrl}/api/programs?id=${IDS.progA}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${TOKENS.playerB}` },
+      });
+      assert.equal(delOther.status, 403);
+    });
+
+    // 9. Session anti-hijacking & 2-device limit
+    await check("POST /api/session ignores spoofed userId and enforces 2-device limit", async () => {
+      const spoof = await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.expiredViewer}`,
+        },
+        body: JSON.stringify({
+          userId: IDS.paidViewer,
+          deviceId: "dev_evil_0001",
+          sessionId: "sess_evil_0001",
+          action: "claim",
+        }),
+      });
+      assert.equal(spoof.status, 200);
+      // Must NOT have modified paidViewer's session
+      assert.equal(
+        tables.user_sessions.some((s) => s.user_id === IDS.paidViewer),
+        false
+      );
+
+      // Register 2 devices for expiredViewer, 3rd must fail 403
+      const d2 = await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.expiredViewer}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_exp_0002",
+          sessionId: "sess_exp_0002",
+          action: "claim",
+        }),
+      });
+      assert.equal(d2.status, 200);
+
+      const d3 = await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.expiredViewer}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_exp_0003",
+          sessionId: "sess_exp_0003",
+          action: "claim",
+        }),
+      });
+      assert.equal(d3.status, 403);
+    });
+
+    // 10. Playback authorization & signed watch session token + /api/watch anti-cheat
+    await check("Playback requires active access+session; /api/watch enforces token, rate limit, and blocks self-watch payout", async () => {
+      // Expired viewer blocked on playback
+      const blockedPlay = await fetch(`${baseUrl}/api/programs/${IDS.progA}/playback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.expiredViewer}`,
+        },
+        body: JSON.stringify({ deviceId: "dev_exp_0002", sessionId: "sess_exp_0002" }),
+      });
+      assert.equal(blockedPlay.status, 403);
+
+      // Paid viewer claims session then requests playback
+      const claimPaid = await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_paid_0001",
+          sessionId: "sess_paid_0001",
+          action: "claim",
+        }),
+      });
+      assert.equal(claimPaid.status, 200);
+
+      const okPlay = await fetch(`${baseUrl}/api/programs/${IDS.progA}/playback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_paid_0001",
+          sessionId: "sess_paid_0001",
+        }),
+      });
+      assert.equal(okPlay.status, 200);
+      const playJson = await okPlay.json();
+      assert.equal(playJson.tokenSigned, true);
+      assert.ok(playJson.playbackUrl.includes("token="));
+      assert.ok(playJson.watchSessionToken);
+
+      // Immediate watch heartbeat before 15s/25s must be rejected 429
+      const tooFast = await fetch(`${baseUrl}/api/watch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          programId: IDS.progA,
+          watchSessionToken: playJson.watchSessionToken,
+          sessionId: "sess_paid_0001",
+          deviceId: "dev_paid_0001",
+          playedSeconds: 30,
+          seq: 1,
+        }),
+      });
+      assert.equal(tooFast.status, 429);
+
+      // Forged token rejected 403
+      const forged = await fetch(`${baseUrl}/api/watch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          programId: IDS.progA,
+          watchSessionToken: `${playJson.watchSessionToken}tamper`,
+          sessionId: "sess_paid_0001",
+          deviceId: "dev_paid_0001",
+          playedSeconds: 30,
+          seq: 1,
+        }),
+      });
+      assert.equal(forged.status, 403);
+
+      const signBackdatedToken = (uid, pid, sid, did, dur, iatOffsetSec) => {
+        const now = Math.floor(Date.now() / 1000);
+        const payload = {
+          v: 1,
+          jti: crypto.randomBytes(8).toString("hex"),
+          uid,
+          pid,
+          sid,
+          did,
+          iat: now - iatOffsetSec,
+          exp: now + 3600,
+          dur,
+        };
+        const b64u = (buf) =>
+          Buffer.from(buf).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+        const enc = b64u(JSON.stringify(payload));
+        const sig = b64u(crypto.createHmac("sha256", "audit-watch-token-secret").update(enc).digest());
+        return `${enc}.${sig}`;
+      };
+
+      // Valid watch heartbeat after 35s succeeds (200) and counts for payout
+      const validToken = signBackdatedToken(IDS.paidViewer, IDS.progA, "sess_paid_0001", "dev_paid_0001", 1200, 35);
+      const validWatch = await fetch(`${baseUrl}/api/watch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          programId: IDS.progA,
+          watchSessionToken: validToken,
+          sessionId: "sess_paid_0001",
+          deviceId: "dev_paid_0001",
+          playedSeconds: 30,
+          seq: 1,
+        }),
+      });
+      assert.equal(validWatch.status, 200);
+      const validJson = await validWatch.json();
+      assert.equal(validJson.persisted, true);
+      assert.equal(validJson.creditedSeconds, 30);
+      assert.equal(validJson.isCountedForPayout, true);
+
+      // Immediate second heartbeat must fail 429 (heartbeat-too-frequent)
+      const replayWatch = await fetch(`${baseUrl}/api/watch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          programId: IDS.progA,
+          watchSessionToken: validToken,
+          sessionId: "sess_paid_0001",
+          deviceId: "dev_paid_0001",
+          playedSeconds: 30,
+          seq: 2,
+        }),
+      });
+      assert.equal(replayWatch.status, 429);
+
+      // Replaying an already-committed seq=1 even after 40s interval must fail 409 (replay-seq)
+      tables.watch_logs[tables.watch_logs.length - 1].recorded_at = new Date(
+        Date.now() - 40_000
+      ).toISOString();
+      const seqReplay = await fetch(`${baseUrl}/api/watch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          programId: IDS.progA,
+          watchSessionToken: validToken,
+          sessionId: "sess_paid_0001",
+          deviceId: "dev_paid_0001",
+          playedSeconds: 30,
+          seq: 1,
+        }),
+      });
+      assert.equal(seqReplay.status, 409);
+
+      // Player watching own program is recorded as self and excluded from payout
+      await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.playerA}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_playera_001",
+          sessionId: "sess_playera_001",
+          action: "claim",
+        }),
+      });
+      const selfToken = signBackdatedToken(IDS.playerA, IDS.progA, "sess_playera_001", "dev_playera_001", 1200, 35);
+      const selfWatch = await fetch(`${baseUrl}/api/watch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.playerA}`,
+        },
+        body: JSON.stringify({
+          programId: IDS.progA,
+          watchSessionToken: selfToken,
+          sessionId: "sess_playera_001",
+          deviceId: "dev_playera_001",
+          playedSeconds: 30,
+          seq: 1,
+        }),
+      });
+      assert.equal(selfWatch.status, 200);
+      const selfJson = await selfWatch.json();
+      assert.equal(selfJson.watchType, "self");
+      assert.equal(selfJson.isCountedForPayout, false);
+    });
+
+    // 11. Bootstrap blocks post-hoc free-invite escalation and retroactive referral backfill for paid users
+    await check("POST /api/auth/bootstrap denies free-invite escalation & paid-user referral backfill", async () => {
+      const res = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.expiredViewer}`,
+        },
+        body: JSON.stringify({ referralCode: "ADMIN001", inviteMode: "free" }),
+      });
+      assert.equal(res.status, 200);
+      assert.equal(
+        tables.profiles.find((p) => p.id === IDS.expiredViewer)?.free_access_type,
+        "two_weeks"
+      );
+
+      const backfillRes = await fetch(`${baseUrl}/api/auth/bootstrap`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.playerA}`,
+        },
+        body: JSON.stringify({ referralCode: "REF00001" }),
+      });
+      assert.equal(backfillRes.status, 200);
+      assert.equal(
+        tables.profiles.find((p) => p.id === IDS.playerA)?.referred_by_user_id,
+        null
+      );
+    });
+
+    // 12. Upload endpoints enforce role & magic bytes
+    await check("Upload endpoints require player/admin and reject spoofed image magic bytes", async () => {
+      const bunnyViewer = await fetch(`${baseUrl}/api/bunny/create`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({ title: "Hack Video" }),
+      });
+      assert.equal(bunnyViewer.status, 403);
+
+      const form = new FormData();
+      form.append(
+        "file",
+        new Blob([Buffer.from("00000018667479706d703432", "hex")], { type: "image/jpeg" }),
+        "fake.jpg"
+      );
+      const fakeThumb = await fetch(`${baseUrl}/api/blob/upload`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${TOKENS.playerA}` },
+        body: form,
+      });
+      assert.equal(fakeThumb.status, 400);
+    });
+
+    // 13. Comments enforce auth, bind user_id on POST, and omit user_id on public GET
+    await check("POST /api/comments enforces auth & binds user_id; GET omits user_id", async () => {
+      const unauth = await fetch(`${baseUrl}/api/comments`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ programId: IDS.progA, userId: IDS.admin, body: "Spoof" }),
+      });
+      assert.equal(unauth.status, 401);
+
+      const spoof = await fetch(`${baseUrl}/api/comments`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({ programId: IDS.progA, userId: IDS.admin, body: "Legit comment" }),
+      });
+      assert.equal(spoof.status, 200);
+      const json = await spoof.json();
+      assert.equal(json.comment.user_id, IDS.paidViewer);
+
+      const pubGet = await fetch(`${baseUrl}/api/comments?programId=${IDS.progA}`);
+      assert.equal(pubGet.status, 200);
+      const pubJson = await pubGet.json();
+      assert.equal(pubJson.comments.length, 1);
+      assert.equal(pubJson.comments[0].user_id, undefined);
+    });
+
+    // 14. Soft delete preserves watch_logs
+    await check("Owner DELETE /api/programs soft-deletes and preserves watch_logs", async () => {
+      const beforeWatchCount = tables.watch_logs.length;
+      const delOk = await fetch(`${baseUrl}/api/programs?id=${IDS.progA}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${TOKENS.playerA}` },
+      });
+      assert.equal(delOk.status, 200);
+      assert.equal(tables.programs[0].is_published, false);
+      assert.ok(tables.programs[0].deleted_at);
+      assert.equal(tables.watch_logs.length, beforeWatchCount);
+    });
+
+    console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);
+  } catch (err) {
+    console.error("❌ Live API audit FAILED:", err);
+    if (nextStderr) {
+      console.error("Next.js stderr:\n", nextStderr);
+    }
+    exitCode = 1;
+  } finally {
+    try {
+      if (nextProc.pid) {
+        process.kill(-nextProc.pid, "SIGTERM");
+      } else {
+        nextProc.kill("SIGTERM");
+      }
+    } catch {
+      // already exited
+    }
+    mockDb.closeAllConnections?.();
+    mockDb.close();
+  }
+  process.exit(exitCode);
+}
+
+await main();

@@ -19,24 +19,30 @@ export interface ProgramItem {
   playerRole: string;
   category: "バラエティ・企画" | "トーク・深掘り" | "音楽・パフォーマンス" | "ドキュメンタリー" | "スキル・実践";
   durationMinutes: number;
+  durationSeconds?: number;
   durationTimestamp: string; // e.g. "40:08"
   seasonsCount?: string; // e.g. "3 seasons"
   previewHook: string;
   completionRate: number;
   /** 報酬分配対象の有効視聴時間（分） */
   totalWatchMinutes: number;
+  /** 報酬分配対象の有効視聴時間（秒） */
+  validWatchSeconds?: number;
   /** 無料視聴（非カウント）の視聴時間（分） */
   freeWatchMinutes: number;
+  /** 無料視聴（非カウント）の視聴時間（秒） */
+  freeWatchSeconds?: number;
   thumbnailUrl: string; // 16:9 real photographic thumbnail
   posterUrl: string; // 2:3 tall vertical poster thumbnail
   heroBannerUrl: string; // Wide hero banner photograph
-  videoUrl: string; // Real playable HTML5 MP4 video
+  videoUrl: string; // Real playable HTML5 MP4 video or embed URL
   gradientBg: string;
   accentColor: string;
   tags: string[];
   danmuSamples: string[];
   isNewRelease?: boolean;
   hasNewEpisodeBadge?: boolean;
+  isDemo?: boolean;
 }
 
 export interface ReferralRecord {
@@ -138,6 +144,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: true,
     hasNewEpisodeBadge: true,
+    isDemo: true,
   },
   {
     id: "prog-02",
@@ -168,6 +175,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: true,
     hasNewEpisodeBadge: true,
+    isDemo: true,
   },
   {
     id: "prog-03",
@@ -198,6 +206,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: true,
     hasNewEpisodeBadge: false,
+    isDemo: true,
   },
   {
     id: "prog-04",
@@ -228,6 +237,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: false,
     hasNewEpisodeBadge: true,
+    isDemo: true,
   },
   {
     id: "prog-05",
@@ -258,6 +268,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: true,
     hasNewEpisodeBadge: true,
+    isDemo: true,
   },
   {
     id: "prog-06",
@@ -288,6 +299,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: true,
     hasNewEpisodeBadge: false,
+    isDemo: true,
   },
   {
     id: "prog-07",
@@ -317,6 +329,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: true,
     hasNewEpisodeBadge: true,
+    isDemo: true,
   },
   {
     id: "prog-08",
@@ -346,6 +359,7 @@ export const INITIAL_PROGRAMS: ProgramItem[] = [
     ],
     isNewRelease: false,
     hasNewEpisodeBadge: true,
+    isDemo: true,
   },
 ];
 

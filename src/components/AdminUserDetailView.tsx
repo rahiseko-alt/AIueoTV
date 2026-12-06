@@ -26,6 +26,8 @@ import {
   getFreeAccessRemainingDays,
 } from "@/lib/rbac";
 import type { AccountActivityResponse } from "@/app/api/crm/accounts/[id]/route";
+import { isUuid } from "@/lib/supabase/mappers";
+import { calculateSinglePlayerEconomics } from "@/lib/payouts";
 
 interface AdminUserDetailViewProps {
   userId: string;
@@ -63,6 +65,7 @@ export function AdminUserDetailView({
     accounts,
     isAccountsLoading,
     programs,
+    fetchWithAuth,
     toggleUserRole,
     setSubscriptionStatus,
     setFreeAccess,
@@ -92,11 +95,15 @@ export function AdminUserDetailView({
   }, [user?.id, user?.name]);
 
   useEffect(() => {
-    if (!userId) return;
+    if (!userId || !isUuid(userId)) {
+      setActivity(null);
+      setIsLoadingActivity(false);
+      return;
+    }
     let cancelled = false;
     setIsLoadingActivity(true);
     setActivity(null);
-    fetch(`/api/crm/accounts/${encodeURIComponent(userId)}`, {
+    fetchWithAuth(`/api/crm/accounts/${encodeURIComponent(userId)}`, {
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -110,7 +117,7 @@ export function AdminUserDetailView({
     return () => {
       cancelled = true;
     };
-  }, [userId]);
+  }, [userId, fetchWithAuth]);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -132,36 +139,21 @@ export function AdminUserDetailView({
   ).length;
   const monthlyReferrerPayout = activeInvitedCount * 200;
 
-  const userPrograms = useMemo(() => {
-    if (!user) return [];
-    return programs.filter(
-      (p) =>
-        p.playerId === user.id ||
-        (user.playerProfileId && p.playerId === user.playerProfileId) ||
-        p.playerName === user.name
-    );
-  }, [programs, user]);
-
   const playerEconomics = useMemo(() => {
-    const activeCustomersCount = accounts.filter(
-      (a) => a.subscriptionStatus === "継続中"
-    ).length;
-    const totalPlayerPool = activeCustomersCount * 600;
-    const totalPlatformWatchMinutes =
-      programs.reduce((acc, p) => acc + p.totalWatchMinutes, 0) || 1;
-    const watchMinutes = userPrograms.reduce(
-      (acc, p) => acc + p.totalWatchMinutes,
-      0
-    );
-    const shareRatio = watchMinutes / totalPlatformWatchMinutes;
-    const watchPayout = Math.round(totalPlayerPool * shareRatio);
-    return {
-      watchMinutes,
-      sharePct: (shareRatio * 100).toFixed(1),
-      watchPayout,
-      totalPayout: watchPayout + monthlyReferrerPayout,
-    };
-  }, [accounts, programs, userPrograms, monthlyReferrerPayout]);
+    if (!user) {
+      return {
+        userPrograms: [],
+        watchMinutes: 0,
+        watchSeconds: 0,
+        sharePct: "0.0",
+        watchPayout: 0,
+        totalPayout: 0,
+      };
+    }
+    return calculateSinglePlayerEconomics(user, accounts, programs);
+  }, [user, accounts, programs]);
+
+  const userPrograms = playerEconomics.userPrograms;
 
   if (!user && isAccountsLoading) {
     return (

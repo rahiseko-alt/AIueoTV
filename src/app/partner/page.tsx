@@ -1,35 +1,98 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { Copy, Check, ArrowLeft, Sparkles, ShieldCheck } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
+import { isUuid } from "@/lib/supabase/mappers";
+
+interface PartnerInvitee {
+  id: string;
+  name: string;
+  joinedDate: string;
+}
+
+interface PartnerSummary {
+  referralCode: string | null;
+  activeCount: number;
+  monthlyScheduledRevenue: number;
+  invitees: PartnerInvitee[];
+}
 
 function PartnerPortalContent() {
-  const { accounts, currentUser } = usePlatform();
+  const { currentUser, fetchWithAuth } = usePlatform();
   const [copied, setCopied] = useState(false);
   const [qrMode, setQrMode] = useState<"standard" | "free">("standard");
+  const [summary, setSummary] = useState<PartnerSummary | null>(null);
+  const [isLoadingSummary, setIsLoadingSummary] = useState(true);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
 
-  const isAdminUser = Boolean(currentUser?.isAdmin);
+  useEffect(() => {
+    if (!currentUser?.id) return;
 
-  // Use current user directly if referrer or admin (admin needs own code for free QR verification)
-  const activeReferrer =
-    currentUser && (currentUser.isReferrer || currentUser.isAdmin)
-      ? currentUser
-      : accounts.find((a) => a.isReferrer) || accounts[0];
+    if (!isUuid(currentUser.id)) {
+      setSummary({
+        referralCode: currentUser.referralCode ?? null,
+        activeCount: 0,
+        monthlyScheduledRevenue: 0,
+        invitees: [],
+      });
+      setIsLoadingSummary(false);
+      setSummaryError(null);
+      return;
+    }
 
-  if (!activeReferrer) {
+    let cancelled = false;
+    setIsLoadingSummary(true);
+    setSummaryError(null);
+
+    fetchWithAuth("/api/partner/summary", { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) {
+          throw new Error("紹介実績の取得に失敗しました");
+        }
+        return (await res.json()) as PartnerSummary;
+      })
+      .then((data) => {
+        if (!cancelled && data) {
+          setSummary({
+            referralCode: data.referralCode ?? null,
+            activeCount: Number(data.activeCount || 0),
+            monthlyScheduledRevenue: Number(data.monthlyScheduledRevenue || 0),
+            invitees: Array.isArray(data.invitees) ? data.invitees : [],
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setSummaryError("紹介実績の取得に失敗しました");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingSummary(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.referralCode, fetchWithAuth]);
+
+  if (!currentUser) {
     return null;
   }
 
-  // Live sync with CRM: ONLY active ("living") paid referred members count for ¥200/mo reward
-  const activeInvitees = accounts.filter(
-    (a) => a.referredByUserId === activeReferrer.id && a.subscriptionStatus === "継続中"
-  );
-  const monthlyScheduledRevenue = activeInvitees.length * 200;
+  const isAdminUser = Boolean(currentUser.isAdmin);
+  const activeInvitees = summary?.invitees || [];
+  const activeCount = summary?.activeCount ?? 0;
+  const monthlyScheduledRevenue = summary?.monthlyScheduledRevenue ?? 0;
 
-  const refCode = activeReferrer.referralCode || `ref-${activeReferrer.crmCode.toLowerCase()}`;
+  const refCode =
+    summary?.referralCode ||
+    currentUser.referralCode ||
+    `ref-${currentUser.crmCode.toLowerCase()}`;
   const effectiveQrMode = isAdminUser ? qrMode : "standard";
   const inviteUrl =
     effectiveQrMode === "free"
@@ -347,14 +410,20 @@ function PartnerPortalContent() {
             <span style={{ fontSize: "14px", fontWeight: 700, color: "#4b5563" }}>
               今月の収益予定
             </span>
-            <div>
-              <span style={{ fontSize: "26px", fontWeight: 900, color: "#111827" }}>
-                ¥{monthlyScheduledRevenue.toLocaleString()}
+            {isLoadingSummary ? (
+              <span style={{ fontSize: "14px", fontWeight: 700, color: "#6b7280" }}>
+                読み込み中...
               </span>
-              <span style={{ fontSize: "12px", color: "#6b7280", marginLeft: "6px", fontWeight: 600 }}>
-                （継続中 {activeInvitees.length}名 × ¥200）
-              </span>
-            </div>
+            ) : (
+              <div>
+                <span style={{ fontSize: "26px", fontWeight: 900, color: "#111827" }}>
+                  ¥{monthlyScheduledRevenue.toLocaleString()}
+                </span>
+                <span style={{ fontSize: "12px", color: "#6b7280", marginLeft: "6px", fontWeight: 600 }}>
+                  （継続中 {activeCount}名 × ¥200）
+                </span>
+              </div>
+            )}
           </div>
 
           {/* 招待者一覧（生きてる人のみ） */}
@@ -369,10 +438,36 @@ function PartnerPortalContent() {
             }}
           >
             <span>招待者一覧（継続中のみ）</span>
-            <span>{activeInvitees.length}名</span>
+            <span>{isLoadingSummary ? "..." : `${activeCount}名`}</span>
           </div>
 
-          {activeInvitees.length === 0 ? (
+          {isLoadingSummary ? (
+            <div
+              style={{
+                padding: "24px",
+                textAlign: "center",
+                fontSize: "13px",
+                color: "#6b7280",
+                border: "1px dashed #e5e7eb",
+                borderRadius: "8px",
+              }}
+            >
+              紹介実績を読み込み中...
+            </div>
+          ) : summaryError ? (
+            <div
+              style={{
+                padding: "24px",
+                textAlign: "center",
+                fontSize: "13px",
+                color: "#dc2626",
+                border: "1px dashed #fecaca",
+                borderRadius: "8px",
+              }}
+            >
+              {summaryError}
+            </div>
+          ) : activeInvitees.length === 0 ? (
             <div
               style={{
                 padding: "24px",

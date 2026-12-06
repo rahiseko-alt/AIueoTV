@@ -1,288 +1,347 @@
-import { list, put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 import type { ProgramItem } from "@/data/platformData";
-import { getSupabaseAdminClient } from "@/lib/supabase/server";
+import {
+  recordAdminAuditLog,
+  requirePlayerOrAdmin,
+  safeJsonError,
+} from "@/lib/auth/guard";
+import { checkRateLimit, hashClientIpSalted } from "@/lib/security/rateLimit";
+import {
+  isAllowedThumbnailUrl,
+  isAllowedVideoUrl,
+  sanitizeDisplayText,
+} from "@/lib/security/urlValidator";
 import {
   getCurrentBillingMonthJst,
   isUuid,
   mapProgramRowToProgramItem,
   ProgramRow,
 } from "@/lib/supabase/mappers";
-
-const CATALOG_PATH = "catalog/programs.json";
+import { fetchMonthlyWatchSummaryWithFallback } from "@/lib/supabase/pagination";
+import { getSupabaseAdminClient, isDemoFallbackAllowed } from "@/lib/supabase/server";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-function hasBlobConfig(): boolean {
-  return Boolean(process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN);
-}
-
-async function readStoredPrograms(): Promise<ProgramItem[]> {
-  if (!hasBlobConfig()) {
-    return [];
-  }
-  try {
-    const { blobs } = await list({ prefix: CATALOG_PATH });
-    const catalogBlob = blobs.find((b) => b.pathname === CATALOG_PATH);
-    if (!catalogBlob) return [];
-
-    const res = await fetch(`${catalogBlob.url}?t=${Date.now()}`, {
-      cache: "no-store",
-    });
-    if (!res.ok) return [];
-    const data = await res.json();
-    return Array.isArray(data) ? (data as ProgramItem[]) : [];
-  } catch {
-    return [];
-  }
+function isMissingDeletedAtError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false;
+  return (error.message || "").toLowerCase().includes("deleted_at");
 }
 
 export async function GET() {
   const supabase = getSupabaseAdminClient();
-  let dbPrograms: ProgramItem[] = [];
+  if (!supabase) {
+    if (!isDemoFallbackAllowed()) {
+      return safeJsonError(503, "番組データベースが利用できません");
+    }
+    return NextResponse.json(
+      { programs: [], source: "mock" },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  }
 
-  if (supabase) {
-    try {
-      const { data: progRows, error: progErr } = await supabase
+  try {
+    let progRes = await supabase
+      .from("programs")
+      .select("*")
+      .eq("is_published", true)
+      .is("deleted_at", null)
+      .order("created_at", { ascending: false });
+
+    if (progRes.error && isMissingDeletedAtError(progRes.error)) {
+      progRes = await supabase
         .from("programs")
         .select("*")
         .eq("is_published", true)
         .order("created_at", { ascending: false });
-
-      if (!progErr && progRows) {
-        const rows = progRows as ProgramRow[];
-        const playerIds = Array.from(new Set(rows.map((r) => r.player_id)));
-
-        const playerNameById = new Map<string, string>();
-        if (playerIds.length > 0) {
-          const { data: profiles } = await supabase
-            .from("profiles")
-            .select("id, display_name")
-            .in("id", playerIds);
-          for (const p of profiles || []) {
-            playerNameById.set(p.id, p.display_name || "プレイヤー");
-          }
-        }
-
-        const validSecondsByProgram = new Map<string, number>();
-        const freeSecondsByProgram = new Map<string, number>();
-        if (rows.length > 0) {
-          const billingMonth = getCurrentBillingMonthJst();
-          const { data: watchRows, error: watchErr } = await supabase
-            .from("watch_logs")
-            .select("program_id, watched_seconds, is_counted_for_payout")
-            .eq("billing_month", billingMonth);
-          if (!watchErr && watchRows) {
-            for (const w of watchRows) {
-              const sec = w.watched_seconds || 0;
-              if (w.is_counted_for_payout === false) {
-                freeSecondsByProgram.set(
-                  w.program_id,
-                  (freeSecondsByProgram.get(w.program_id) || 0) + sec
-                );
-              } else {
-                validSecondsByProgram.set(
-                  w.program_id,
-                  (validSecondsByProgram.get(w.program_id) || 0) + sec
-                );
-              }
-            }
-          } else {
-            const { data: legacyWatchRows } = await supabase
-              .from("watch_logs")
-              .select("program_id, watched_seconds")
-              .eq("billing_month", billingMonth);
-            for (const w of legacyWatchRows || []) {
-              validSecondsByProgram.set(
-                w.program_id,
-                (validSecondsByProgram.get(w.program_id) || 0) + (w.watched_seconds || 0)
-              );
-            }
-          }
-        }
-
-        dbPrograms = rows.map((row) => {
-          const validSec = validSecondsByProgram.get(row.id) || 0;
-          const freeSec = freeSecondsByProgram.get(row.id) || 0;
-          return mapProgramRowToProgramItem(
-            row,
-            playerNameById.get(row.player_id) || "プレイヤー",
-            Math.round(validSec / 60),
-            Math.round(freeSec / 60)
-          );
-        });
-      }
-    } catch {
-      // Fallback gracefully to blob programs if Supabase query fails
-    }
-  }
-
-  const blobPrograms = await readStoredPrograms();
-  const seenIds = new Set(dbPrograms.map((p) => p.id));
-  const seenUrls = new Set(dbPrograms.map((p) => p.videoUrl));
-  const legacyPrograms = blobPrograms
-    .filter((p) => !seenIds.has(p.id) && !seenUrls.has(p.videoUrl))
-    .map((p) => ({
-      ...p,
-      freeWatchMinutes: typeof p.freeWatchMinutes === "number" ? p.freeWatchMinutes : 0,
-    }));
-
-  const programs = [...dbPrograms, ...legacyPrograms];
-
-  return NextResponse.json(
-    { programs, source: supabase ? "supabase" : "blob" },
-    { headers: { "Cache-Control": "no-store" } }
-  );
-}
-
-interface CreateProgramPayload {
-  id?: string;
-  title?: string;
-  videoUrl?: string;
-  thumbnailUrl?: string;
-  durationSeconds?: number;
-  durationMinutes?: number;
-  playerId?: string;
-  playerName?: string;
-}
-
-export async function POST(request: Request) {
-  try {
-    const payload = (await request.json()) as CreateProgramPayload & Partial<ProgramItem>;
-    if (!payload || !payload.title || !payload.videoUrl) {
-      return NextResponse.json({ error: "Invalid program payload" }, { status: 400 });
     }
 
-    const supabase = getSupabaseAdminClient();
-    if (supabase) {
-      let targetPlayerId = isUuid(payload.playerId) ? payload.playerId : null;
+    if (progRes.error) {
+      return safeJsonError(500, "番組一覧の取得に失敗しました", progRes.error);
+    }
 
-      if (!targetPlayerId) {
-        const { data: playerProfile } = await supabase
-          .from("profiles")
-          .select("id")
-          .eq("is_player", true)
-          .limit(1)
-          .maybeSingle();
-        targetPlayerId = playerProfile?.id || null;
+    const rows = (progRes.data || []) as ProgramRow[];
+    let programs: ProgramItem[] = [];
+
+    if (rows.length > 0) {
+      const playerIds = Array.from(new Set(rows.map((r) => r.player_id).filter(Boolean)));
+      const playerNameById = new Map<string, string>();
+
+      const billingMonth = getCurrentBillingMonthJst();
+      const [profilesRes, watchSummary] = await Promise.all([
+        playerIds.length > 0
+          ? supabase.from("profiles").select("id, display_name").in("id", playerIds)
+          : Promise.resolve({ data: [], error: null }),
+        fetchMonthlyWatchSummaryWithFallback(supabase, billingMonth),
+      ]);
+
+      if (profilesRes.error) {
+        console.warn("[Programs GET] Failed to load player display names:", profilesRes.error.message);
+      } else {
+        for (const p of (profilesRes.data || []) as Array<{ id: string; display_name?: string | null }>) {
+          playerNameById.set(p.id, p.display_name || "プレイヤー");
+        }
       }
 
-      if (!targetPlayerId) {
-        const { data: adminProfile } = await supabase
-          .from("profiles")
-          .select("id")
-          .eq("is_admin", true)
-          .limit(1)
-          .maybeSingle();
-        targetPlayerId = adminProfile?.id || null;
-      }
+      programs = rows.map((row) => {
+        const validWatchSeconds = watchSummary.validSecByProgram[row.id] || 0;
+        const freeWatchSeconds = watchSummary.freeSecByProgram[row.id] || 0;
+        const totalWatchMinutes = Math.round(validWatchSeconds / 60);
+        const freeWatchMinutes = Math.round(freeWatchSeconds / 60);
 
-      if (!targetPlayerId) {
-        return NextResponse.json(
-          { error: "No player profile found in Supabase" },
-          { status: 400 }
+        return mapProgramRowToProgramItem(
+          { ...row, video_url: "" },
+          playerNameById.get(row.player_id) || "プレイヤー",
+          totalWatchMinutes,
+          freeWatchMinutes,
+          validWatchSeconds,
+          freeWatchSeconds
         );
-      }
-
-      const durationSeconds = Math.max(
-        1,
-        Math.round(payload.durationSeconds || (payload.durationMinutes || 1) * 60)
-      );
-
-      const { data: insertedRow, error: insertErr } = await supabase
-        .from("programs")
-        .insert({
-          player_id: targetPlayerId,
-          title: payload.title.trim(),
-          video_url: payload.videoUrl,
-          thumbnail_url: payload.thumbnailUrl || null,
-          duration_seconds: durationSeconds,
-          is_published: true,
-        })
-        .select("*")
-        .single();
-
-      if (insertErr || !insertedRow) {
-        return NextResponse.json(
-          { error: insertErr?.message || "Failed to insert program" },
-          { status: 500 }
-        );
-      }
-
-      const { data: ownerProfile } = await supabase
-        .from("profiles")
-        .select("display_name")
-        .eq("id", targetPlayerId)
-        .maybeSingle();
-
-      const playerName =
-        ownerProfile?.display_name || payload.playerName || "プレイヤー";
-
-      return NextResponse.json({
-        program: mapProgramRowToProgramItem(insertedRow as ProgramRow, playerName, 0),
-        persisted: true,
-        source: "supabase",
       });
     }
 
-    if (!hasBlobConfig()) {
-      return NextResponse.json({ program: payload, persisted: false });
+    return NextResponse.json(
+      { programs, source: "supabase" },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (error) {
+    return safeJsonError(500, "番組一覧の取得中にエラーが発生しました", error);
+  }
+}
+
+interface CreateProgramPayload {
+  title?: unknown;
+  videoUrl?: unknown;
+  thumbnailUrl?: unknown;
+  durationSeconds?: unknown;
+  durationMinutes?: unknown;
+  playerId?: unknown;
+}
+
+export async function POST(request: Request) {
+  const auth = await requirePlayerOrAdmin(request);
+  if (!auth.ok) return auth.response;
+  const { ctx } = auth;
+
+  const rl = checkRateLimit(`prog-create:${ctx.authUser.id}`, 10, 3600_000);
+  if (!rl.allowed) {
+    const res = safeJsonError(
+      429,
+      "番組登録の上限に達しました。しばらく待ってから再度お試しください。",
+      undefined,
+      { retryAfterSec: rl.retryAfterSec }
+    );
+    res.headers.set("Retry-After", String(rl.retryAfterSec));
+    return res;
+  }
+
+  let payload: CreateProgramPayload;
+  try {
+    payload = (await request.json()) as CreateProgramPayload;
+  } catch {
+    return safeJsonError(400, "不正なリクエスト形式です");
+  }
+
+  if (!payload || typeof payload !== "object") {
+    return safeJsonError(400, "番組データが不足しています");
+  }
+
+  const title = sanitizeDisplayText(payload.title, 120);
+  if (!title) {
+    return safeJsonError(400, "タイトルは1〜120文字で入力してください");
+  }
+
+  if (!isAllowedVideoUrl(payload.videoUrl)) {
+    return safeJsonError(400, "許可されていない動画URLです");
+  }
+  const videoUrl = String(payload.videoUrl).trim();
+
+  let thumbnailUrl: string | null = null;
+  if (
+    payload.thumbnailUrl !== undefined &&
+    payload.thumbnailUrl !== null &&
+    payload.thumbnailUrl !== ""
+  ) {
+    if (!isAllowedThumbnailUrl(payload.thumbnailUrl)) {
+      return safeJsonError(400, "許可されていないサムネイルURLです");
+    }
+    thumbnailUrl = String(payload.thumbnailUrl).trim();
+  }
+
+  let durationSeconds: number | null = null;
+  if (typeof payload.durationSeconds === "number") {
+    if (
+      Number.isInteger(payload.durationSeconds) &&
+      payload.durationSeconds >= 1 &&
+      payload.durationSeconds <= 14400
+    ) {
+      durationSeconds = payload.durationSeconds;
+    }
+  } else if (payload.durationSeconds === undefined && typeof payload.durationMinutes === "number") {
+    const converted = Math.round(payload.durationMinutes * 60);
+    if (
+      Number.isFinite(payload.durationMinutes) &&
+      Number.isInteger(converted) &&
+      converted >= 1 &&
+      converted <= 14400
+    ) {
+      durationSeconds = converted;
+    }
+  }
+
+  if (durationSeconds === null) {
+    return safeJsonError(400, "再生時間（durationSeconds）は1〜14400の整数で指定してください");
+  }
+
+  const targetPlayerId =
+    ctx.profile.is_admin === true && isUuid(payload.playerId)
+      ? payload.playerId
+      : ctx.authUser.id;
+
+  let playerName = ctx.profile.display_name || "プレイヤー";
+  if (targetPlayerId !== ctx.authUser.id) {
+    const { data: targetProfile, error: targetErr } = await ctx.supabase
+      .from("profiles")
+      .select("id, display_name")
+      .eq("id", targetPlayerId)
+      .maybeSingle();
+    if (targetErr) {
+      return safeJsonError(500, "対象プレイヤーの取得に失敗しました", targetErr);
+    }
+    if (!targetProfile) {
+      return safeJsonError(400, "指定されたプレイヤーが存在しません");
+    }
+    playerName = targetProfile.display_name || "プレイヤー";
+  }
+
+  try {
+    const { data: insertedRow, error: insertErr } = await ctx.supabase
+      .from("programs")
+      .insert({
+        player_id: targetPlayerId,
+        title,
+        video_url: videoUrl,
+        thumbnail_url: thumbnailUrl,
+        duration_seconds: durationSeconds,
+        is_published: true,
+      })
+      .select("*")
+      .single();
+
+    if (insertErr || !insertedRow) {
+      return safeJsonError(500, "番組の登録に失敗しました", insertErr);
     }
 
-    const existing = await readStoredPrograms();
-    const newProgram = payload as ProgramItem;
-    const updated = [newProgram, ...existing.filter((p) => p.id !== newProgram.id)];
+    const row = insertedRow as ProgramRow;
 
-    await put(CATALOG_PATH, JSON.stringify(updated), {
-      access: "public",
-      contentType: "application/json",
-      addRandomSuffix: false,
-      allowOverwrite: true,
+    await recordAdminAuditLog(ctx.supabase, {
+      actorUserId: ctx.authUser.id,
+      action: "program.create",
+      targetType: "program",
+      targetId: row.id,
+      afterData: {
+        player_id: targetPlayerId,
+        title,
+        duration_seconds: durationSeconds,
+        is_published: true,
+      },
+      ipHash: hashClientIpSalted(request),
     });
 
-    return NextResponse.json({ program: newProgram, persisted: true, source: "blob" });
-  } catch (error) {
-    return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 500 }
+    const program = mapProgramRowToProgramItem(
+      { ...row, video_url: "" },
+      playerName,
+      0,
+      0,
+      0,
+      0
     );
+
+    return NextResponse.json(
+      {
+        program,
+        persisted: true,
+        source: "supabase",
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
+  } catch (error) {
+    return safeJsonError(500, "番組登録中にエラーが発生しました", error);
   }
 }
 
 export async function DELETE(request: Request) {
+  const auth = await requirePlayerOrAdmin(request);
+  if (!auth.ok) return auth.response;
+  const { ctx } = auth;
+
+  const id = new URL(request.url).searchParams.get("id");
+  if (!isUuid(id)) {
+    return safeJsonError(400, "番組IDが不正です");
+  }
+
   try {
-    const id = new URL(request.url).searchParams.get("id");
-    if (!id) {
-      return NextResponse.json({ error: "Missing program id" }, { status: 400 });
+    const { data: program, error: fetchErr } = await ctx.supabase
+      .from("programs")
+      .select("id, player_id, title, is_published")
+      .eq("id", id)
+      .maybeSingle();
+
+    if (fetchErr) {
+      return safeJsonError(500, "番組の取得に失敗しました", fetchErr);
     }
 
-    const supabase = getSupabaseAdminClient();
-    if (supabase && isUuid(id)) {
-      const { error } = await supabase.from("programs").delete().eq("id", id);
-      if (error) {
-        return NextResponse.json({ error: error.message }, { status: 500 });
-      }
+    if (!program) {
+      return safeJsonError(404, "番組が見つかりません");
     }
 
-    if (hasBlobConfig()) {
-      const existing = await readStoredPrograms();
-      if (existing.some((p) => p.id === id)) {
-        const updated = existing.filter((p) => p.id !== id);
-        await put(CATALOG_PATH, JSON.stringify(updated), {
-          access: "public",
-          contentType: "application/json",
-          addRandomSuffix: false,
-          allowOverwrite: true,
-        });
-      }
+    if (program.player_id !== ctx.authUser.id && ctx.profile.is_admin !== true) {
+      return safeJsonError(403, "この番組を削除する権限がありません");
     }
 
-    return NextResponse.json({ deletedId: id, persisted: true });
-  } catch (error) {
+    const deletedAt = new Date().toISOString();
+    let { error: updateErr } = await ctx.supabase
+      .from("programs")
+      .update({
+        is_published: false,
+        deleted_at: deletedAt,
+      })
+      .eq("id", id);
+
+    if (updateErr && isMissingDeletedAtError(updateErr)) {
+      const legacyUpdate = await ctx.supabase
+        .from("programs")
+        .update({ is_published: false })
+        .eq("id", id);
+      updateErr = legacyUpdate.error;
+    }
+
+    if (updateErr) {
+      return safeJsonError(500, "番組の削除に失敗しました", updateErr);
+    }
+
+    await recordAdminAuditLog(ctx.supabase, {
+      actorUserId: ctx.authUser.id,
+      action: "program.soft_delete",
+      targetType: "program",
+      targetId: id,
+      beforeData: {
+        player_id: program.player_id,
+        title: program.title,
+        is_published: program.is_published,
+      },
+      afterData: {
+        is_published: false,
+        deleted_at: deletedAt,
+      },
+      ipHash: hashClientIpSalted(request),
+    });
+
     return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 500 }
+      { deletedId: id, persisted: true },
+      { headers: { "Cache-Control": "no-store" } }
     );
+  } catch (error) {
+    return safeJsonError(500, "番組削除中にエラーが発生しました", error);
   }
 }

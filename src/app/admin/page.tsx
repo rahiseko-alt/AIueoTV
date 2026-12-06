@@ -28,6 +28,9 @@ import {
   getFreeAccessRemainingDays,
   isFreeAccessActive,
 } from "@/lib/rbac";
+import { calculatePlatformLedger } from "@/lib/payouts";
+import { buildCsvString } from "@/lib/csv";
+import { getCurrentBillingMonthJst } from "@/lib/supabase/mappers";
 
 type AdminTab = "accounts" | "payouts" | "ledger";
 type AccountFilter = "ALL" | "PAID" | "FREE" | "ALERT";
@@ -44,6 +47,23 @@ const NAV_ITEMS: {
 
 const UI_FONT =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Hiragino Sans", Meiryo, sans-serif';
+
+function formatBillingSourceLabel(billingSource?: string): string {
+  if (billingSource === "stripe") return "Stripe実決済(stripe)";
+  if (billingSource === "manual_comp") return "手動コンプ(manual_comp)";
+  if (billingSource === "manual_test") return "手動テスト(manual_test)";
+  return "未設定(none)";
+}
+
+function downloadCsvFile(filename: string, csvContent: string) {
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 function OperatorCrmContent() {
   const {
@@ -76,17 +96,13 @@ function OperatorCrmContent() {
     [accounts]
   );
 
-  // KPI & Financial Calculations (Paid active members only)
-  const activeCustomers = useMemo(
-    () => accounts.filter((a) => a.subscriptionStatus === "継続中"),
-    [accounts]
+  // KPI & Financial Calculations via unified ledger engine
+  const ledger = useMemo(
+    () => calculatePlatformLedger(accounts, programs),
+    [accounts, programs]
   );
-  const referredActiveCount = activeCustomers.filter((c) => c.referredByUserId !== null).length;
-  const directActiveCount = activeCustomers.filter((c) => c.referredByUserId === null).length;
-  const totalRevenue = activeCustomers.length * 1000;
-  const totalPlayerPool = activeCustomers.length * 600;
-  const totalReferrerPool = referredActiveCount * 200;
-  const totalOperatorPool = referredActiveCount * 200 + directActiveCount * 400;
+
+  const billingMonth = getCurrentBillingMonthJst();
 
   const alertCount = useMemo(
     () => accounts.filter((a) => a.sessionSummary?.suspiciousSharingFlag).length,
@@ -110,62 +126,6 @@ function OperatorCrmContent() {
     });
   }, [accounts, searchQuery, accountFilter, accountById]);
 
-  // Referrer Payout Rows
-  const referrerPayoutRows = useMemo(() => {
-    return accounts
-      .filter((a) => a.isReferrer)
-      .map((ref) => {
-        const invited = accounts.filter((u) => u.referredByUserId === ref.id);
-        const activeCount = invited.filter((u) => u.subscriptionStatus === "継続中").length;
-        const churnedCount = invited.filter((u) => u.subscriptionStatus === "解約済").length;
-        return {
-          id: ref.id,
-          name: ref.name,
-          type: ref.isPlayer ? "プレイヤー兼任" : "紹介専用",
-          activeCount,
-          churnedCount,
-          monthlyPayout: activeCount * 200,
-          bankStatus: ref.bankStatus,
-        };
-      });
-  }, [accounts]);
-
-  // Player 60% Pool Payout Rows (Valid watch minutes only)
-  const totalPlatformWatchMinutes =
-    programs.reduce((acc, p) => acc + p.totalWatchMinutes, 0) || 1;
-
-  const playerPayoutRows = useMemo(() => {
-    return accounts
-      .filter((a) => a.isPlayer)
-      .map((pl) => {
-        const plPrograms = programs.filter(
-          (p) =>
-            p.playerId === pl.id ||
-            p.playerId === pl.playerProfileId ||
-            p.playerName === pl.name
-        );
-        const watchMins = plPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
-        const freeWatchMins = plPrograms.reduce((acc, p) => acc + (p.freeWatchMinutes || 0), 0);
-        const shareRatio = watchMins / totalPlatformWatchMinutes;
-        const watchPayout = Math.round(totalPlayerPool * shareRatio);
-        const refRow = referrerPayoutRows.find((r) => r.id === pl.id);
-        const selfRefPayout = refRow ? refRow.monthlyPayout : 0;
-        return {
-          id: pl.id,
-          name: pl.name,
-          programCount: plPrograms.length,
-          watchMinutes: watchMins,
-          freeWatchMinutes: freeWatchMins,
-          sharePct: (shareRatio * 100).toFixed(1),
-          watchPayout,
-          selfRefPayout,
-          totalPayout: watchPayout + selfRefPayout,
-          bankStatus: pl.bankStatus,
-        };
-      })
-      .sort((a, b) => b.totalPayout - a.totalPayout);
-  }, [accounts, programs, totalPlatformWatchMinutes, totalPlayerPool, referrerPayoutRows]);
-
   const handleSaveInlineName = async (userId: string) => {
     const trimmed = editingName.trim();
     if (!trimmed) {
@@ -186,12 +146,14 @@ function OperatorCrmContent() {
     setTimeout(() => setCopiedUserId(null), 2000);
   };
 
-  const handleCsvExport = () => {
-    const header = [
+  const handleAccountsCsvExport = () => {
+    const month = getCurrentBillingMonthJst();
+    const headers = [
       "ID",
       "名前",
       "メール",
       "契約",
+      "契約区分(billingSource)",
       "無料枠",
       "無料算入",
       "プレイヤー",
@@ -208,6 +170,7 @@ function OperatorCrmContent() {
         a.name,
         a.email,
         a.subscriptionStatus,
+        formatBillingSourceLabel(a.billingSource),
         FREE_ACCESS_LABELS[a.freeAccessType],
         a.countFreeWatchForPayout ? "ON" : "OFF",
         a.isPlayer ? "ON" : "OFF",
@@ -215,19 +178,146 @@ function OperatorCrmContent() {
         a.isAdmin ? "ON" : "OFF",
         a.bankStatus,
         refName,
-        String(a.monthlyWatchMinutes),
+        a.monthlyWatchMinutes,
       ];
     });
-    const csvContent =
-      "\uFEFF" + [header, ...rows].map((r) => r.map((v) => `"${v}"`).join(",")).join("\n");
-    const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "aiueotv_admin_accounts.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-    flashNotice("CSVを出力しました");
+    const csvContent = buildCsvString(headers, rows);
+    downloadCsvFile(`aiueotv_admin_accounts_${month}.csv`, csvContent);
+    flashNotice("アカウント一覧CSVを出力しました");
+  };
+
+  const handleLedgerCsvExport = () => {
+    const month = getCurrentBillingMonthJst();
+    const billingMixLabel =
+      ledger.manualActiveCount > 0
+        ? `手動・テスト${ledger.manualActiveCount}名含む試算 (Stripe検証済:${ledger.stripeVerifiedActiveCount}名)`
+        : ledger.stripeVerifiedActiveCount > 0
+          ? `Stripe実決済検証済のみ (${ledger.stripeVerifiedActiveCount}名)`
+          : "対象契約なし";
+
+    const headers = [
+      "対象月",
+      "区分",
+      "対象者ID",
+      "対象者名",
+      "契約・対象人数",
+      "有効視聴秒数",
+      "有効視聴分数",
+      "シェア(%)",
+      "金額(JPY)",
+      "Stripe決済検証済売上(JPY)",
+      "手動試算区分",
+      "口座登録状況",
+    ];
+
+    const rows: unknown[][] = [
+      [
+        month,
+        "サマリー",
+        "SUMMARY-REVENUE",
+        "月間総売上",
+        ledger.activeCustomers.length,
+        ledger.totalValidWatchSeconds,
+        ledger.totalValidWatchMinutes,
+        "100.0",
+        ledger.totalRevenue,
+        ledger.stripeVerifiedRevenue,
+        billingMixLabel,
+        "-",
+      ],
+      [
+        month,
+        "サマリー",
+        "SUMMARY-PLAYER-POOL",
+        "プレイヤー分配原資(60%)",
+        ledger.playerPayoutRows.length,
+        ledger.totalValidWatchSeconds,
+        ledger.totalValidWatchMinutes,
+        "60.0",
+        ledger.totalPlayerPool,
+        ledger.stripeVerifiedRevenue,
+        billingMixLabel,
+        "-",
+      ],
+      ...(ledger.unallocatedPlayerPool > 0
+        ? [
+            [
+              month,
+              "サマリー",
+              "SUMMARY-UNALLOCATED-POOL",
+              "未按分プレイヤー原資(有効視聴0分のため保留)",
+              0,
+              0,
+              0,
+              "0.0",
+              ledger.unallocatedPlayerPool,
+              ledger.stripeVerifiedRevenue,
+              billingMixLabel,
+              "-",
+            ],
+          ]
+        : []),
+      [
+        month,
+        "サマリー",
+        "SUMMARY-REFERRER-POOL",
+        "紹介者報酬原資(20%)",
+        ledger.referredActiveCount,
+        "",
+        "",
+        "",
+        ledger.totalReferrerPool,
+        ledger.stripeVerifiedRevenue,
+        billingMixLabel,
+        "-",
+      ],
+      [
+        month,
+        "サマリー",
+        "SUMMARY-OPERATOR-POOL",
+        "運営収益(紹介20%+直接40%)",
+        ledger.activeCustomers.length,
+        "",
+        "",
+        "",
+        ledger.totalOperatorPool,
+        ledger.stripeVerifiedRevenue,
+        billingMixLabel,
+        "-",
+      ],
+      ...ledger.playerPayoutRows.map((pl) => [
+        month,
+        "プレイヤー分配60%",
+        pl.id,
+        pl.name,
+        pl.programCount,
+        pl.watchSeconds,
+        pl.watchMinutes,
+        pl.sharePct,
+        pl.watchPayout,
+        ledger.stripeVerifiedRevenue,
+        billingMixLabel,
+        pl.bankStatus,
+      ]),
+      ...ledger.referrerPayoutRows.map((r) => [
+        month,
+        "紹介者報酬20%",
+        r.id,
+        r.name,
+        r.activeCount,
+        "",
+        "",
+        "",
+        r.monthlyPayout,
+        ledger.stripeVerifiedRevenue,
+        billingMixLabel,
+        r.bankStatus,
+      ]),
+    ];
+
+    const csvContent = buildCsvString(headers, rows);
+    downloadCsvFile(`aiueotv_monthly_ledger_${month}.csv`, csvContent);
+    flashNotice("月次分配仕訳CSVを出力しました");
   };
 
   const thStyle: React.CSSProperties = {
@@ -475,7 +565,9 @@ function OperatorCrmContent() {
             </Link>
             <button
               type="button"
-              onClick={handleCsvExport}
+              onClick={() =>
+                activeTab === "accounts" ? handleAccountsCsvExport() : handleLedgerCsvExport()
+              }
               style={{
                 display: "inline-flex",
                 alignItems: "center",
@@ -492,7 +584,7 @@ function OperatorCrmContent() {
               }}
             >
               <Download size={13} />
-              <span>CSV</span>
+              <span>{activeTab === "accounts" ? "アカウントCSV" : "仕訳CSV"}</span>
             </button>
           </div>
         </header>
@@ -515,30 +607,107 @@ function OperatorCrmContent() {
             </div>
           )}
 
+          {/* Stripe Verified vs Manual Trial Note Banner */}
+          {ledger.manualActiveCount > 0 ? (
+            <div
+              style={{
+                marginBottom: "12px",
+                padding: "9px 12px",
+                borderRadius: "8px",
+                backgroundColor: "#fffbeb",
+                border: "1px solid #fde68a",
+                color: "#92400e",
+                fontSize: "12px",
+                fontWeight: 700,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+                flexWrap: "wrap",
+              }}
+            >
+              <span>
+                ※ 手動設定・テストを含む試算値です（Stripe決済検証済: {ledger.stripeVerifiedActiveCount}名 / 手動設定・テスト: {ledger.manualActiveCount}名）
+              </span>
+              <span
+                style={{
+                  padding: "2px 8px",
+                  borderRadius: "999px",
+                  backgroundColor: "#fef3c7",
+                  border: "1px solid #f59e0b",
+                  fontSize: "11px",
+                  fontWeight: 800,
+                }}
+              >
+                Stripe実決済売上: ¥{ledger.stripeVerifiedRevenue.toLocaleString()}
+              </span>
+            </div>
+          ) : ledger.stripeVerifiedActiveCount > 0 ? (
+            <div
+              style={{
+                marginBottom: "12px",
+                padding: "8px 12px",
+                borderRadius: "8px",
+                backgroundColor: "#f0fdf4",
+                border: "1px solid #bbf7d0",
+                color: "#166534",
+                fontSize: "12px",
+                fontWeight: 700,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "8px",
+                flexWrap: "wrap",
+              }}
+            >
+              <span>
+                Stripe決済検証済のみ（{ledger.stripeVerifiedActiveCount}名 / 手動設定・テスト: 0名）
+              </span>
+              <span style={{ fontSize: "11.5px", fontWeight: 800 }}>
+                対象月: {billingMonth}
+              </span>
+            </div>
+          ) : null}
+
           {/* Compact 4-KPI Strip */}
           <div className="crm-kpi-grid">
             <div style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "12px 14px" }}>
               <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#64748b" }}>有料会員</div>
               <div style={{ fontSize: "20px", fontWeight: 800, color: "#0f172a", marginTop: "2px" }}>
-                {activeCustomers.length}名
+                {ledger.activeCustomers.length}名
+              </div>
+              <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                Stripe検証済 {ledger.stripeVerifiedActiveCount}名 / 手動 {ledger.manualActiveCount}名
               </div>
             </div>
             <div style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "12px 14px" }}>
               <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#64748b" }}>月間売上</div>
               <div style={{ fontSize: "20px", fontWeight: 800, color: "#0f172a", marginTop: "2px" }}>
-                ¥{totalRevenue.toLocaleString()}
+                ¥{ledger.totalRevenue.toLocaleString()}
+              </div>
+              <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                Stripe確定 ¥{ledger.stripeVerifiedRevenue.toLocaleString()}
+                {ledger.manualActiveCount > 0 ? "（試算含）" : ""}
               </div>
             </div>
             <div style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "12px 14px" }}>
               <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#64748b" }}>プレイヤー (60%)</div>
               <div style={{ fontSize: "20px", fontWeight: 800, color: "#1d4ed8", marginTop: "2px" }}>
-                ¥{totalPlayerPool.toLocaleString()}
+                ¥{ledger.totalPlayerPool.toLocaleString()}
+              </div>
+              <div style={{ fontSize: "11px", color: ledger.unallocatedPlayerPool > 0 ? "#b45309" : "#64748b", marginTop: "2px" }}>
+                {ledger.unallocatedPlayerPool > 0
+                  ? `未按分 ¥${ledger.unallocatedPlayerPool.toLocaleString()}`
+                  : `有効視聴 ${ledger.totalValidWatchMinutes.toLocaleString()}分`}
               </div>
             </div>
             <div style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "12px 14px" }}>
               <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#64748b" }}>運営収益</div>
               <div style={{ fontSize: "20px", fontWeight: 800, color: "#0f766e", marginTop: "2px" }}>
-                ¥{totalOperatorPool.toLocaleString()}
+                ¥{ledger.totalOperatorPool.toLocaleString()}
+              </div>
+              <div style={{ fontSize: "11px", color: "#64748b", marginTop: "2px" }}>
+                紹介枠 ¥{ledger.totalReferrerPool.toLocaleString()} ({ledger.referredActiveCount}名)
               </div>
             </div>
           </div>
@@ -586,11 +755,11 @@ function OperatorCrmContent() {
                   />
                 </div>
 
-                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
                   {(
                     [
                       { key: "ALL", label: `全員 (${accounts.length})` },
-                      { key: "PAID", label: `有料 (${activeCustomers.length})` },
+                      { key: "PAID", label: `有料 (${ledger.activeCustomers.length})` },
                       { key: "FREE", label: "無料枠" },
                       { key: "ALERT", label: `警告 (${alertCount})` },
                     ] as const
@@ -1257,9 +1426,69 @@ function OperatorCrmContent() {
           {activeTab === "payouts" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
               <section style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", overflow: "hidden" }}>
-                <div style={{ padding: "12px 14px", borderBottom: "1px solid #e2e8f0", fontSize: "13px", fontWeight: 800, color: "#0f172a" }}>
-                  プレイヤー分配（60%枠：¥{totalPlayerPool.toLocaleString()} ※有効視聴のみ按分）
+                <div
+                  style={{
+                    padding: "12px 14px",
+                    borderBottom: "1px solid #e2e8f0",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: "8px",
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: "13px", fontWeight: 800, color: "#0f172a" }}>
+                      プレイヤー分配（60%枠：¥{ledger.totalPlayerPool.toLocaleString()} ※有効視聴のみ按分・デモ番組除外）
+                    </div>
+                    <div style={{ fontSize: "11.5px", color: "#64748b", marginTop: "2px", display: "flex", gap: "8px", flexWrap: "wrap", alignItems: "center" }}>
+                      <span>
+                        Stripe検証済: {ledger.stripeVerifiedActiveCount}名（¥{ledger.stripeVerifiedRevenue.toLocaleString()}）
+                      </span>
+                      <span>
+                        手動設定・テスト: {ledger.manualActiveCount}名
+                        {ledger.manualActiveCount > 0 ? "（手動設定を含む試算値）" : ""}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleLedgerCsvExport}
+                    style={{
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: "5px",
+                      padding: "6px 11px",
+                      borderRadius: "6px",
+                      border: "1px solid #cbd5e1",
+                      backgroundColor: "#ffffff",
+                      color: "#0f172a",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      cursor: "pointer",
+                      whiteSpace: "nowrap",
+                    }}
+                  >
+                    <Download size={13} />
+                    <span>仕訳CSV出力</span>
+                  </button>
                 </div>
+
+                {ledger.unallocatedPlayerPool > 0 && (
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      backgroundColor: "#fffbeb",
+                      borderBottom: "1px solid #fde68a",
+                      color: "#b45309",
+                      fontSize: "12.5px",
+                      fontWeight: 800,
+                    }}
+                  >
+                    有効視聴0分のため未按分原資 ¥{ledger.unallocatedPlayerPool.toLocaleString()}
+                  </div>
+                )}
+
                 <div className="crm-table-wrap crm-desktop-table">
                   <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "660px" }}>
                     <thead>
@@ -1275,7 +1504,7 @@ function OperatorCrmContent() {
                       </tr>
                     </thead>
                     <tbody>
-                      {playerPayoutRows.map((pl) => (
+                      {ledger.playerPayoutRows.map((pl) => (
                         <tr key={pl.id}>
                           <td style={{ ...tdStyle, fontWeight: 700, color: "#0f172a" }}>{pl.name}</td>
                           <td style={tdStyle}>{pl.programCount}本</td>
@@ -1292,7 +1521,7 @@ function OperatorCrmContent() {
                 </div>
 
                 <div className="crm-mobile-list">
-                  {playerPayoutRows.map((pl, idx) => (
+                  {ledger.playerPayoutRows.map((pl, idx) => (
                     <div
                       key={pl.id}
                       style={{
@@ -1314,7 +1543,7 @@ function OperatorCrmContent() {
 
               <section style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", overflow: "hidden" }}>
                 <div style={{ padding: "12px 14px", borderBottom: "1px solid #e2e8f0", fontSize: "13px", fontWeight: 800, color: "#0f172a" }}>
-                  紹介者報酬（20%枠：¥{totalReferrerPool.toLocaleString()}）
+                  紹介者報酬（20%枠：¥{ledger.totalReferrerPool.toLocaleString()}）
                 </div>
                 <div className="crm-table-wrap crm-desktop-table">
                   <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "520px" }}>
@@ -1329,7 +1558,7 @@ function OperatorCrmContent() {
                       </tr>
                     </thead>
                     <tbody>
-                      {referrerPayoutRows.map((r) => (
+                      {ledger.referrerPayoutRows.map((r) => (
                         <tr key={r.id}>
                           <td style={{ ...tdStyle, fontWeight: 700, color: "#0f172a" }}>{r.name}</td>
                           <td style={tdStyle}>{r.type}</td>
@@ -1344,7 +1573,7 @@ function OperatorCrmContent() {
                 </div>
 
                 <div className="crm-mobile-list">
-                  {referrerPayoutRows.map((r, idx) => (
+                  {ledger.referrerPayoutRows.map((r, idx) => (
                     <div
                       key={r.id}
                       style={{
@@ -1375,13 +1604,44 @@ function OperatorCrmContent() {
           {/* TAB 3: 仕訳 */}
           {activeTab === "ledger" && (
             <section style={{ backgroundColor: "#ffffff", border: "1px solid #e2e8f0", borderRadius: "8px", padding: "18px" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "14px", flexWrap: "wrap" }}>
-                <div style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a" }}>
-                  月次売上・分配仕訳（有料会員 {activeCustomers.length}名）
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "8px", marginBottom: "12px", flexWrap: "wrap" }}>
+                <div>
+                  <div style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a" }}>
+                    月次売上・分配仕訳（{billingMonth} / 有料会員 {ledger.activeCustomers.length}名）
+                  </div>
+                  <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", marginTop: "6px" }}>
+                    <span
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: "999px",
+                        backgroundColor: "#f0fdf4",
+                        border: "1px solid #bbf7d0",
+                        color: "#166534",
+                        fontSize: "11px",
+                        fontWeight: 700,
+                      }}
+                    >
+                      Stripe決済検証済: {ledger.stripeVerifiedActiveCount}名（¥{ledger.stripeVerifiedRevenue.toLocaleString()}）
+                    </span>
+                    <span
+                      style={{
+                        padding: "2px 8px",
+                        borderRadius: "999px",
+                        backgroundColor: ledger.manualActiveCount > 0 ? "#fffbeb" : "#f8fafc",
+                        border: ledger.manualActiveCount > 0 ? "1px solid #fde68a" : "1px solid #e2e8f0",
+                        color: ledger.manualActiveCount > 0 ? "#92400e" : "#64748b",
+                        fontSize: "11px",
+                        fontWeight: 700,
+                      }}
+                    >
+                      手動設定・テスト含む: {ledger.manualActiveCount}名
+                      {ledger.manualActiveCount > 0 ? "（試算値含む）" : ""}
+                    </span>
+                  </div>
                 </div>
                 <button
                   type="button"
-                  onClick={handleCsvExport}
+                  onClick={handleLedgerCsvExport}
                   style={{
                     display: "inline-flex",
                     alignItems: "center",
@@ -1402,22 +1662,32 @@ function OperatorCrmContent() {
               </div>
               <div style={{ display: "flex", flexDirection: "column", gap: "10px", fontSize: "13.5px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: "8px", borderBottom: "1px solid #f1f5f9" }}>
-                  <span style={{ color: "#475569" }}>月間売上（{activeCustomers.length}名 × ¥1,000）</span>
-                  <strong style={{ color: "#0f172a" }}>¥{totalRevenue.toLocaleString()}</strong>
+                  <span style={{ color: "#475569" }}>月間売上（{ledger.activeCustomers.length}名 × ¥1,000）</span>
+                  <strong style={{ color: "#0f172a" }}>¥{ledger.totalRevenue.toLocaleString()}</strong>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: "8px", borderBottom: "1px solid #f1f5f9" }}>
+                  <span style={{ color: "#475569" }}>うち Stripe実決済検証済売上（{ledger.stripeVerifiedActiveCount}名 × ¥1,000）</span>
+                  <strong style={{ color: "#15803d" }}>¥{ledger.stripeVerifiedRevenue.toLocaleString()}</strong>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: "8px", borderBottom: "1px solid #f1f5f9" }}>
                   <span style={{ color: "#475569" }}>プレイヤー原資（60%）</span>
-                  <strong style={{ color: "#1d4ed8" }}>¥{totalPlayerPool.toLocaleString()}</strong>
+                  <strong style={{ color: "#1d4ed8" }}>¥{ledger.totalPlayerPool.toLocaleString()}</strong>
                 </div>
+                {ledger.unallocatedPlayerPool > 0 && (
+                  <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: "8px", borderBottom: "1px solid #f1f5f9" }}>
+                    <span style={{ color: "#b45309", fontWeight: 700 }}>有効視聴0分のため未按分原資</span>
+                    <strong style={{ color: "#b45309" }}>¥{ledger.unallocatedPlayerPool.toLocaleString()}</strong>
+                  </div>
+                )}
                 <div style={{ display: "flex", justifyContent: "space-between", paddingBottom: "8px", borderBottom: "1px solid #f1f5f9" }}>
-                  <span style={{ color: "#475569" }}>紹介者報酬（紹介 {referredActiveCount}名 × ¥200）</span>
-                  <strong style={{ color: "#0f766e" }}>¥{totalReferrerPool.toLocaleString()}</strong>
+                  <span style={{ color: "#475569" }}>紹介者報酬（紹介 {ledger.referredActiveCount}名 × ¥200）</span>
+                  <strong style={{ color: "#0f766e" }}>¥{ledger.totalReferrerPool.toLocaleString()}</strong>
                 </div>
                 <div style={{ display: "flex", justifyContent: "space-between" }}>
                   <span style={{ color: "#475569" }}>
-                    運営収益（紹介 {referredActiveCount}名×¥200 ＋ 直接 {directActiveCount}名×¥400）
+                    運営収益（紹介 {ledger.referredActiveCount}名×¥200 ＋ 直接 {ledger.directActiveCount}名×¥400）
                   </span>
-                  <strong style={{ color: "#0f172a" }}>¥{totalOperatorPool.toLocaleString()}</strong>
+                  <strong style={{ color: "#0f172a" }}>¥{ledger.totalOperatorPool.toLocaleString()}</strong>
                 </div>
               </div>
             </section>

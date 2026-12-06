@@ -1,28 +1,55 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { requirePlayerOrAdmin, safeJsonError } from "@/lib/auth/guard";
+import { checkRateLimit } from "@/lib/security/rateLimit";
+import { sanitizeDisplayText } from "@/lib/security/urlValidator";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request) {
+  const auth = await requirePlayerOrAdmin(request);
+  if (!auth.ok) return auth.response;
+  const { ctx } = auth;
+
+  const rl = checkRateLimit(`bunny:${ctx.authUser.id}`, 5, 600_000);
+  if (!rl.allowed) {
+    const res = safeJsonError(
+      429,
+      "動画アップロードの初期化回数が上限に達しました。しばらく待ってから再度お試しください。",
+      undefined,
+      { retryAfterSec: rl.retryAfterSec }
+    );
+    res.headers.set("Retry-After", String(rl.retryAfterSec));
+    return res;
+  }
+
+  const libraryId = process.env.BUNNY_STREAM_LIBRARY_ID?.trim();
+  const apiKey = process.env.BUNNY_STREAM_API_KEY?.trim();
+  const cdnHostname = process.env.BUNNY_STREAM_CDN_HOSTNAME?.trim();
+
+  if (!libraryId || !apiKey || !cdnHostname) {
+    return safeJsonError(500, "動画配信サービスが利用できません");
+  }
+
+  let body: { title?: unknown };
   try {
-    const libraryId = process.env.BUNNY_STREAM_LIBRARY_ID?.trim();
-    const apiKey = process.env.BUNNY_STREAM_API_KEY?.trim();
-    const cdnHostname = process.env.BUNNY_STREAM_CDN_HOSTNAME?.trim();
+    body = (await request.json()) as { title?: unknown };
+  } catch {
+    return safeJsonError(400, "不正なリクエスト形式です");
+  }
 
-    if (!libraryId || !apiKey || !cdnHostname) {
-      return NextResponse.json(
-        {
-          error:
-            "Bunny Stream の環境変数（BUNNY_STREAM_LIBRARY_ID / BUNNY_STREAM_API_KEY / BUNNY_STREAM_CDN_HOSTNAME）が未設定です",
-        },
-        { status: 500 }
-      );
-    }
+  if (!body || typeof body !== "object") {
+    return safeJsonError(400, "リクエストデータが不足しています");
+  }
 
-    const body = (await request.json()) as { title?: string };
-    const title = (body?.title || "Untitled Program").trim();
+  const rawTitle = body.title === undefined ? "Untitled Program" : body.title;
+  const title = sanitizeDisplayText(rawTitle, 120);
+  if (!title) {
+    return safeJsonError(400, "タイトルは1〜120文字で入力してください");
+  }
 
+  try {
     // 1. Create video object in Bunny Stream library
     const createRes = await fetch(
       `https://video.bunnycdn.com/library/${encodeURIComponent(libraryId)}/videos`,
@@ -38,15 +65,18 @@ export async function POST(request: Request) {
     );
 
     if (!createRes.ok) {
-      const errText = await createRes.text();
-      return NextResponse.json(
-        { error: `Bunny Stream video create failed (${createRes.status}): ${errText}` },
-        { status: 502 }
-      );
+      const errText = await createRes.text().catch(() => "");
+      return safeJsonError(502, "動画アップロードの初期化に失敗しました", {
+        status: createRes.status,
+        body: errText,
+      });
     }
 
-    const created = (await createRes.json()) as { guid: string };
-    const videoId = created.guid;
+    const created = (await createRes.json()) as { guid?: string };
+    const videoId = created?.guid;
+    if (!videoId || typeof videoId !== "string") {
+      return safeJsonError(502, "動画アップロードの初期化に失敗しました", created);
+    }
 
     // 2. Generate SHA-256 signature for direct browser-to-Bunny TUS upload (1-hour expiry)
     const expirationTime = Math.floor(Date.now() / 1000) + 3600;
@@ -55,19 +85,21 @@ export async function POST(request: Request) {
       .update(`${libraryId}${apiKey}${expirationTime}${videoId}`)
       .digest("hex");
 
-    const cleanHost = cdnHostname.replace(/^https?:\/\//, "").replace(/\/+$/, "");
+    const cleanHost = cdnHostname.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
 
-    return NextResponse.json({
-      libraryId,
-      videoId,
-      expirationTime,
-      signature,
-      embedUrl: `https://iframe.mediadelivery.net/embed/${libraryId}/${videoId}?autoplay=true&preload=true&responsive=true`,
-      hlsUrl: `https://${cleanHost}/${videoId}/playlist.m3u8`,
-      thumbnailUrl: `https://${cleanHost}/${videoId}/thumbnail.jpg`,
-    });
+    return NextResponse.json(
+      {
+        libraryId,
+        videoId,
+        expirationTime,
+        signature,
+        embedUrl: `https://iframe.mediadelivery.net/embed/${encodeURIComponent(libraryId)}/${encodeURIComponent(videoId)}?autoplay=true&preload=true&responsive=true`,
+        hlsUrl: `https://${cleanHost}/${encodeURIComponent(videoId)}/playlist.m3u8`,
+        thumbnailUrl: `https://${cleanHost}/${encodeURIComponent(videoId)}/thumbnail.jpg`,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Unknown Bunny Stream error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return safeJsonError(500, "動画アップロードの初期化中にエラーが発生しました", error);
   }
 }

@@ -41,30 +41,16 @@ export function AuthGateView({
   variant,
   nextPath = "/",
   refCodeParam,
-  inviteModeParam,
   programs = [],
 }: AuthGateViewProps) {
   const {
-    accounts,
     pendingReferralCode,
-    pendingInviteMode,
+    isValidAdminFreeInvite,
     signInWithGoogle,
   } = usePlatform();
 
   const effectiveRefCode = refCodeParam?.trim() || pendingReferralCode || undefined;
-  const effectiveInviteMode: "standard" | "free" =
-    inviteModeParam === "free" || pendingInviteMode === "free" ? "free" : "standard";
-
-  const isVerifiedAdminFreeInvite = Boolean(
-    effectiveInviteMode === "free" &&
-      effectiveRefCode &&
-      (accounts.length === 0 ||
-        accounts.some(
-          (a) =>
-            a.isAdmin &&
-            (a.referralCode || "").toLowerCase() === effectiveRefCode.toLowerCase()
-        ))
-  );
+  const isVerifiedAdminFreeInvite = isValidAdminFreeInvite;
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
