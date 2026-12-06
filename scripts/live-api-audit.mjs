@@ -193,7 +193,20 @@ function createMockDb() {
     free_invite_redemptions: [],
     bunny_video_uploads: [],
     api_rate_limits: [],
-    payment_transactions: [],
+    stripe_webhook_events: [],
+    payment_transactions: [
+      {
+        id: crypto.randomUUID(),
+        user_id: IDS.paidViewer,
+        provider: "stripe",
+        provider_event_id: "evt_seed_paid_001",
+        provider_invoice_id: "in_seed_paid_001",
+        amount_jpy: 1000,
+        status: "paid",
+        billing_month: month,
+        created_at: new Date().toISOString(),
+      },
+    ],
     monthly_payout_snapshots: [],
   };
 
@@ -612,6 +625,18 @@ function createMockDb() {
         redeemed_at: new Date().toISOString(),
       });
       return { ok: true, tokenId: tok.id, createdByUserId: tok.created_by_user_id };
+    }
+
+    if (name === "get_monthly_viewer_player_watch_summary") {
+      const map = new Map();
+      for (const w of tables.watch_logs) {
+        if (w.billing_month !== params.p_billing_month || w.is_counted_for_payout !== true) continue;
+        const k = `${w.viewer_id}:${w.player_id}`;
+        const cur = map.get(k) || { viewer_id: w.viewer_id, player_id: w.player_id, valid_seconds: 0 };
+        cur.valid_seconds += Number(w.watched_seconds || 0);
+        map.set(k, cur);
+      }
+      return Array.from(map.values());
     }
 
     return null;
@@ -1479,6 +1504,7 @@ async function main() {
         .update(`${nowSec}.${validPayload}`, "utf8")
         .digest("hex");
 
+      const beforeTxCount = tables.payment_transactions.length;
       const okWebhook = await fetch(`${baseUrl}/api/webhooks/stripe`, {
         method: "POST",
         headers: {
@@ -1488,9 +1514,10 @@ async function main() {
         body: validPayload,
       });
       assert.equal(okWebhook.status, 200);
-      assert.equal(tables.payment_transactions.length, 1);
-      assert.equal(tables.payment_transactions[0].user_id, IDS.expiredViewer);
-      assert.equal(tables.payment_transactions[0].amount_jpy, 1000);
+      assert.equal(tables.payment_transactions.length, beforeTxCount + 1);
+      const latestTx = tables.payment_transactions[tables.payment_transactions.length - 1];
+      assert.equal(latestTx.user_id, IDS.expiredViewer);
+      assert.equal(latestTx.amount_jpy, 1000);
 
       // Replaying the exact same Stripe event must be idempotent (no duplicate row)
       const dupWebhook = await fetch(`${baseUrl}/api/webhooks/stripe`, {
@@ -1504,7 +1531,49 @@ async function main() {
       assert.equal(dupWebhook.status, 200);
       const dupJson = await dupWebhook.json();
       assert.equal(dupJson.duplicate, true);
-      assert.equal(tables.payment_transactions.length, 1);
+      assert.equal(tables.payment_transactions.length, beforeTxCount + 1);
+
+      // Full refund (BS-06): cancels subscription and nets out revenue to 0 for that user
+      const refundPayload = JSON.stringify({
+        id: "evt_refund_001",
+        type: "charge.refunded",
+        created: nowSec + 5,
+        data: {
+          object: {
+            id: "ch_audit_001",
+            invoice: "in_audit_001",
+            customer: "cus_audit_001",
+            amount: 1000,
+            amount_refunded: 1000,
+            refunded: true,
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      const refundSig = crypto
+        .createHmac("sha256", "whsec_audit_stripe_secret")
+        .update(`${nowSec + 5}.${refundPayload}`, "utf8")
+        .digest("hex");
+
+      const refundRes = await fetch(`${baseUrl}/api/webhooks/stripe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "stripe-signature": `t=${nowSec + 5},v1=${refundSig}`,
+        },
+        body: refundPayload,
+      });
+      assert.equal(refundRes.status, 200);
+      const refundedProfile = tables.profiles.find((p) => p.id === IDS.expiredViewer);
+      assert.equal(refundedProfile?.subscription_status, "canceled");
+
+      // Confirm refunded user is excluded from net paid count on /api/admin/payouts
+      const afterRefundPreview = await fetch(`${baseUrl}/api/admin/payouts`, {
+        headers: { Authorization: `Bearer ${TOKENS.admin}` },
+      });
+      assert.equal(afterRefundPreview.status, 200);
+      const afterRefundJson = await afterRefundPreview.json();
+      assert.equal(afterRefundJson.preview.activePaidMembers, 1); // only seeded paidViewer remains
     });
 
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);

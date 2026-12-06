@@ -93,7 +93,17 @@ export async function POST(request: Request) {
   }
 
   try {
-    // Idempotency guard via payment_transactions.provider_event_id
+    // 1. Full-event idempotency guard (covers checkout/subscription events as well as invoices)
+    const { data: existingEvent } = await supabase
+      .from("stripe_webhook_events")
+      .select("event_id")
+      .eq("event_id", eventId)
+      .maybeSingle();
+
+    if (existingEvent) {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+
     const { data: existingTx } = await supabase
       .from("payment_transactions")
       .select("id")
@@ -104,6 +114,15 @@ export async function POST(request: Request) {
       return NextResponse.json({ received: true, duplicate: true });
     }
 
+    const { error: eventInsErr } = await supabase.from("stripe_webhook_events").insert({
+      event_id: eventId,
+      event_type: eventType,
+      event_created: typeof event.created === "number" ? Math.floor(event.created) : 0,
+    });
+    if (eventInsErr && eventInsErr.code === "23505") {
+      return NextResponse.json({ received: true, duplicate: true });
+    }
+
     const userId = await resolveUserIdFromStripeObject(supabase, obj);
 
     if (eventType === "checkout.session.completed") {
@@ -111,10 +130,11 @@ export async function POST(request: Request) {
         const customerId = typeof obj.customer === "string" ? obj.customer : null;
         const subscriptionId = typeof obj.subscription === "string" ? obj.subscription : null;
         const paymentStatus = typeof obj.payment_status === "string" ? obj.payment_status : "";
+        const amountTotal = Math.max(0, Math.round(Number(obj.amount_total || 0)));
         const updates: Record<string, unknown> = {};
         if (customerId) updates.stripe_customer_id = customerId;
         if (subscriptionId) updates.stripe_subscription_id = subscriptionId;
-        if (paymentStatus === "paid") {
+        if (paymentStatus === "paid" && amountTotal > 0) {
           updates.subscription_status = "active";
           updates.billing_source = "stripe";
         }
@@ -128,6 +148,9 @@ export async function POST(request: Request) {
     if (eventType === "invoice.paid") {
       if (userId) {
         const amountPaid = Math.max(0, Math.round(Number(obj.amount_paid || 0)));
+        if (amountPaid <= 0) {
+          return NextResponse.json({ received: true, ignored: "zero-amount-invoice" });
+        }
         const invoiceId = typeof obj.id === "string" ? obj.id : null;
         const customerId = typeof obj.customer === "string" ? obj.customer : null;
         const subscriptionId = typeof obj.subscription === "string" ? obj.subscription : null;
@@ -178,8 +201,26 @@ export async function POST(request: Request) {
 
     if (eventType === "charge.refunded") {
       if (userId) {
+        const amountTotal = Math.max(0, Math.round(Number(obj.amount || 0)));
         const amountRefunded = Math.max(0, Math.round(Number(obj.amount_refunded || 0)));
+        const isFullRefund =
+          obj.refunded === true || (amountTotal > 0 && amountRefunded >= amountTotal);
         const invoiceId = typeof obj.invoice === "string" ? obj.invoice : null;
+
+        // Attribute refund to the original invoice's billing_month when available (handles cross-month refunds)
+        let targetBillingMonth = billingMonthFromUnix(event.created);
+        if (invoiceId) {
+          const { data: origTx } = await supabase
+            .from("payment_transactions")
+            .select("billing_month")
+            .eq("provider_invoice_id", invoiceId)
+            .eq("status", "paid")
+            .maybeSingle();
+          if (origTx?.billing_month && typeof origTx.billing_month === "string") {
+            targetBillingMonth = origTx.billing_month;
+          }
+        }
+
         await supabase.from("payment_transactions").insert({
           user_id: userId,
           provider: "stripe",
@@ -187,8 +228,17 @@ export async function POST(request: Request) {
           provider_invoice_id: invoiceId,
           amount_jpy: amountRefunded,
           status: "refunded",
-          billing_month: billingMonthFromUnix(event.created),
+          billing_month: targetBillingMonth,
         });
+
+        // Full refund revokes active paid subscription status immediately
+        if (isFullRefund) {
+          await supabase
+            .from("profiles")
+            .update({ subscription_status: "canceled" })
+            .eq("id", userId)
+            .eq("billing_source", "stripe");
+        }
       }
       return NextResponse.json({ received: true });
     }

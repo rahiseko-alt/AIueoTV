@@ -16,6 +16,7 @@ export async function GET(request: Request) {
       .select("id, display_name, joined_at")
       .eq("referred_by_user_id", authUser.id)
       .eq("subscription_status", "active")
+      .eq("billing_source", "stripe")
       .order("joined_at", { ascending: false });
 
     if (error) {

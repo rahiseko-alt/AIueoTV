@@ -130,47 +130,7 @@ export async function requireReferrerOrAdmin(request: Request): Promise<AuthGuar
   return auth;
 }
 
-export function evaluateWatchAccess(
-  profile: ProfileRow,
-  nowMs: number = Date.now()
-): { allowed: boolean; watchType: "paid" | "free"; isCountedForPayout: boolean } {
-  if (!profile) {
-    return { allowed: false, watchType: "free", isCountedForPayout: false };
-  }
-
-  if (profile.subscription_status === "active") {
-    return {
-      allowed: true,
-      watchType: "paid",
-      isCountedForPayout: true,
-    };
-  }
-
-  if (profile.free_access_type === "unlimited") {
-    return {
-      allowed: true,
-      watchType: "free",
-      isCountedForPayout: Boolean(profile.count_free_watch_for_payout),
-    };
-  }
-
-  if (profile.free_access_type === "two_weeks" && profile.free_access_expires_at) {
-    const expMs = Date.parse(profile.free_access_expires_at);
-    if (Number.isFinite(expMs) && expMs > nowMs) {
-      return {
-        allowed: true,
-        watchType: "free",
-        isCountedForPayout: Boolean(profile.count_free_watch_for_payout),
-      };
-    }
-  }
-
-  return {
-    allowed: false,
-    watchType: "free",
-    isCountedForPayout: false,
-  };
-}
+export { evaluateWatchAccess } from "./watchAccess";
 
 export async function verifyActiveUserSession(
   supabase: SupabaseClient,

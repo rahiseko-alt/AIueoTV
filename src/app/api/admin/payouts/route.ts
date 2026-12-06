@@ -33,7 +33,7 @@ async function computeAuthoritativeMonthlyPayoutPreview(
   supabase: SupabaseClient,
   billingMonth: string
 ) {
-  const [profilesRes, watchSummary, txRes, rawWatchLogsRes] = await Promise.all([
+  const [profilesRes, watchSummary, txRes, anomalyRpcRes] = await Promise.all([
     supabase
       .from("profiles")
       .select("*")
@@ -43,13 +43,10 @@ async function computeAuthoritativeMonthlyPayoutPreview(
       .from("payment_transactions")
       .select("user_id, amount_jpy, status")
       .eq("billing_month", billingMonth)
-      .eq("status", "paid"),
-    supabase
-      .from("watch_logs")
-      .select("viewer_id, player_id, program_id, watched_seconds, is_counted_for_payout")
-      .eq("billing_month", billingMonth)
-      .eq("is_counted_for_payout", true)
-      .limit(10000),
+      .in("status", ["paid", "refunded"]),
+    supabase.rpc("get_monthly_viewer_player_watch_summary", {
+      p_billing_month: billingMonth,
+    }),
   ]);
 
   if (profilesRes.error) {
@@ -75,25 +72,58 @@ async function computeAuthoritativeMonthlyPayoutPreview(
     };
   }
 
-  // Authoritative payment_transactions check (when paid rows exist for the month, use them strictly)
-  const paidTxRows = !txRes.error && Array.isArray(txRes.data) ? txRes.data : [];
-  const verifiedPaidUserIds =
-    paidTxRows.length > 0
-      ? new Set(
-          paidTxRows
-            .filter((t) => Number(t.amount_jpy || 0) > 0 && typeof t.user_id === "string")
-            .map((t) => String(t.user_id))
-        )
-      : undefined;
+  // Authoritative net payment calculation: sum(paid) - sum(refunded) per user.
+  // NEVER fall back to profiles.billing_source when net paid transactions are 0 (prevents phantom revenue).
+  const txRows = !txRes.error && Array.isArray(txRes.data) ? txRes.data : [];
+  const netByUser = new Map<string, number>();
+  let paidTransactionsCount = 0;
+  for (const t of txRows) {
+    if (typeof t.user_id !== "string") continue;
+    const amt = Math.max(0, Math.round(Number(t.amount_jpy || 0)));
+    if (t.status === "paid" && amt > 0) {
+      paidTransactionsCount += 1;
+      netByUser.set(t.user_id, (netByUser.get(t.user_id) || 0) + amt);
+    } else if (t.status === "refunded" && amt > 0) {
+      netByUser.set(t.user_id, (netByUser.get(t.user_id) || 0) - amt);
+    }
+  }
+  const verifiedPaidUserIds = new Set<string>();
+  for (const [uid, netAmt] of netByUser.entries()) {
+    if (netAmt > 0) {
+      verifiedPaidUserIds.add(uid);
+    }
+  }
 
-  // Watch anomaly detection for pre-payout review holds
-  const anomalyInputs: WatchLogAnomalyInput[] =
-    !rawWatchLogsRes.error && Array.isArray(rawWatchLogsRes.data)
-      ? (rawWatchLogsRes.data as WatchLogAnomalyInput[])
-      : [];
+  // Watch anomaly detection using full-table DB-side grouped RPC (eliminates 1,000-row truncation)
+  let anomalyInputs: WatchLogAnomalyInput[] = [];
+  if (!anomalyRpcRes.error && Array.isArray(anomalyRpcRes.data)) {
+    anomalyInputs = (
+      anomalyRpcRes.data as Array<{
+        viewer_id: string;
+        player_id: string;
+        valid_seconds: number;
+      }>
+    ).map((r) => ({
+      viewer_id: String(r.viewer_id),
+      player_id: String(r.player_id),
+      program_id: "",
+      watched_seconds: Number(r.valid_seconds || 0),
+      is_counted_for_payout: true,
+    }));
+  } else {
+    const rawFallback = await supabase
+      .from("watch_logs")
+      .select("viewer_id, player_id, program_id, watched_seconds, is_counted_for_payout")
+      .eq("billing_month", billingMonth)
+      .eq("is_counted_for_payout", true)
+      .limit(10000);
+    if (!rawFallback.error && Array.isArray(rawFallback.data)) {
+      anomalyInputs = rawFallback.data as WatchLogAnomalyInput[];
+    }
+  }
   const anomalies: WatchAnomalySummary = detectWatchAnomalies(anomalyInputs);
 
-  // Strict real-money ledger (NO manual_comp/manual_test, NO demo programs, direct watch_logs)
+  // Strict real-money ledger (NO manual_comp/manual_test, NO demo programs, net paid transactions only, direct watch_logs)
   const ledger = calculatePlatformLedger(accounts, [], {
     includeDemo: false,
     includeManualForSimulation: false,
@@ -104,7 +134,7 @@ async function computeAuthoritativeMonthlyPayoutPreview(
 
   return {
     billingMonth,
-    paidTransactionsCount: paidTxRows.length,
+    paidTransactionsCount,
     anomalies,
     ledger,
   };
@@ -185,6 +215,10 @@ export async function POST(request: Request) {
   }
 
   const billingMonth = normalizeBillingMonth(body?.billingMonth);
+  const currentMonth = getCurrentBillingMonthJst();
+  if (billingMonth > currentMonth) {
+    return safeJsonError(400, "未来の請求月は確定できません");
+  }
 
   try {
     const { data: existing, error: existErr } = await ctx.supabase
@@ -324,6 +358,21 @@ export async function PATCH(request: Request) {
         ? { ...(snap.breakdown as Record<string, unknown>) }
         : {};
 
+    const playerRows = Array.isArray(breakdown.playerPayoutRows)
+      ? (breakdown.playerPayoutRows as Array<{ id?: string; payoutHold?: boolean }>)
+      : [];
+    const referrerRows = Array.isArray(breakdown.referrerPayoutRows)
+      ? (breakdown.referrerPayoutRows as Array<{ id?: string }>)
+      : [];
+
+    const validPlayerIds = new Set(
+      playerRows.map((r) => r.id).filter((x): x is string => typeof x === "string")
+    );
+    const validRecipientIds = new Set([
+      ...validPlayerIds,
+      ...referrerRows.map((r) => r.id).filter((x): x is string => typeof x === "string"),
+    ]);
+
     const paidIds = new Set<string>(
       Array.isArray(breakdown.paidRecipientIds)
         ? breakdown.paidRecipientIds.filter((x): x is string => typeof x === "string")
@@ -335,23 +384,39 @@ export async function PATCH(request: Request) {
         : []
     );
 
+    const unresolvedHoldIds = playerRows
+      .filter((r) => r.payoutHold === true && typeof r.id === "string" && !clearedHolds.has(r.id))
+      .map((r) => r.id as string);
+
     const updates: Record<string, unknown> = {};
 
     if (action === "mark_recipient_paid") {
-      if (!isUuid(body.recipientId)) {
-        return safeJsonError(400, "受取人IDが不正です");
+      if (!isUuid(body.recipientId) || !validRecipientIds.has(body.recipientId)) {
+        return safeJsonError(400, "スナップショット内に該当する受取人が見つかりません");
+      }
+      if (unresolvedHoldIds.includes(body.recipientId)) {
+        return safeJsonError(
+          409,
+          "異常視聴検知による保留が未解除のため振込済みにできません。先に保留解除を行ってください。"
+        );
       }
       paidIds.add(body.recipientId);
       breakdown.paidRecipientIds = Array.from(paidIds);
       updates.breakdown = breakdown;
     } else if (action === "clear_hold") {
-      if (!isUuid(body.playerId)) {
-        return safeJsonError(400, "プレイヤーIDが不正です");
+      if (!isUuid(body.playerId) || !validPlayerIds.has(body.playerId)) {
+        return safeJsonError(400, "スナップショット内に該当するプレイヤーが見つかりません");
       }
       clearedHolds.add(body.playerId);
       breakdown.clearedHoldPlayerIds = Array.from(clearedHolds);
       updates.breakdown = breakdown;
     } else if (action === "mark_month_paid") {
+      if (unresolvedHoldIds.length > 0) {
+        return safeJsonError(
+          409,
+          `未解除の異常保留プレイヤーが ${unresolvedHoldIds.length} 名残っているため月次振込完了にできません`
+        );
+      }
       updates.status = "paid";
       updates.paid_at = new Date().toISOString();
     }

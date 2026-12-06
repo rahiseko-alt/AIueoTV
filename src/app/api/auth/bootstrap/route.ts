@@ -365,6 +365,7 @@ export async function POST(request: Request) {
             .select("*", { count: "exact", head: true })
             .eq("referred_by_user_id", profile.id)
             .eq("subscription_status", "active")
+            .eq("billing_source", "stripe")
         : Promise.resolve({ count: null, error: null }),
     ]);
 

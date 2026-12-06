@@ -558,3 +558,34 @@ test("P1 stripeWebhook: verifies valid HMAC-SHA256 signature and rejects tampere
   assert.equal(replayed.valid, false);
   assert.equal(replayed.reason, "timestamp-outside-tolerance");
 });
+
+test("BS-07 evaluateWatchAccess: only Stripe-billed active accounts get paid payout watch weight", async () => {
+  const { evaluateWatchAccess } = await import("../src/lib/auth/watchAccess.ts");
+
+  const stripeActive = evaluateWatchAccess({
+    subscription_status: "active",
+    billing_source: "stripe",
+    free_access_type: "none",
+    free_access_expires_at: null,
+    count_free_watch_for_payout: false,
+  });
+  assert.deepEqual(stripeActive, { allowed: true, watchType: "paid", isCountedForPayout: true });
+
+  const manualTestActive = evaluateWatchAccess({
+    subscription_status: "active",
+    billing_source: "manual_test",
+    free_access_type: "none",
+    free_access_expires_at: null,
+    count_free_watch_for_payout: false,
+  });
+  assert.deepEqual(manualTestActive, { allowed: true, watchType: "free", isCountedForPayout: false });
+
+  const manualCompActive = evaluateWatchAccess({
+    subscription_status: "active",
+    billing_source: "manual_comp",
+    free_access_type: "none",
+    free_access_expires_at: null,
+    count_free_watch_for_payout: false,
+  });
+  assert.deepEqual(manualCompActive, { allowed: true, watchType: "free", isCountedForPayout: false });
+});

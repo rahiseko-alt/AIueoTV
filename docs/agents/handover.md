@@ -8,16 +8,23 @@
 
 ---
 
-## 2026-12-06 フェーズ3（P1 Stripe Checkout・Portal・Webhook連携）PR作成（`feat/p1-stripe-billing`）
+## 2026-12-06 フェーズ3（Stripe連携）＋20シナリオ二面ブラインドテスト検出P0/P1修正（PR #23）
 
 ### 決めたこと
-- PR #22（フェーズ2: P1報酬集計厳密化・異常視聴検知・月次締め確定）を `master` へマージ済み。続いてフェーズ3（Stripe実決済連携）を小分けPR化（詳細は [`server.ts`](../../src/lib/stripe/server.ts)・[`checkout/route.ts`](../../src/app/api/billing/checkout/route.ts)・[`portal/route.ts`](../../src/app/api/billing/portal/route.ts)・[`webhooks/stripe/route.ts`](../../src/app/api/webhooks/stripe/route.ts)・[`20261206_p1_stripe_billing.sql`](../../supabase/migrations/20261206_p1_stripe_billing.sql) を参照）。
-- **判断理由（Why）**: 外部SDKを増やさず公式 Stripe REST API＋Node `crypto.timingSafeEqual` の HMAC-SHA256 署名検証（±300秒リプレイ防止）で実装し、`provider_event_id` によるべき等処理で二重計上を防止。環境変数未設定時は 503 でフェイルクローズし、絶対にモック課金成功にしない設計とした。
-- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（20 APIルート静的検査＋15単体テスト）・`node scripts/live-api-audit.mjs`（16シナリオ）すべて通過。
+- PR #21（P0）・PR #22（P1報酬厳密化）を `master` へマージ後、フェーズ3（Stripe Checkout・Portal・Webhook）を PR #23（`feat/p1-stripe-billing`）で実装。
+- 致命的バッドシナリオ20件の二面ブラインドテスト（コードのみ監査 × ブラウザ操作のみ検証）を実施し、検出された **P0（BS-06）＋P1（BS-05/07/09/12/14/16/20）** をすべて PR #23 に追加修正した：
+  - **BS-06/BS-05**: `stripe_webhook_events` 全イベント冪等テーブル追加、`charge.refunded` での元請求月紐づけ＋全額返金自動解約、`admin/payouts` での `paid - refunded` 純額計算＆実決済0件時の架空売上フォールバック廃止。
+  - **BS-07**: [`watchAccess.ts`](../../src/lib/auth/watchAccess.ts) と紹介者系API（`partner/summary`・`account`・`bootstrap`）を `billing_source === 'stripe'` 限定に統一。
+  - **BS-09/BS-12**: 異常検知を DB 側全件集計 RPC `get_monthly_viewer_player_watch_summary` へ変更し、`PATCH /api/admin/payouts` に未解除 `payoutHold` の409拒否・未来月確定400拒否を追加。
+  - **BS-14/BS-16/BS-20**: 未エンコード動画の仮尺上限600秒クランプ、本番での Bunny 設定欠損・`/api/session` RPC欠損時503フェイルクローズ、[`PlatformContext.tsx`](../../src/context/PlatformContext.tsx) の本番モックフォールバック禁止。
+- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（20 APIルート静的検査＋16単体テスト）・`node scripts/live-api-audit.mjs`（16シナリオ＋返金自動解約/純額除外）すべて通過。
 
 ### 次にやること
-1. 致命的バッドシナリオ20件の二面ブラインドテスト（コードのみ／ブラウザ操作のみ）結果を確認し、検出された不備があれば修正する。
-2. フェーズ3 PR をレビュー・マージし、Supabase SQL Editor で3本のマイグレーション（`20261206_p0_security_hardening.sql` / `20261206_p1_payout_integrity.sql` / `20261206_p1_stripe_billing.sql`）を本番DBへ適用する。
+1. PR #23 をレビュー・マージする。
+2. Supabase SQL Editor で3本の冪等マイグレーションを順に適用する：
+   - [`20261206_p0_security_hardening.sql`](../../supabase/migrations/20261206_p0_security_hardening.sql)
+   - [`20261206_p1_payout_integrity.sql`](../../supabase/migrations/20261206_p1_payout_integrity.sql)
+   - [`20261206_p1_stripe_billing.sql`](../../supabase/migrations/20261206_p1_stripe_billing.sql)
 3. Vercel 本番環境変数へ Stripe 本番キー（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を設定し、Stripe Dashboard に Webhook URL（`https://aiueotv.vercel.app/api/webhooks/stripe`）を登録する。
 - 次回使うスキル: `dev-flow`
 
