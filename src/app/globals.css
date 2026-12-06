@@ -1368,6 +1368,8 @@ textarea {
 }
 
 .nf-google-btn {
+  text-align: center;
+  line-height: 1.35;
   display: inline-flex;
   align-items: center;
   justify-content: center;
