@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 import { mapProfileRowToUserAccount, ProfileRow } from "@/lib/supabase/mappers";
+import { computeTwoWeekExpiryIso } from "@/lib/rbac";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,9 +30,13 @@ export async function POST(request: Request) {
   }
 
   const authUser = userData.user;
-  let body: { referralCode?: string; displayName?: string } = {};
+  let body: { referralCode?: string; inviteMode?: "standard" | "free"; displayName?: string } = {};
   try {
-    body = (await request.json()) as { referralCode?: string; displayName?: string };
+    body = (await request.json()) as {
+      referralCode?: string;
+      inviteMode?: "standard" | "free";
+      displayName?: string;
+    };
   } catch {
     body = {};
   }
@@ -54,8 +59,11 @@ export async function POST(request: Request) {
     .maybeSingle();
 
   let profile = existingProfile as ProfileRow | null;
+  let isBrandNewProfile = false;
 
   if (!profile) {
+    isBrandNewProfile = true;
+    const defaultExpiry = computeTwoWeekExpiryIso();
     const { data: inserted, error: insertError } = await supabase
       .from("profiles")
       .upsert(
@@ -64,6 +72,9 @@ export async function POST(request: Request) {
           email: authUser.email || `${authUser.id}@users.aiueo.tv`,
           display_name: fallbackName,
           referral_code: generatedRefCode,
+          free_access_type: "two_weeks",
+          free_access_expires_at: defaultExpiry,
+          count_free_watch_for_payout: false,
         },
         { onConflict: "id" }
       )
@@ -71,9 +82,27 @@ export async function POST(request: Request) {
       .single();
 
     if (insertError) {
-      return NextResponse.json({ error: insertError.message }, { status: 500 });
+      // Fallback for databases where new free_access_* columns are not yet migrated
+      const { data: legacyInserted, error: legacyErr } = await supabase
+        .from("profiles")
+        .upsert(
+          {
+            id: authUser.id,
+            email: authUser.email || `${authUser.id}@users.aiueo.tv`,
+            display_name: fallbackName,
+            referral_code: generatedRefCode,
+          },
+          { onConflict: "id" }
+        )
+        .select("*")
+        .single();
+      if (legacyErr) {
+        return NextResponse.json({ error: legacyErr.message }, { status: 500 });
+      }
+      profile = legacyInserted as ProfileRow;
+    } else {
+      profile = inserted as ProfileRow;
     }
-    profile = inserted as ProfileRow;
   }
 
   const updates: Record<string, unknown> = {};
@@ -82,7 +111,7 @@ export async function POST(request: Request) {
     updates.display_name = body.displayName.trim();
   }
 
-  // Promote first ever registered user as operator admin + player + referrer + active
+  // Promote first ever registered user as operator admin + player + referrer + unlimited free access
   const { count: adminCount } = await supabase
     .from("profiles")
     .select("*", { count: "exact", head: true })
@@ -92,7 +121,9 @@ export async function POST(request: Request) {
     updates.is_admin = true;
     updates.is_player = true;
     updates.is_referrer = true;
-    updates.subscription_status = "active";
+    updates.free_access_type = "unlimited";
+    updates.free_access_expires_at = null;
+    updates.count_free_watch_for_payout = false;
   }
 
   // Lock immutable referred_by_user_id if provided in request or user_metadata and currently unset
@@ -102,15 +133,32 @@ export async function POST(request: Request) {
       : "";
   const incomingRef = body.referralCode?.trim() || metaRef;
 
-  if (incomingRef && !profile.referred_by_user_id) {
+  const metaInviteMode =
+    authUser.user_metadata?.invite_mode === "free" ? "free" : "standard";
+  const effectiveInviteMode =
+    body.inviteMode === "free" || metaInviteMode === "free" ? "free" : "standard";
+
+  if (incomingRef) {
     const { data: referrer } = await supabase
       .from("profiles")
-      .select("id")
+      .select("id, is_admin")
       .ilike("referral_code", incomingRef)
       .maybeSingle();
 
     if (referrer?.id && referrer.id !== profile.id) {
-      updates.referred_by_user_id = referrer.id;
+      if (!profile.referred_by_user_id) {
+        updates.referred_by_user_id = referrer.id;
+      }
+      // 運営専用「無料QR」のサーバー側検証: 紹介元が運営(is_admin)のときのみ無期限無料を自動付与
+      if (
+        effectiveInviteMode === "free" &&
+        referrer.is_admin === true &&
+        (isBrandNewProfile || profile.free_access_type !== "unlimited")
+      ) {
+        updates.free_access_type = "unlimited";
+        updates.free_access_expires_at = null;
+        updates.count_free_watch_for_payout = false;
+      }
     }
   }
 
@@ -124,9 +172,26 @@ export async function POST(request: Request) {
       .single();
 
     if (updateError) {
-      return NextResponse.json({ error: updateError.message }, { status: 500 });
+      // Retry without new free_access_* columns if DB migration hasn't run yet
+      const fallbackUpdates = { ...updates };
+      delete fallbackUpdates.free_access_type;
+      delete fallbackUpdates.free_access_expires_at;
+      delete fallbackUpdates.count_free_watch_for_payout;
+      if (Object.keys(fallbackUpdates).length > 1) {
+        const { data: legacyUpdated, error: legacyUpdateErr } = await supabase
+          .from("profiles")
+          .update(fallbackUpdates)
+          .eq("id", authUser.id)
+          .select("*")
+          .single();
+        if (legacyUpdateErr) {
+          return NextResponse.json({ error: legacyUpdateErr.message }, { status: 500 });
+        }
+        profile = legacyUpdated as ProfileRow;
+      }
+    } else {
+      profile = updated as ProfileRow;
     }
-    profile = updated as ProfileRow;
   }
 
   return NextResponse.json({

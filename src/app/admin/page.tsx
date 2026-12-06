@@ -11,10 +11,17 @@ import {
   Download,
   ExternalLink,
   ChevronRight,
+  QrCode,
+  AlertTriangle,
 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
 import { AdminUserDetailView } from "@/components/AdminUserDetailView";
+import {
+  FreeAccessType,
+  FREE_ACCESS_LABELS,
+  getFreeAccessRemainingDays,
+} from "@/lib/rbac";
 
 type CrmModule = "customers" | "permissions" | "payouts" | "ledger";
 
@@ -36,6 +43,8 @@ function OperatorCrmContent() {
     programs,
     toggleUserRole,
     setSubscriptionStatus,
+    setFreeAccess,
+    setCountFreeWatchForPayout,
   } = usePlatform();
 
   const [activeModule, setActiveModule] = useState<CrmModule>("customers");
@@ -164,6 +173,7 @@ function OperatorCrmContent() {
           (p) => p.playerId === pl.id || p.playerId === pl.playerProfileId || p.playerName === pl.name
         );
         const watchMins = plPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
+        const freeWatchMins = plPrograms.reduce((acc, p) => acc + (p.freeWatchMinutes || 0), 0);
         const shareRatio = watchMins / totalPlatformWatchMinutes;
         const watchPayout = Math.round(totalPlayerPool * shareRatio);
         const refRow = referrerPayoutRows.find((r) => r.id === pl.id);
@@ -173,6 +183,7 @@ function OperatorCrmContent() {
           name: pl.name,
           programCount: plPrograms.length,
           watchMinutes: watchMins,
+          freeWatchMinutes: freeWatchMins,
           sharePct: (shareRatio * 100).toFixed(1),
           watchPayout,
           selfRefPayout,
@@ -475,6 +486,25 @@ function OperatorCrmContent() {
             >
               2026年12月
             </span>
+            <Link
+              href="/partner"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "5px",
+                padding: "6px 11px",
+                borderRadius: "6px",
+                border: "1px solid #f59e0b",
+                backgroundColor: "#fffbeb",
+                color: "#92400e",
+                fontSize: "12px",
+                fontWeight: 800,
+                whiteSpace: "nowrap",
+              }}
+            >
+              <QrCode size={13} />
+              <span>通常/無料QR</span>
+            </Link>
             <button
               type="button"
               onClick={handleCsvExport}
@@ -706,7 +736,28 @@ function OperatorCrmContent() {
                             {c.crmCode}
                           </td>
                           <td style={{ ...tdStyle, fontWeight: 800, color: "#0f172a" }}>
-                            {c.name}
+                            <div style={{ display: "inline-flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                              <span>{c.name}</span>
+                              {c.sessionSummary?.suspiciousSharingFlag && (
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "3px",
+                                    padding: "1px 6px",
+                                    borderRadius: "999px",
+                                    backgroundColor: "#fef2f2",
+                                    border: "1px solid #fecaca",
+                                    color: "#b91c1c",
+                                    fontSize: "10.5px",
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  <AlertTriangle size={11} />
+                                  <span>使い回し疑い</span>
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
                             <button
@@ -838,9 +889,32 @@ function OperatorCrmContent() {
                                 fontWeight: 800,
                                 color: "#0f172a",
                                 overflowWrap: "anywhere",
+                                display: "flex",
+                                alignItems: "center",
+                                gap: "6px",
+                                flexWrap: "wrap",
                               }}
                             >
-                              {c.name}
+                              <span>{c.name}</span>
+                              {c.sessionSummary?.suspiciousSharingFlag && (
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "3px",
+                                    padding: "1px 6px",
+                                    borderRadius: "999px",
+                                    backgroundColor: "#fef2f2",
+                                    border: "1px solid #fecaca",
+                                    color: "#b91c1c",
+                                    fontSize: "10.5px",
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  <AlertTriangle size={10} />
+                                  <span>使い回し疑い</span>
+                                </span>
+                              )}
                             </div>
                             <div style={{ fontSize: "11px", color: "#64748b", fontFamily: "monospace", marginTop: "1px" }}>
                               {c.crmCode}
@@ -924,232 +998,422 @@ function OperatorCrmContent() {
               }}
             >
               <div className="crm-table-wrap crm-desktop-table">
-                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "700px" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "900px" }}>
                   <thead>
                     <tr>
                       <th style={thStyle}>ID</th>
                       <th style={thStyle}>アカウント名</th>
-                      <th style={thStyle}>メール</th>
-                      <th style={thStyle}>プレイヤー (/studio)</th>
-                      <th style={thStyle}>紹介者 (/partner)</th>
-                      <th style={thStyle}>運営 (/admin)</th>
+                      <th style={thStyle}>プレイヤー</th>
+                      <th style={thStyle}>紹介者</th>
+                      <th style={thStyle}>運営</th>
+                      <th style={thStyle}>支払無し（無料期間）</th>
+                      <th style={thStyle}>無料カウント</th>
                       <th style={thStyle}>詳細</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {accounts.map((acc) => (
-                      <tr
-                        key={acc.id}
-                        className="crm-row-clickable"
-                        onClick={() => openUserDetail(acc.id)}
-                        style={{
-                          backgroundColor: selectedUserId === acc.id ? "#eff6ff" : undefined,
-                        }}
-                      >
-                        <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
-                          {acc.crmCode}
-                        </td>
-                        <td style={{ ...tdStyle, fontWeight: 800, color: "#0f172a" }}>
-                          {acc.name}
-                        </td>
-                        <td style={{ ...tdStyle, color: "#64748b", fontSize: "12px" }}>{acc.email}</td>
-                        <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => toggleUserRole(acc.id, "isPlayer")}
-                            style={{
-                              padding: "4px 12px",
-                              borderRadius: "6px",
-                              border: "1px solid",
-                              borderColor: acc.isPlayer ? "#2563eb" : "#cbd5e1",
-                              backgroundColor: acc.isPlayer ? "#eff6ff" : "#ffffff",
-                              color: acc.isPlayer ? "#1d4ed8" : "#94a3b8",
-                              fontSize: "12px",
-                              fontWeight: 700,
-                              cursor: "pointer",
-                            }}
-                          >
-                            {acc.isPlayer ? "ON" : "OFF"}
-                          </button>
-                        </td>
-                        <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => toggleUserRole(acc.id, "isReferrer")}
-                            style={{
-                              padding: "4px 12px",
-                              borderRadius: "6px",
-                              border: "1px solid",
-                              borderColor: acc.isReferrer ? "#0f766e" : "#cbd5e1",
-                              backgroundColor: acc.isReferrer ? "#f0fdfa" : "#ffffff",
-                              color: acc.isReferrer ? "#0f766e" : "#94a3b8",
-                              fontSize: "12px",
-                              fontWeight: 700,
-                              cursor: "pointer",
-                            }}
-                          >
-                            {acc.isReferrer ? "ON" : "OFF"}
-                          </button>
-                        </td>
-                        <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
-                          <button
-                            type="button"
-                            onClick={() => toggleUserRole(acc.id, "isAdmin")}
-                            style={{
-                              padding: "4px 12px",
-                              borderRadius: "6px",
-                              border: "1px solid",
-                              borderColor: acc.isAdmin ? "#0f172a" : "#cbd5e1",
-                              backgroundColor: acc.isAdmin ? "#0f172a" : "#ffffff",
-                              color: acc.isAdmin ? "#ffffff" : "#94a3b8",
-                              fontSize: "12px",
-                              fontWeight: 700,
-                              cursor: "pointer",
-                            }}
-                          >
-                            {acc.isAdmin ? "ON" : "OFF"}
-                          </button>
-                        </td>
-                        <td style={tdStyle}>
-                          <span
-                            style={{
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: "2px",
-                              color: "#2563eb",
-                              fontSize: "12px",
-                              fontWeight: 700,
-                            }}
-                          >
-                            <span>詳細</span>
-                            <ChevronRight size={14} />
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {accounts.map((acc) => {
+                      const remDays = getFreeAccessRemainingDays(acc);
+                      return (
+                        <tr
+                          key={acc.id}
+                          className="crm-row-clickable"
+                          onClick={() => openUserDetail(acc.id)}
+                          style={{
+                            backgroundColor: selectedUserId === acc.id ? "#eff6ff" : undefined,
+                          }}
+                        >
+                          <td style={{ ...tdStyle, fontFamily: "monospace", color: "#64748b" }}>
+                            {acc.crmCode}
+                          </td>
+                          <td style={{ ...tdStyle, fontWeight: 800, color: "#0f172a" }}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                              <span>{acc.name}</span>
+                              {acc.sessionSummary?.suspiciousSharingFlag && (
+                                <span
+                                  style={{
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "3px",
+                                    padding: "1px 6px",
+                                    borderRadius: "999px",
+                                    backgroundColor: "#fef2f2",
+                                    border: "1px solid #fecaca",
+                                    color: "#b91c1c",
+                                    fontSize: "10.5px",
+                                    fontWeight: 800,
+                                  }}
+                                >
+                                  <AlertTriangle size={10} />
+                                  <span>使い回し疑い</span>
+                                </span>
+                              )}
+                            </div>
+                            <div style={{ fontSize: "11px", color: "#64748b", fontWeight: 500 }}>
+                              {acc.email}
+                            </div>
+                          </td>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => toggleUserRole(acc.id, "isPlayer")}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: "6px",
+                                border: "1px solid",
+                                borderColor: acc.isPlayer ? "#2563eb" : "#cbd5e1",
+                                backgroundColor: acc.isPlayer ? "#eff6ff" : "#ffffff",
+                                color: acc.isPlayer ? "#1d4ed8" : "#94a3b8",
+                                fontSize: "12px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {acc.isPlayer ? "ON" : "OFF"}
+                            </button>
+                          </td>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => toggleUserRole(acc.id, "isReferrer")}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: "6px",
+                                border: "1px solid",
+                                borderColor: acc.isReferrer ? "#0f766e" : "#cbd5e1",
+                                backgroundColor: acc.isReferrer ? "#f0fdfa" : "#ffffff",
+                                color: acc.isReferrer ? "#0f766e" : "#94a3b8",
+                                fontSize: "12px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {acc.isReferrer ? "ON" : "OFF"}
+                            </button>
+                          </td>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() => toggleUserRole(acc.id, "isAdmin")}
+                              style={{
+                                padding: "4px 10px",
+                                borderRadius: "6px",
+                                border: "1px solid",
+                                borderColor: acc.isAdmin ? "#0f172a" : "#cbd5e1",
+                                backgroundColor: acc.isAdmin ? "#0f172a" : "#ffffff",
+                                color: acc.isAdmin ? "#ffffff" : "#94a3b8",
+                                fontSize: "12px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {acc.isAdmin ? "ON" : "OFF"}
+                            </button>
+                          </td>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+                              <select
+                                aria-label={`${acc.name}の無料視聴期間`}
+                                value={acc.freeAccessType}
+                                onChange={(e) =>
+                                  setFreeAccess(acc.id, e.target.value as FreeAccessType)
+                                }
+                                style={{
+                                  padding: "4px 8px",
+                                  borderRadius: "6px",
+                                  border: "1px solid",
+                                  borderColor:
+                                    acc.freeAccessType === "unlimited"
+                                      ? "#d97706"
+                                      : acc.freeAccessType === "two_weeks"
+                                        ? "#2563eb"
+                                        : "#cbd5e1",
+                                  backgroundColor:
+                                    acc.freeAccessType === "unlimited"
+                                      ? "#fef3c7"
+                                      : acc.freeAccessType === "two_weeks"
+                                        ? "#eff6ff"
+                                        : "#ffffff",
+                                  color:
+                                    acc.freeAccessType === "unlimited"
+                                      ? "#92400e"
+                                      : acc.freeAccessType === "two_weeks"
+                                        ? "#1d4ed8"
+                                        : "#475569",
+                                  fontSize: "12px",
+                                  fontWeight: 700,
+                                  cursor: "pointer",
+                                }}
+                              >
+                                <option value="none">無し</option>
+                                <option value="two_weeks">2週間</option>
+                                <option value="unlimited">無期限</option>
+                              </select>
+                              {acc.freeAccessType === "two_weeks" && (
+                                <span style={{ fontSize: "11px", color: remDays > 0 ? "#2563eb" : "#dc2626", fontWeight: 700 }}>
+                                  {remDays > 0 ? `残${remDays}日` : "期限切"}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td style={tdStyle} onClick={(e) => e.stopPropagation()}>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCountFreeWatchForPayout(acc.id, !acc.countFreeWatchForPayout)
+                              }
+                              style={{
+                                padding: "4px 9px",
+                                borderRadius: "6px",
+                                border: "1px solid",
+                                borderColor: acc.countFreeWatchForPayout ? "#16a34a" : "#cbd5e1",
+                                backgroundColor: acc.countFreeWatchForPayout ? "#dcfce7" : "#ffffff",
+                                color: acc.countFreeWatchForPayout ? "#166534" : "#94a3b8",
+                                fontSize: "11.5px",
+                                fontWeight: 700,
+                                cursor: "pointer",
+                              }}
+                            >
+                              {acc.countFreeWatchForPayout ? "ON" : "OFF"}
+                            </button>
+                          </td>
+                          <td style={tdStyle}>
+                            <span
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "2px",
+                                color: "#2563eb",
+                                fontSize: "12px",
+                                fontWeight: 700,
+                              }}
+                            >
+                              <span>詳細</span>
+                              <ChevronRight size={14} />
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
 
               {/* Mobile Permissions Card List (<= 768px) */}
               <div className="crm-mobile-list">
-                {accounts.map((acc, idx) => (
-                  <div
-                    key={acc.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => openUserDetail(acc.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        openUserDetail(acc.id);
-                      }
-                    }}
-                    style={{
-                      padding: "13px 14px",
-                      borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
-                      backgroundColor: selectedUserId === acc.id ? "#eff6ff" : "#ffffff",
-                      cursor: "pointer",
-                    }}
-                  >
+                {accounts.map((acc, idx) => {
+                  const remDays = getFreeAccessRemainingDays(acc);
+                  return (
                     <div
+                      key={acc.id}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openUserDetail(acc.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openUserDetail(acc.id);
+                        }
+                      }}
                       style={{
-                        display: "flex",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: "8px",
-                        marginBottom: "10px",
+                        padding: "13px 14px",
+                        borderTop: idx === 0 ? "none" : "1px solid #f1f5f9",
+                        backgroundColor: selectedUserId === acc.id ? "#eff6ff" : "#ffffff",
+                        cursor: "pointer",
                       }}
                     >
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", overflowWrap: "anywhere" }}>
-                          {acc.name}
-                        </div>
-                        <div style={{ fontSize: "11.5px", color: "#64748b", overflowWrap: "anywhere" }}>
-                          {acc.email} ・ {acc.crmCode}
-                        </div>
-                      </div>
-                      <span
+                      <div
                         style={{
-                          display: "inline-flex",
+                          display: "flex",
                           alignItems: "center",
-                          gap: "2px",
-                          color: "#2563eb",
-                          fontSize: "12px",
-                          fontWeight: 700,
-                          flexShrink: 0,
+                          justifyContent: "space-between",
+                          gap: "8px",
+                          marginBottom: "10px",
                         }}
                       >
-                        <span>詳細</span>
-                        <ChevronRight size={14} />
-                      </span>
-                    </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: "14px", fontWeight: 800, color: "#0f172a", overflowWrap: "anywhere", display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                            <span>{acc.name}</span>
+                            {acc.sessionSummary?.suspiciousSharingFlag && (
+                              <span
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "3px",
+                                  padding: "1px 6px",
+                                  borderRadius: "999px",
+                                  backgroundColor: "#fef2f2",
+                                  border: "1px solid #fecaca",
+                                  color: "#b91c1c",
+                                  fontSize: "10px",
+                                  fontWeight: 800,
+                                }}
+                              >
+                                <AlertTriangle size={10} />
+                                <span>使い回し疑い</span>
+                              </span>
+                            )}
+                          </div>
+                          <div style={{ fontSize: "11.5px", color: "#64748b", overflowWrap: "anywhere" }}>
+                            {acc.email} ・ {acc.crmCode}
+                          </div>
+                        </div>
+                        <span
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "2px",
+                            color: "#2563eb",
+                            fontSize: "12px",
+                            fontWeight: 700,
+                            flexShrink: 0,
+                          }}
+                        >
+                          <span>詳細</span>
+                          <ChevronRight size={14} />
+                        </span>
+                      </div>
 
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
-                        gap: "6px",
-                      }}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleUserRole(acc.id, "isPlayer")}
+                      <div
                         style={{
-                          padding: "7px 4px",
-                          borderRadius: "6px",
-                          border: "1px solid",
-                          borderColor: acc.isPlayer ? "#2563eb" : "#cbd5e1",
-                          backgroundColor: acc.isPlayer ? "#eff6ff" : "#ffffff",
-                          color: acc.isPlayer ? "#1d4ed8" : "#94a3b8",
-                          fontSize: "11.5px",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
+                          display: "grid",
+                          gridTemplateColumns: "repeat(3, minmax(0, 1fr))",
+                          gap: "6px",
                         }}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        P: {acc.isPlayer ? "ON" : "OFF"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleUserRole(acc.id, "isReferrer")}
+                        <button
+                          type="button"
+                          onClick={() => toggleUserRole(acc.id, "isPlayer")}
+                          style={{
+                            padding: "7px 4px",
+                            borderRadius: "6px",
+                            border: "1px solid",
+                            borderColor: acc.isPlayer ? "#2563eb" : "#cbd5e1",
+                            backgroundColor: acc.isPlayer ? "#eff6ff" : "#ffffff",
+                            color: acc.isPlayer ? "#1d4ed8" : "#94a3b8",
+                            fontSize: "11.5px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          P: {acc.isPlayer ? "ON" : "OFF"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleUserRole(acc.id, "isReferrer")}
+                          style={{
+                            padding: "7px 4px",
+                            borderRadius: "6px",
+                            border: "1px solid",
+                            borderColor: acc.isReferrer ? "#0f766e" : "#cbd5e1",
+                            backgroundColor: acc.isReferrer ? "#f0fdfa" : "#ffffff",
+                            color: acc.isReferrer ? "#0f766e" : "#94a3b8",
+                            fontSize: "11.5px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          紹介: {acc.isReferrer ? "ON" : "OFF"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => toggleUserRole(acc.id, "isAdmin")}
+                          style={{
+                            padding: "7px 4px",
+                            borderRadius: "6px",
+                            border: "1px solid",
+                            borderColor: acc.isAdmin ? "#0f172a" : "#cbd5e1",
+                            backgroundColor: acc.isAdmin ? "#0f172a" : "#ffffff",
+                            color: acc.isAdmin ? "#ffffff" : "#94a3b8",
+                            fontSize: "11.5px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          運営: {acc.isAdmin ? "ON" : "OFF"}
+                        </button>
+                      </div>
+
+                      <div
                         style={{
-                          padding: "7px 4px",
-                          borderRadius: "6px",
-                          border: "1px solid",
-                          borderColor: acc.isReferrer ? "#0f766e" : "#cbd5e1",
-                          backgroundColor: acc.isReferrer ? "#f0fdfa" : "#ffffff",
-                          color: acc.isReferrer ? "#0f766e" : "#94a3b8",
-                          fontSize: "11.5px",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
+                          display: "grid",
+                          gridTemplateColumns: "1fr auto",
+                          gap: "6px",
+                          marginTop: "6px",
                         }}
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        紹介: {acc.isReferrer ? "ON" : "OFF"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => toggleUserRole(acc.id, "isAdmin")}
-                        style={{
-                          padding: "7px 4px",
-                          borderRadius: "6px",
-                          border: "1px solid",
-                          borderColor: acc.isAdmin ? "#0f172a" : "#cbd5e1",
-                          backgroundColor: acc.isAdmin ? "#0f172a" : "#ffffff",
-                          color: acc.isAdmin ? "#ffffff" : "#94a3b8",
-                          fontSize: "11.5px",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        運営: {acc.isAdmin ? "ON" : "OFF"}
-                      </button>
+                        <select
+                          aria-label={`${acc.name}の無料視聴期間`}
+                          value={acc.freeAccessType}
+                          onChange={(e) =>
+                            setFreeAccess(acc.id, e.target.value as FreeAccessType)
+                          }
+                          style={{
+                            padding: "7px 8px",
+                            borderRadius: "6px",
+                            border: "1px solid",
+                            borderColor:
+                              acc.freeAccessType === "unlimited"
+                                ? "#d97706"
+                                : acc.freeAccessType === "two_weeks"
+                                  ? "#2563eb"
+                                  : "#cbd5e1",
+                            backgroundColor:
+                              acc.freeAccessType === "unlimited"
+                                ? "#fef3c7"
+                                : acc.freeAccessType === "two_weeks"
+                                  ? "#eff6ff"
+                                  : "#ffffff",
+                            color:
+                              acc.freeAccessType === "unlimited"
+                                ? "#92400e"
+                                : acc.freeAccessType === "two_weeks"
+                                  ? "#1d4ed8"
+                                  : "#475569",
+                            fontSize: "11.5px",
+                            fontWeight: 800,
+                          }}
+                        >
+                          <option value="none">無料枠: {FREE_ACCESS_LABELS.none}</option>
+                          <option value="two_weeks">
+                            無料枠: {FREE_ACCESS_LABELS.two_weeks}
+                            {acc.freeAccessType === "two_weeks"
+                              ? remDays > 0
+                                ? ` (残${remDays}日)`
+                                : " (期限切)"
+                              : ""}
+                          </option>
+                          <option value="unlimited">無料枠: {FREE_ACCESS_LABELS.unlimited}</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCountFreeWatchForPayout(acc.id, !acc.countFreeWatchForPayout)
+                          }
+                          style={{
+                            padding: "7px 8px",
+                            borderRadius: "6px",
+                            border: "1px solid",
+                            borderColor: acc.countFreeWatchForPayout ? "#16a34a" : "#cbd5e1",
+                            backgroundColor: acc.countFreeWatchForPayout ? "#dcfce7" : "#ffffff",
+                            color: acc.countFreeWatchForPayout ? "#166534" : "#64748b",
+                            fontSize: "11px",
+                            fontWeight: 800,
+                            cursor: "pointer",
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          無料算入: {acc.countFreeWatchForPayout ? "ON" : "OFF"}
+                        </button>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </section>
           )}
@@ -1174,15 +1438,16 @@ function OperatorCrmContent() {
                     color: "#0f172a",
                   }}
                 >
-                  プレイヤー分配（60%枠：¥{totalPlayerPool.toLocaleString()}）
+                  プレイヤー分配（60%枠：¥{totalPlayerPool.toLocaleString()} ※有効視聴時間のみで按分）
                 </div>
                 <div className="crm-table-wrap crm-desktop-table">
-                  <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "600px" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "680px" }}>
                     <thead>
                       <tr>
                         <th style={thStyle}>プレイヤー</th>
                         <th style={thStyle}>番組数</th>
-                        <th style={thStyle}>視聴時間</th>
+                        <th style={thStyle}>有効視聴</th>
+                        <th style={thStyle}>無料視聴(非計上)</th>
                         <th style={thStyle}>シェア</th>
                         <th style={thStyle}>60%分配</th>
                         <th style={thStyle}>紹介20%</th>
@@ -1200,7 +1465,12 @@ function OperatorCrmContent() {
                             {pl.name}
                           </td>
                           <td style={tdStyle}>{pl.programCount}本</td>
-                          <td style={tdStyle}>{pl.watchMinutes.toLocaleString()}分</td>
+                          <td style={{ ...tdStyle, fontWeight: 700, color: "#0f172a" }}>
+                            {pl.watchMinutes.toLocaleString()}分
+                          </td>
+                          <td style={{ ...tdStyle, color: "#64748b" }}>
+                            {pl.freeWatchMinutes.toLocaleString()}分
+                          </td>
                           <td style={{ ...tdStyle, fontWeight: 700, color: "#1d4ed8" }}>
                             {pl.sharePct}%
                           </td>
@@ -1244,7 +1514,7 @@ function OperatorCrmContent() {
                         </span>
                       </div>
                       <div style={{ fontSize: "12px", color: "#64748b", marginTop: "5px" }}>
-                        {pl.programCount}本 ・ 視聴 {pl.watchMinutes.toLocaleString()}分 ({pl.sharePct}%) ・ 60% ¥{pl.watchPayout.toLocaleString()}
+                        {pl.programCount}本 ・ 有効 {pl.watchMinutes.toLocaleString()}分 ({pl.sharePct}%) ・ 無料 {pl.freeWatchMinutes.toLocaleString()}分 ・ 60% ¥{pl.watchPayout.toLocaleString()}
                         {pl.selfRefPayout > 0 && ` / 紹介 ¥${pl.selfRefPayout.toLocaleString()}`}
                       </div>
                     </div>

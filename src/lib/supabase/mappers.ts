@@ -1,4 +1,10 @@
-import type { SubscriptionStatus, UserAccount } from "@/lib/rbac";
+import type {
+  FreeAccessType,
+  SubscriptionStatus,
+  UserAccount,
+  UserDeviceRecord,
+  UserSessionSummary,
+} from "@/lib/rbac";
 import type { ProgramItem } from "@/data/platformData";
 
 export interface ProfileRow {
@@ -11,6 +17,9 @@ export interface ProfileRow {
   referral_code: string | null;
   referred_by_user_id: string | null;
   subscription_status: string;
+  free_access_type?: string | null;
+  free_access_expires_at?: string | null;
+  count_free_watch_for_payout?: boolean | null;
   bank_status: string;
   joined_at: string;
 }
@@ -42,7 +51,8 @@ export function getCurrentBillingMonthJst(): string {
 export function mapProgramRowToProgramItem(
   row: ProgramRow,
   playerName: string,
-  totalWatchMinutes = 0
+  totalWatchMinutes = 0,
+  freeWatchMinutes = 0
 ): ProgramItem {
   const sec = Math.max(1, Math.round(row.duration_seconds || 60));
   const mins = Math.floor(sec / 60);
@@ -64,6 +74,7 @@ export function mapProgramRowToProgramItem(
     previewHook: playerName,
     completionRate: 95,
     totalWatchMinutes,
+    freeWatchMinutes,
     thumbnailUrl: thumb,
     posterUrl: thumb,
     heroBannerUrl: thumb,
@@ -98,7 +109,19 @@ export function appStatusToDb(
   return "none";
 }
 
-export function mapProfileRowToUserAccount(row: ProfileRow): UserAccount {
+export function dbFreeAccessToApp(value: string | null | undefined): FreeAccessType {
+  if (value === "unlimited") return "unlimited";
+  if (value === "two_weeks") return "two_weeks";
+  return "none";
+}
+
+export function mapProfileRowToUserAccount(
+  row: ProfileRow,
+  extras?: {
+    registeredDevices?: UserDeviceRecord[];
+    sessionSummary?: UserSessionSummary;
+  }
+): UserAccount {
   return {
     id: row.id,
     crmCode: `USR-${row.id.slice(0, 6).toUpperCase()}`,
@@ -110,8 +133,13 @@ export function mapProfileRowToUserAccount(row: ProfileRow): UserAccount {
     referralCode: row.referral_code ?? undefined,
     referredByUserId: row.referred_by_user_id ?? null,
     subscriptionStatus: dbStatusToApp(row.subscription_status),
+    freeAccessType: dbFreeAccessToApp(row.free_access_type),
+    freeAccessExpiresAt: row.free_access_expires_at ?? null,
+    countFreeWatchForPayout: Boolean(row.count_free_watch_for_payout),
     monthlyWatchMinutes: 0,
     joinedDate: String(row.joined_at || new Date().toISOString()).slice(0, 10),
     bankStatus: row.bank_status === "registered" ? "登録済" : "未登録",
+    ...(extras?.registeredDevices ? { registeredDevices: extras.registeredDevices } : {}),
+    ...(extras?.sessionSummary ? { sessionSummary: extras.sessionSummary } : {}),
   };
 }

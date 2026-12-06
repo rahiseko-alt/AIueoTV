@@ -2,17 +2,20 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
-import { Copy, Check, ArrowLeft } from "lucide-react";
+import { Copy, Check, ArrowLeft, Sparkles, ShieldCheck } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
 
 function PartnerPortalContent() {
   const { accounts, currentUser } = usePlatform();
   const [copied, setCopied] = useState(false);
+  const [qrMode, setQrMode] = useState<"standard" | "free">("standard");
 
-  // If operator admin previews /partner, show default referrer account
+  const isAdminUser = Boolean(currentUser?.isAdmin);
+
+  // Use current user directly if referrer or admin (admin needs own code for free QR verification)
   const activeReferrer =
-    currentUser?.isReferrer
+    currentUser && (currentUser.isReferrer || currentUser.isAdmin)
       ? currentUser
       : accounts.find((a) => a.isReferrer) || accounts[0];
 
@@ -20,14 +23,18 @@ function PartnerPortalContent() {
     return null;
   }
 
-  // Live sync with CRM: ONLY active ("living") referred members
+  // Live sync with CRM: ONLY active ("living") paid referred members count for ¥200/mo reward
   const activeInvitees = accounts.filter(
     (a) => a.referredByUserId === activeReferrer.id && a.subscriptionStatus === "継続中"
   );
   const monthlyScheduledRevenue = activeInvitees.length * 200;
 
   const refCode = activeReferrer.referralCode || `ref-${activeReferrer.crmCode.toLowerCase()}`;
-  const inviteUrl = `https://aiueotv.vercel.app/?ref=${refCode}`;
+  const effectiveQrMode = isAdminUser ? qrMode : "standard";
+  const inviteUrl =
+    effectiveQrMode === "free"
+      ? `https://aiueotv.vercel.app/?ref=${encodeURIComponent(refCode)}&invite=free`
+      : `https://aiueotv.vercel.app/?ref=${encodeURIComponent(refCode)}`;
 
   const handleCopy = () => {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
@@ -121,13 +128,14 @@ function PartnerPortalContent() {
           gap: "22px",
         }}
       >
-        {/* 1. 招待QR */}
+        {/* 1. 招待QR（運営のみ 通常QR / 無料QR の2種類発行） */}
         <section
           style={{
-            border: "1px solid #e5e7eb",
+            border:
+              effectiveQrMode === "free" ? "2px solid #eab308" : "1px solid #e5e7eb",
             borderRadius: "12px",
             padding: "22px 18px",
-            backgroundColor: "#ffffff",
+            backgroundColor: effectiveQrMode === "free" ? "#fffbeb" : "#ffffff",
             textAlign: "center",
           }}
         >
@@ -136,11 +144,91 @@ function PartnerPortalContent() {
               fontSize: "15px",
               fontWeight: 800,
               color: "#111827",
-              marginBottom: "16px",
+              marginBottom: isAdminUser ? "12px" : "16px",
             }}
           >
-            招待QR
+            {effectiveQrMode === "free" ? "運営専用：無料招待QR" : "招待QR"}
           </h2>
+
+          {isAdminUser && (
+            <div
+              style={{
+                maxWidth: "380px",
+                margin: "0 auto 14px",
+                display: "grid",
+                gridTemplateColumns: "1fr 1fr",
+                gap: "6px",
+                padding: "4px",
+                borderRadius: "9px",
+                backgroundColor: "#f3f4f6",
+                border: "1px solid #e5e7eb",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setQrMode("standard");
+                  setCopied(false);
+                }}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "6px",
+                  border: "none",
+                  backgroundColor: effectiveQrMode === "standard" ? "#111827" : "transparent",
+                  color: effectiveQrMode === "standard" ? "#ffffff" : "#4b5563",
+                  fontSize: "12.5px",
+                  fontWeight: 800,
+                  cursor: "pointer",
+                }}
+              >
+                通常QR（2週間無料）
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setQrMode("free");
+                  setCopied(false);
+                }}
+                style={{
+                  padding: "8px 10px",
+                  borderRadius: "6px",
+                  border: "none",
+                  backgroundColor: effectiveQrMode === "free" ? "#eab308" : "transparent",
+                  color: effectiveQrMode === "free" ? "#111827" : "#4b5563",
+                  fontSize: "12.5px",
+                  fontWeight: 800,
+                  cursor: "pointer",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "4px",
+                }}
+              >
+                <Sparkles size={13} />
+                <span>無料QR（無期限）</span>
+              </button>
+            </div>
+          )}
+
+          <p
+            style={{
+              fontSize: "12.5px",
+              color: effectiveQrMode === "free" ? "#92400e" : "#6b7280",
+              margin: "0 auto 16px",
+              maxWidth: "460px",
+              lineHeight: 1.55,
+              fontWeight: effectiveQrMode === "free" ? 700 : 500,
+            }}
+          >
+            {effectiveQrMode === "free" ? (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                <ShieldCheck size={14} />
+                運営限定：このQRから登録すると「支払無し・無期限無料（原則プレイヤー非カウント）」が自動付与されます。
+              </span>
+            ) : (
+              "このQRから登録すると自動で2週間無料視聴が付与されます。有料プラン（月額¥1,000）継続で毎月¥200の紹介報酬が発生します。"
+            )}
+          </p>
 
           <div
             style={{
@@ -160,7 +248,7 @@ function PartnerPortalContent() {
               src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
                 inviteUrl
               )}`}
-              alt="招待QRコード"
+              alt={effectiveQrMode === "free" ? "運営専用 無料招待QRコード" : "通常招待QRコード"}
               width={156}
               height={156}
               style={{ display: "block" }}
@@ -169,12 +257,12 @@ function PartnerPortalContent() {
 
           <div
             style={{
-              maxWidth: "420px",
+              maxWidth: "440px",
               margin: "0 auto",
               display: "flex",
               alignItems: "center",
               gap: "8px",
-              backgroundColor: "#f9fafb",
+              backgroundColor: "#ffffff",
               border: "1px solid #e5e7eb",
               borderRadius: "8px",
               padding: "8px 12px",
@@ -204,7 +292,7 @@ function PartnerPortalContent() {
                 padding: "6px 12px",
                 borderRadius: "6px",
                 border: "none",
-                backgroundColor: "#111827",
+                backgroundColor: effectiveQrMode === "free" ? "#b45309" : "#111827",
                 color: "#ffffff",
                 fontSize: "12px",
                 fontWeight: 700,

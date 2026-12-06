@@ -2,6 +2,35 @@ export type RequiredRole = "viewer" | "player" | "referrer" | "admin";
 
 export type SubscriptionStatus = "継続中" | "解約済" | "未契約";
 
+export type FreeAccessType = "none" | "two_weeks" | "unlimited";
+
+export const FREE_ACCESS_LABELS: Record<FreeAccessType, string> = {
+  none: "無し",
+  two_weeks: "2週間",
+  unlimited: "無期限",
+};
+
+export const MAX_DEVICES_PER_ACCOUNT = 2;
+
+export const TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1000;
+
+export interface UserDeviceRecord {
+  deviceId: string;
+  deviceLabel: string;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  ipHash?: string | null;
+}
+
+export interface UserSessionSummary {
+  activeSessionId?: string | null;
+  activeDeviceId?: string | null;
+  activeDeviceLabel?: string | null;
+  lastHeartbeatAt?: string | null;
+  switchCount24h: number;
+  suspiciousSharingFlag: boolean;
+}
+
 export interface UserAccount {
   id: string;
   crmCode: string;
@@ -16,11 +45,111 @@ export interface UserAccount {
   // Referral tracking (immutable once assigned at signup)
   referralCode?: string;
   referredByUserId: string | null;
-  // Billing & CRM fields
+  // Billing & Free Access (支払無し権限: 無し / 2週間 / 無期限)
   subscriptionStatus: SubscriptionStatus;
+  freeAccessType: FreeAccessType;
+  freeAccessExpiresAt: string | null;
+  /** 原則 false（非カウント）。true にすると無料視聴分もプレイヤー報酬の有効視聴時間に算入 */
+  countFreeWatchForPayout: boolean;
   monthlyWatchMinutes: number;
   joinedDate: string;
   bankStatus: "登録済" | "未登録";
+  // Anti-sharing & device registry (最大2台 + 同時接続監視)
+  registeredDevices?: UserDeviceRecord[];
+  sessionSummary?: UserSessionSummary;
+}
+
+export function computeTwoWeekExpiryIso(from: Date = new Date()): string {
+  return new Date(from.getTime() + TWO_WEEKS_MS).toISOString();
+}
+
+export function isFreeAccessActive(user: UserAccount | null, nowMs: number = Date.now()): boolean {
+  if (!user) return false;
+  if (user.freeAccessType === "unlimited") return true;
+  if (user.freeAccessType === "two_weeks") {
+    if (!user.freeAccessExpiresAt) return false;
+    const exp = Date.parse(user.freeAccessExpiresAt);
+    return Number.isFinite(exp) && exp > nowMs;
+  }
+  return false;
+}
+
+export function getFreeAccessRemainingDays(user: UserAccount | null, nowMs: number = Date.now()): number {
+  if (!user || user.freeAccessType !== "two_weeks" || !user.freeAccessExpiresAt) return 0;
+  const exp = Date.parse(user.freeAccessExpiresAt);
+  if (!Number.isFinite(exp) || exp <= nowMs) return 0;
+  return Math.max(1, Math.ceil((exp - nowMs) / (24 * 60 * 60 * 1000)));
+}
+
+export function getWatchBillingMode(
+  user: UserAccount | null,
+  nowMs: number = Date.now()
+): "paid" | "free" | "locked" {
+  if (!user) return "locked";
+  if (user.subscriptionStatus === "継続中") return "paid";
+  if (isFreeAccessActive(user, nowMs)) return "free";
+  return "locked";
+}
+
+export function hasWatchAccess(user: UserAccount | null, nowMs: number = Date.now()): boolean {
+  return getWatchBillingMode(user, nowMs) !== "locked";
+}
+
+export function isWatchCountedForPayout(
+  user: UserAccount | null,
+  nowMs: number = Date.now()
+): boolean {
+  const mode = getWatchBillingMode(user, nowMs);
+  if (mode === "paid") return true;
+  if (mode === "free") return Boolean(user?.countFreeWatchForPayout);
+  return false;
+}
+
+export function getAccountAccessSummary(
+  user: UserAccount,
+  nowMs: number = Date.now()
+): { label: string; shortLabel: string; tone: "paid" | "free" | "expired" | "none" } {
+  if (user.subscriptionStatus === "継続中") {
+    return {
+      label: "見放題プラン利用中（月額 ¥1,000）",
+      shortLabel: "見放題（有料）",
+      tone: "paid",
+    };
+  }
+  if (user.freeAccessType === "unlimited") {
+    return {
+      label: "無料視聴権限（無期限・支払不要）",
+      shortLabel: "無料（無期限）",
+      tone: "free",
+    };
+  }
+  if (user.freeAccessType === "two_weeks") {
+    const remaining = getFreeAccessRemainingDays(user, nowMs);
+    if (remaining > 0) {
+      return {
+        label: `2週間無料視聴中（残り ${remaining}日）`,
+        shortLabel: `無料（残${remaining}日）`,
+        tone: "free",
+      };
+    }
+    return {
+      label: "2週間無料期間が終了しました",
+      shortLabel: "無料期限切れ",
+      tone: "expired",
+    };
+  }
+  if (user.subscriptionStatus === "解約済") {
+    return {
+      label: "プラン解約済（視聴ロック中）",
+      shortLabel: "解約済",
+      tone: "expired",
+    };
+  }
+  return {
+    label: "無料アカウント（視聴権限なし）",
+    shortLabel: "未契約",
+    tone: "none",
+  };
 }
 
 export function hasRole(user: UserAccount | null, role: RequiredRole): boolean {
@@ -41,6 +170,9 @@ export function getRoleBadges(user: UserAccount): string[] {
   return badges;
 }
 
+const DEMO_11_DAYS_LATER = new Date(Date.now() + 11 * 24 * 60 * 60 * 1000).toISOString();
+const DEMO_EXPIRED_2_DAYS_AGO = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
+
 export const INITIAL_ACCOUNTS: UserAccount[] = [
   // Operator Admin (CRM)
   {
@@ -49,13 +181,32 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     name: "運営管理者",
     email: "admin@aiueo.tv",
     isPlayer: false,
-    isReferrer: false,
+    isReferrer: true,
     isAdmin: true,
+    referralCode: "admin-aiueo",
     referredByUserId: null,
     subscriptionStatus: "未契約",
+    freeAccessType: "unlimited",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 0,
     joinedDate: "2026-08-01",
     bankStatus: "登録済",
+    registeredDevices: [
+      {
+        deviceId: "dev-admin-mac",
+        deviceLabel: "macOS / Chrome",
+        firstSeenAt: "2026-11-01T10:00:00.000Z",
+        lastSeenAt: "2026-12-05T08:00:00.000Z",
+      },
+    ],
+    sessionSummary: {
+      activeDeviceId: "dev-admin-mac",
+      activeDeviceLabel: "macOS / Chrome",
+      lastHeartbeatAt: "2026-12-05T08:00:00.000Z",
+      switchCount24h: 0,
+      suspiciousSharingFlag: false,
+    },
   },
   // Players (pl-01 ~ pl-05; pl-03 also holds Referrer role)
   {
@@ -69,6 +220,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     playerProfileId: "pl-01",
     referredByUserId: null,
     subscriptionStatus: "未契約",
+    freeAccessType: "unlimited",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 0,
     joinedDate: "2026-08-10",
     bankStatus: "登録済",
@@ -84,6 +238,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     playerProfileId: "pl-02",
     referredByUserId: null,
     subscriptionStatus: "未契約",
+    freeAccessType: "unlimited",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 0,
     joinedDate: "2026-08-12",
     bankStatus: "登録済",
@@ -100,6 +257,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     referralCode: "ref-ironspark",
     referredByUserId: null,
     subscriptionStatus: "未契約",
+    freeAccessType: "unlimited",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 0,
     joinedDate: "2026-08-15",
     bankStatus: "登録済",
@@ -115,6 +275,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     playerProfileId: "pl-04",
     referredByUserId: null,
     subscriptionStatus: "未契約",
+    freeAccessType: "unlimited",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 0,
     joinedDate: "2026-09-01",
     bankStatus: "登録済",
@@ -130,6 +293,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     playerProfileId: "pl-05",
     referredByUserId: null,
     subscriptionStatus: "未契約",
+    freeAccessType: "unlimited",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 0,
     joinedDate: "2026-09-05",
     bankStatus: "登録済",
@@ -146,7 +312,10 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     referralCode: "intro-suzuki",
     referredByUserId: null,
     subscriptionStatus: "未契約",
-    monthlyWatchMinutes: 0,
+    freeAccessType: "two_weeks",
+    freeAccessExpiresAt: DEMO_11_DAYS_LATER,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 25,
     joinedDate: "2026-08-20",
     bankStatus: "登録済",
   },
@@ -161,6 +330,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     referralCode: "intro-tanaka",
     referredByUserId: null,
     subscriptionStatus: "未契約",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 0,
     joinedDate: "2026-09-10",
     bankStatus: "登録済",
@@ -176,9 +348,27 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     isAdmin: false,
     referredByUserId: "usr-ref-01",
     subscriptionStatus: "継続中",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 142,
     joinedDate: "2026-09-02",
     bankStatus: "未登録",
+    registeredDevices: [
+      {
+        deviceId: "dev-cus01-iphone",
+        deviceLabel: "iPhone / Safari",
+        firstSeenAt: "2026-10-01T12:00:00.000Z",
+        lastSeenAt: "2026-12-04T22:15:00.000Z",
+      },
+    ],
+    sessionSummary: {
+      activeDeviceId: "dev-cus01-iphone",
+      activeDeviceLabel: "iPhone / Safari",
+      lastHeartbeatAt: "2026-12-04T22:15:00.000Z",
+      switchCount24h: 1,
+      suspiciousSharingFlag: false,
+    },
   },
   {
     id: "usr-cus-02",
@@ -190,9 +380,33 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     isAdmin: false,
     referredByUserId: "usr-pl-03",
     subscriptionStatus: "継続中",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 98,
     joinedDate: "2026-10-10",
     bankStatus: "未登録",
+    registeredDevices: [
+      {
+        deviceId: "dev-cus02-ios",
+        deviceLabel: "iPhone / Safari",
+        firstSeenAt: "2026-10-10T10:00:00.000Z",
+        lastSeenAt: "2026-12-05T04:10:00.000Z",
+      },
+      {
+        deviceId: "dev-cus02-win",
+        deviceLabel: "Windows / Chrome",
+        firstSeenAt: "2026-11-28T18:30:00.000Z",
+        lastSeenAt: "2026-12-05T06:45:00.000Z",
+      },
+    ],
+    sessionSummary: {
+      activeDeviceId: "dev-cus02-win",
+      activeDeviceLabel: "Windows / Chrome",
+      lastHeartbeatAt: "2026-12-05T06:45:00.000Z",
+      switchCount24h: 5,
+      suspiciousSharingFlag: true,
+    },
   },
   {
     id: "usr-cus-03",
@@ -204,6 +418,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     isAdmin: false,
     referredByUserId: null,
     subscriptionStatus: "継続中",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 215,
     joinedDate: "2026-10-19",
     bankStatus: "未登録",
@@ -218,6 +435,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     isAdmin: false,
     referredByUserId: "usr-ref-01",
     subscriptionStatus: "継続中",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 64,
     joinedDate: "2026-11-18",
     bankStatus: "未登録",
@@ -232,6 +452,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     isAdmin: false,
     referredByUserId: "usr-ref-02",
     subscriptionStatus: "継続中",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 110,
     joinedDate: "2026-11-24",
     bankStatus: "未登録",
@@ -246,6 +469,9 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
     isAdmin: false,
     referredByUserId: null,
     subscriptionStatus: "継続中",
+    freeAccessType: "none",
+    freeAccessExpiresAt: null,
+    countFreeWatchForPayout: false,
     monthlyWatchMinutes: 85,
     joinedDate: "2026-11-29",
     bankStatus: "未登録",
@@ -253,15 +479,18 @@ export const INITIAL_ACCOUNTS: UserAccount[] = [
   {
     id: "usr-cus-07",
     crmCode: "CUS-1007",
-    name: "小林 直樹",
-    email: "n.kobayashi@example.jp",
+    name: "小林 蓮",
+    email: "ren.k@example.jp",
     isPlayer: false,
     isReferrer: false,
     isAdmin: false,
     referredByUserId: "usr-ref-01",
     subscriptionStatus: "解約済",
-    monthlyWatchMinutes: 12,
-    joinedDate: "2026-08-14",
+    freeAccessType: "two_weeks",
+    freeAccessExpiresAt: DEMO_EXPIRED_2_DAYS_AGO,
+    countFreeWatchForPayout: false,
+    monthlyWatchMinutes: 0,
+    joinedDate: "2026-09-12",
     bankStatus: "未登録",
   },
 ];
