@@ -242,7 +242,8 @@ export async function POST(request: Request) {
     }
   }
 
-  // Dedicated admin-issued free invite token: verified & atomically consumed via RPC
+  // Dedicated admin-issued free invite token: verified, consumed, and privilege granted
+  // atomically inside a SINGLE PostgreSQL transaction via consume_free_invite_token().
   // (Normal referral codes can NEVER escalate to unlimited free access.)
   if (freeInviteTokenHash && canApplyInitialReferral) {
     const { data: consumeRes, error: consumeErr } = await supabase.rpc(
@@ -259,17 +260,36 @@ export async function POST(request: Request) {
       typeof consumeRes === "object" &&
       (consumeRes as { ok?: boolean }).ok === true
     ) {
-      updates.free_access_type = "unlimited";
-      updates.free_access_expires_at = null;
-      updates.count_free_watch_for_payout = false;
+      const rpcObj = consumeRes as {
+        ok?: boolean;
+        createdByUserId?: string;
+        privilegeGranted?: boolean;
+      };
+      if (rpcObj.privilegeGranted === true) {
+        // Privilege was already atomically committed on profiles inside the RPC transaction.
+        profile = {
+          ...profile,
+          free_access_type: "unlimited",
+          free_access_expires_at: null,
+          count_free_watch_for_payout: false,
+          referred_by_user_id:
+            profile.referred_by_user_id ||
+            (typeof rpcObj.createdByUserId === "string" && rpcObj.createdByUserId !== profile.id
+              ? rpcObj.createdByUserId
+              : null),
+        };
+      } else {
+        updates.free_access_type = "unlimited";
+        updates.free_access_expires_at = null;
+        updates.count_free_watch_for_payout = false;
 
-      const tokenCreatorId = (consumeRes as { createdByUserId?: string }).createdByUserId;
-      if (
-        !updates.referred_by_user_id &&
-        typeof tokenCreatorId === "string" &&
-        tokenCreatorId !== profile.id
-      ) {
-        updates.referred_by_user_id = tokenCreatorId;
+        if (
+          !updates.referred_by_user_id &&
+          typeof rpcObj.createdByUserId === "string" &&
+          rpcObj.createdByUserId !== profile.id
+        ) {
+          updates.referred_by_user_id = rpcObj.createdByUserId;
+        }
       }
     }
   }

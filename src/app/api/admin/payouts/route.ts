@@ -23,6 +23,7 @@ import {
 import {
   fetchAllProfilesPaginated,
   fetchMonthlyNetPaymentsByUser,
+  fetchMonthlyViewerPlayerWatchSummaryPaginated,
   fetchMonthlyWatchSummaryWithFallback,
 } from "@/lib/supabase/pagination";
 
@@ -40,14 +41,12 @@ async function computeAuthoritativeMonthlyPayoutPreview(
   supabase: SupabaseClient,
   billingMonth: string
 ) {
-  const [profileRows, watchSummary, netPayments, anomalyRpcRes, pendingAdjRes] =
+  const [profileRows, watchSummary, netPayments, viewerPlayerRows, pendingAdjRes] =
     await Promise.all([
       fetchAllProfilesPaginated<ProfileRow>(supabase),
       fetchMonthlyWatchSummaryWithFallback(supabase, billingMonth),
       fetchMonthlyNetPaymentsByUser(supabase, billingMonth),
-      supabase.rpc("get_monthly_viewer_player_watch_summary", {
-        p_billing_month: billingMonth,
-      }),
+      fetchMonthlyViewerPlayerWatchSummaryPaginated(supabase, billingMonth),
       supabase
         .from("payout_adjustments")
         .select("*")
@@ -107,37 +106,14 @@ async function computeAuthoritativeMonthlyPayoutPreview(
     };
   }
 
-  // Watch anomaly detection using full-table DB-side grouped RPC (eliminates 1,000-row truncation)
-  // Fail-closed: if both RPC and fallback query fail, abort payout calculation/close.
-  let anomalyInputs: WatchLogAnomalyInput[] = [];
-  if (!anomalyRpcRes.error && Array.isArray(anomalyRpcRes.data)) {
-    anomalyInputs = (
-      anomalyRpcRes.data as Array<{
-        viewer_id: string;
-        player_id: string;
-        valid_seconds: number;
-      }>
-    ).map((r) => ({
-      viewer_id: String(r.viewer_id),
-      player_id: String(r.player_id),
-      program_id: "",
-      watched_seconds: Number(r.valid_seconds || 0),
-      is_counted_for_payout: true,
-    }));
-  } else {
-    const rawFallback = await supabase
-      .from("watch_logs")
-      .select("viewer_id, player_id, program_id, watched_seconds, is_counted_for_payout")
-      .eq("billing_month", billingMonth)
-      .eq("is_counted_for_payout", true)
-      .limit(10000);
-    if (rawFallback.error) {
-      throw new Error(`watch anomaly fallback query failed: ${rawFallback.error.message}`);
-    }
-    if (Array.isArray(rawFallback.data)) {
-      anomalyInputs = rawFallback.data as WatchLogAnomalyInput[];
-    }
-  }
+  // Watch anomaly detection using paginated DB-side grouped RPC (eliminates 1,000-row truncation)
+  const anomalyInputs: WatchLogAnomalyInput[] = viewerPlayerRows.map((r) => ({
+    viewer_id: r.viewer_id,
+    player_id: r.player_id,
+    program_id: "",
+    watched_seconds: r.valid_seconds,
+    is_counted_for_payout: true,
+  }));
   const anomalies: WatchAnomalySummary = detectWatchAnomalies(anomalyInputs);
 
   const recipientAdjustments = computeRecipientAdjustmentDeltas(
@@ -502,123 +478,70 @@ export async function PATCH(request: Request) {
     return safeJsonError(400, "スナップショットIDが不正です");
   }
 
+  if (action === "mark_recipient_paid" && !isUuid(body.recipientId)) {
+    return safeJsonError(400, "受取人IDが不正です");
+  }
+  if (action === "clear_hold" && !isUuid(body.playerId)) {
+    return safeJsonError(400, "プレイヤーIDが不正です");
+  }
+
   try {
-    const { data: snap, error: fetchErr } = await ctx.supabase
-      .from("monthly_payout_snapshots")
-      .select("*")
-      .eq("id", body.snapshotId)
-      .maybeSingle();
+    // Row-locked atomic state update inside PostgreSQL (SELECT ... FOR UPDATE)
+    // so concurrent admin updates to different recipients never overwrite each other.
+    const { data: rpcData, error: rpcErr } = await ctx.supabase.rpc(
+      "update_monthly_payout_snapshot_state",
+      {
+        p_snapshot_id: body.snapshotId,
+        p_action: action,
+        p_recipient_id: isUuid(body.recipientId) ? body.recipientId : null,
+        p_player_id: isUuid(body.playerId) ? body.playerId : null,
+      }
+    );
 
-    if (fetchErr) {
-      return safeJsonError(500, "スナップショットの取得に失敗しました", fetchErr);
-    }
-    if (!snap) {
-      return safeJsonError(404, "対象のスナップショットが見つかりません");
+    if (rpcErr) {
+      return safeJsonError(500, "スナップショットの原子更新に失敗しました", rpcErr);
     }
 
-    const breakdown =
-      snap.breakdown && typeof snap.breakdown === "object"
-        ? { ...(snap.breakdown as Record<string, unknown>) }
+    const res =
+      rpcData && typeof rpcData === "object"
+        ? (rpcData as {
+            status?: string;
+            count?: number;
+            snapshot?: Record<string, unknown>;
+          })
         : {};
 
-    const playerRows = Array.isArray(breakdown.playerPayoutRows)
-      ? (breakdown.playerPayoutRows as Array<{
-          id?: string;
-          payoutHold?: boolean;
-          totalPayout?: number;
-          watchPayout?: number;
-        }>)
-      : [];
-    const referrerRows = Array.isArray(breakdown.referrerPayoutRows)
-      ? (breakdown.referrerPayoutRows as Array<{ id?: string; monthlyPayout?: number }>)
-      : [];
-
-    const validPlayerIds = new Set(
-      playerRows.map((r) => r.id).filter((x): x is string => typeof x === "string")
-    );
-    const validRecipientIds = new Set([
-      ...validPlayerIds,
-      ...referrerRows.map((r) => r.id).filter((x): x is string => typeof x === "string"),
-    ]);
-
-    const payableRecipientIds = new Set<string>();
-    for (const r of playerRows) {
-      if (typeof r.id === "string" && Number(r.totalPayout ?? r.watchPayout ?? 0) > 0) {
-        payableRecipientIds.add(r.id);
-      }
+    if (res.status === "not_found") {
+      return safeJsonError(404, "対象のスナップショットが見つかりません");
     }
-    for (const r of referrerRows) {
-      if (typeof r.id === "string" && Number(r.monthlyPayout ?? 0) > 0) {
-        payableRecipientIds.add(r.id);
-      }
+    if (res.status === "invalid_recipient") {
+      return safeJsonError(400, "スナップショット内に該当する受取人が見つかりません");
     }
-
-    const paidIds = new Set<string>(
-      Array.isArray(breakdown.paidRecipientIds)
-        ? breakdown.paidRecipientIds.filter((x): x is string => typeof x === "string")
-        : []
-    );
-    const clearedHolds = new Set<string>(
-      Array.isArray(breakdown.clearedHoldPlayerIds)
-        ? breakdown.clearedHoldPlayerIds.filter((x): x is string => typeof x === "string")
-        : []
-    );
-
-    const unresolvedHoldIds = playerRows
-      .filter((r) => r.payoutHold === true && typeof r.id === "string" && !clearedHolds.has(r.id))
-      .map((r) => r.id as string);
-
-    const updates: Record<string, unknown> = {};
-
-    if (action === "mark_recipient_paid") {
-      if (!isUuid(body.recipientId) || !validRecipientIds.has(body.recipientId)) {
-        return safeJsonError(400, "スナップショット内に該当する受取人が見つかりません");
-      }
-      if (unresolvedHoldIds.includes(body.recipientId)) {
-        return safeJsonError(
-          409,
-          "異常視聴検知による保留が未解除のため振込済みにできません。先に保留解除を行ってください。"
-        );
-      }
-      paidIds.add(body.recipientId);
-      breakdown.paidRecipientIds = Array.from(paidIds);
-      updates.breakdown = breakdown;
-    } else if (action === "clear_hold") {
-      if (!isUuid(body.playerId) || !validPlayerIds.has(body.playerId)) {
-        return safeJsonError(400, "スナップショット内に該当するプレイヤーが見つかりません");
-      }
-      clearedHolds.add(body.playerId);
-      breakdown.clearedHoldPlayerIds = Array.from(clearedHolds);
-      updates.breakdown = breakdown;
-    } else if (action === "mark_month_paid") {
-      if (unresolvedHoldIds.length > 0) {
-        return safeJsonError(
-          409,
-          `未解除の異常保留プレイヤーが ${unresolvedHoldIds.length} 名残っているため月次振込完了にできません`
-        );
-      }
-      const unpaidRecipientIds = Array.from(payableRecipientIds).filter(
-        (id) => !paidIds.has(id)
+    if (res.status === "invalid_player") {
+      return safeJsonError(400, "スナップショット内に該当するプレイヤーが見つかりません");
+    }
+    if (res.status === "hold_unresolved") {
+      return safeJsonError(
+        409,
+        "異常視聴検知による保留が未解除のため振込済みにできません。先に保留解除を行ってください。"
       );
-      if (unpaidRecipientIds.length > 0) {
-        return safeJsonError(
-          409,
-          `未振込の報酬受取人が ${unpaidRecipientIds.length} 名残っているため月次振込完了にできません`
-        );
-      }
-      updates.status = "paid";
-      updates.paid_at = new Date().toISOString();
+    }
+    if (res.status === "holds_remaining") {
+      return safeJsonError(
+        409,
+        `未解除の異常保留プレイヤーが ${res.count ?? 1} 名残っているため月次振込完了にできません`
+      );
+    }
+    if (res.status === "unpaid_remaining") {
+      return safeJsonError(
+        409,
+        `未振込の報酬受取人が ${res.count ?? 1} 名残っているため月次振込完了にできません`
+      );
     }
 
-    const { data: updated, error: updateErr } = await ctx.supabase
-      .from("monthly_payout_snapshots")
-      .update(updates)
-      .eq("id", body.snapshotId)
-      .select("*")
-      .single();
-
-    if (updateErr || !updated) {
-      return safeJsonError(500, "スナップショットの更新に失敗しました", updateErr);
+    const updated = res.snapshot;
+    if (res.status !== "ok" || !updated) {
+      return safeJsonError(500, "スナップショットの更新結果が不正です");
     }
 
     await recordAdminAuditLog(ctx.supabase, {

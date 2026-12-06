@@ -209,6 +209,7 @@ function createMockDb() {
     ],
     monthly_payout_snapshots: [],
     payout_adjustments: [],
+    stripe_checkout_sessions: [],
   };
 
   let nextCommentId = 1;
@@ -611,6 +612,8 @@ function createMockDb() {
     if (name === "consume_free_invite_token") {
       const hash = String(params.p_token_hash || "");
       const uid = String(params.p_user_id || "");
+      const profile = tables.profiles.find((p) => p.id === uid);
+      if (!profile) return { ok: false, reason: "profile_not_found" };
       if (tables.free_invite_redemptions.some((r) => r.user_id === uid)) {
         return { ok: false, reason: "already_redeemed" };
       }
@@ -628,7 +631,18 @@ function createMockDb() {
         user_id: uid,
         redeemed_at: new Date().toISOString(),
       });
-      return { ok: true, tokenId: tok.id, createdByUserId: tok.created_by_user_id };
+      profile.free_access_type = "unlimited";
+      profile.free_access_expires_at = null;
+      profile.count_free_watch_for_payout = false;
+      if (!profile.referred_by_user_id && tok.created_by_user_id && tok.created_by_user_id !== uid) {
+        profile.referred_by_user_id = tok.created_by_user_id;
+      }
+      return {
+        ok: true,
+        tokenId: tok.id,
+        createdByUserId: tok.created_by_user_id,
+        privilegeGranted: true,
+      };
     }
 
     if (name === "get_monthly_viewer_player_watch_summary") {
@@ -640,7 +654,12 @@ function createMockDb() {
         cur.valid_seconds += Number(w.watched_seconds || 0);
         map.set(k, cur);
       }
-      return Array.from(map.values());
+      const sorted = Array.from(map.values()).sort((a, b) =>
+        `${a.viewer_id}:${a.player_id}`.localeCompare(`${b.viewer_id}:${b.player_id}`)
+      );
+      const limit = Number(params.p_limit || 1000);
+      const offset = Number(params.p_offset || 0);
+      return sorted.slice(offset, offset + limit);
     }
 
     if (name === "get_monthly_net_payments_by_user") {
@@ -668,7 +687,71 @@ function createMockDb() {
         cur.net_jpy = Math.max(0, cur.paid_jpy - cur.refunded_jpy);
         byUser.set(tx.user_id, cur);
       }
-      return Array.from(byUser.values());
+      const sorted = Array.from(byUser.values()).sort((a, b) =>
+        String(a.user_id).localeCompare(String(b.user_id))
+      );
+      const limit = Number(params.p_limit || 1000);
+      const offset = Number(params.p_offset || 0);
+      return sorted.slice(offset, offset + limit);
+    }
+
+    if (name === "update_monthly_payout_snapshot_state") {
+      const snap = tables.monthly_payout_snapshots.find((s) => s.id === params.p_snapshot_id);
+      if (!snap) return { status: "not_found" };
+      const action = String(params.p_action || "");
+      const breakdown = snap.breakdown && typeof snap.breakdown === "object"
+        ? { ...snap.breakdown }
+        : {};
+      const playerRows = Array.isArray(breakdown.playerPayoutRows) ? breakdown.playerPayoutRows : [];
+      const referrerRows = Array.isArray(breakdown.referrerPayoutRows) ? breakdown.referrerPayoutRows : [];
+      const validPlayerIds = new Set(playerRows.map((r) => r.id).filter(Boolean));
+      const validRecipientIds = new Set([
+        ...validPlayerIds,
+        ...referrerRows.map((r) => r.id).filter(Boolean),
+      ]);
+      const payableRecipientIds = new Set();
+      for (const r of playerRows) {
+        if (r.id && Number(r.totalPayout ?? r.watchPayout ?? 0) > 0) payableRecipientIds.add(r.id);
+      }
+      for (const r of referrerRows) {
+        if (r.id && Number(r.monthlyPayout ?? 0) > 0) payableRecipientIds.add(r.id);
+      }
+      const paidIds = new Set(Array.isArray(breakdown.paidRecipientIds) ? breakdown.paidRecipientIds : []);
+      const clearedIds = new Set(Array.isArray(breakdown.clearedHoldPlayerIds) ? breakdown.clearedHoldPlayerIds : []);
+      const unresolvedHolds = playerRows
+        .filter((r) => r.payoutHold === true && r.id && !clearedIds.has(r.id))
+        .map((r) => r.id);
+
+      if (action === "mark_recipient_paid") {
+        const rid = params.p_recipient_id;
+        if (!rid || !validRecipientIds.has(rid)) return { status: "invalid_recipient" };
+        if (unresolvedHolds.includes(rid)) return { status: "hold_unresolved" };
+        paidIds.add(rid);
+        breakdown.paidRecipientIds = Array.from(paidIds);
+        snap.breakdown = breakdown;
+        return { status: "ok", snapshot: snap };
+      }
+      if (action === "clear_hold") {
+        const pid = params.p_player_id;
+        if (!pid || !validPlayerIds.has(pid)) return { status: "invalid_player" };
+        clearedIds.add(pid);
+        breakdown.clearedHoldPlayerIds = Array.from(clearedIds);
+        snap.breakdown = breakdown;
+        return { status: "ok", snapshot: snap };
+      }
+      if (action === "mark_month_paid") {
+        if (unresolvedHolds.length > 0) {
+          return { status: "holds_remaining", count: unresolvedHolds.length };
+        }
+        const unpaid = Array.from(payableRecipientIds).filter((id) => !paidIds.has(id));
+        if (unpaid.length > 0) {
+          return { status: "unpaid_remaining", count: unpaid.length };
+        }
+        snap.status = "paid";
+        snap.paid_at = new Date().toISOString();
+        return { status: "ok", snapshot: snap };
+      }
+      return { status: "invalid_action" };
     }
 
     if (name === "process_stripe_webhook_event") {
