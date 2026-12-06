@@ -524,3 +524,68 @@ test("P1 watchAnomaly: flags automated playback farming and single-player concen
   assert.ok(summary.alerts.some((a) => a.type === "high_monthly_volume"));
   assert.ok(summary.alerts.some((a) => a.type === "single_player_concentration"));
 });
+
+test("P1 stripeWebhook: verifies valid HMAC-SHA256 signature and rejects tampered/expired signatures", async () => {
+  const crypto = await import("node:crypto");
+  const { verifyStripeWebhookSignature } = await import("../src/lib/stripe/server.ts");
+
+  const secret = "whsec_unit_test_secret_12345";
+  const nowSec = 1_700_000_000;
+  const payload = JSON.stringify({ id: "evt_1", type: "invoice.paid" });
+  const sig = crypto
+    .createHmac("sha256", secret)
+    .update(`${nowSec}.${payload}`, "utf8")
+    .digest("hex");
+
+  const ok = verifyStripeWebhookSignature(payload, `t=${nowSec},v1=${sig}`, secret, nowSec + 10);
+  assert.equal(ok.valid, true);
+
+  const tampered = verifyStripeWebhookSignature(
+    payload + " ",
+    `t=${nowSec},v1=${sig}`,
+    secret,
+    nowSec + 10
+  );
+  assert.equal(tampered.valid, false);
+  assert.equal(tampered.reason, "signature-mismatch");
+
+  const replayed = verifyStripeWebhookSignature(
+    payload,
+    `t=${nowSec - 600},v1=${sig}`,
+    secret,
+    nowSec
+  );
+  assert.equal(replayed.valid, false);
+  assert.equal(replayed.reason, "timestamp-outside-tolerance");
+});
+
+test("BS-07 evaluateWatchAccess: only Stripe-billed active accounts get paid payout watch weight", async () => {
+  const { evaluateWatchAccess } = await import("../src/lib/auth/watchAccess.ts");
+
+  const stripeActive = evaluateWatchAccess({
+    subscription_status: "active",
+    billing_source: "stripe",
+    free_access_type: "none",
+    free_access_expires_at: null,
+    count_free_watch_for_payout: false,
+  });
+  assert.deepEqual(stripeActive, { allowed: true, watchType: "paid", isCountedForPayout: true });
+
+  const manualTestActive = evaluateWatchAccess({
+    subscription_status: "active",
+    billing_source: "manual_test",
+    free_access_type: "none",
+    free_access_expires_at: null,
+    count_free_watch_for_payout: false,
+  });
+  assert.deepEqual(manualTestActive, { allowed: true, watchType: "free", isCountedForPayout: false });
+
+  const manualCompActive = evaluateWatchAccess({
+    subscription_status: "active",
+    billing_source: "manual_comp",
+    free_access_type: "none",
+    free_access_expires_at: null,
+    count_free_watch_for_payout: false,
+  });
+  assert.deepEqual(manualCompActive, { allowed: true, watchType: "free", isCountedForPayout: false });
+});

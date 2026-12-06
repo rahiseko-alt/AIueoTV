@@ -39,6 +39,7 @@ const PUBLIC_OR_MIXED_ROUTES = new Set([
   "src/app/api/supabase/health/route.ts",
   "src/app/api/programs/route.ts",
   "src/app/api/comments/route.ts",
+  "src/app/api/webhooks/stripe/route.ts",
 ]);
 
 for (const rel of routeFiles) {
@@ -288,6 +289,13 @@ for (const rel of routeFiles) {
   assertInvariant(
     (adminPayoutsRoute.match(/requireAdmin\(/g) || []).length >= 3,
     "src/app/api/admin/payouts/route.ts: GET, POST, PATCH must all call requireAdmin"
+  );
+
+  const stripeWebhookRoute = readFile("src/app/api/webhooks/stripe/route.ts");
+  assertInvariant(
+    stripeWebhookRoute.includes("verifyStripeWebhookSignature(") &&
+      stripeWebhookRoute.includes("STRIPE_WEBHOOK_SECRET"),
+    "src/app/api/webhooks/stripe/route.ts: must verify Stripe HMAC signature using STRIPE_WEBHOOK_SECRET"
   );
 }
 

@@ -561,6 +561,15 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
 
     const supabase = getSupabaseBrowserClient();
     if (!supabase) {
+      if (process.env.NODE_ENV === "production") {
+        setAccounts([]);
+        setCurrentUserState(null);
+        setReferrerName(null);
+        setReferralSummary(null);
+        setIsAccountsLoading(false);
+        setIsAuthLoading(false);
+        return;
+      }
       setAccounts(INITIAL_ACCOUNTS);
       setIsAccountsLoading(false);
       try {

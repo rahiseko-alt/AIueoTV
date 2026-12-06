@@ -205,6 +205,15 @@ export async function POST(request: Request) {
     process.env.BUNNY_STREAM_API_KEY?.trim() && process.env.BUNNY_STREAM_LIBRARY_ID?.trim()
   );
 
+  if (!bunnyConfigured && process.env.NODE_ENV === "production") {
+    return safeJsonError(
+      503,
+      "動画配信サーバー（Bunny Stream）の検証設定が未構成のため登録を停止しました",
+      undefined,
+      { reason: "bunny-verification-unavailable" }
+    );
+  }
+
   if (bunnyConfigured) {
     if (!bunnyInfo) {
       return safeJsonError(
@@ -244,9 +253,13 @@ export async function POST(request: Request) {
       return safeJsonError(502, "動画メタデータの検証に失敗しました");
     }
 
-    // Override client-reported duration with authoritative Bunny Stream length when available
+    // Override client-reported duration with authoritative Bunny Stream length when available;
+    // while still encoding (lengthSeconds === 0), clamp provisional duration to 600s max
+    // so attackers cannot declare 14400s on a 5-second clip to inflate watch caps.
     if (meta.metadata.lengthSeconds > 0) {
       durationSeconds = meta.metadata.lengthSeconds;
+    } else {
+      durationSeconds = Math.min(durationSeconds, 600);
     }
   }
 

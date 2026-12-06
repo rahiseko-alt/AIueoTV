@@ -1,0 +1,192 @@
+import crypto from "crypto";
+
+const STRIPE_API_BASE = "https://api.stripe.com/v1";
+const WEBHOOK_TOLERANCE_SEC = 300;
+
+export interface VerifiedStripeWebhookResult {
+  valid: boolean;
+  reason?: string;
+  timestamp?: number;
+}
+
+/**
+ * Verify Stripe-Signature header per official Stripe webhook HMAC-SHA256 specification
+ * with constant-time comparison and 5-minute replay tolerance.
+ */
+export function verifyStripeWebhookSignature(
+  rawBody: string,
+  signatureHeader: string | null,
+  webhookSecret: string,
+  nowSec: number = Math.floor(Date.now() / 1000)
+): VerifiedStripeWebhookResult {
+  if (!signatureHeader || !webhookSecret) {
+    return { valid: false, reason: "missing-signature-or-secret" };
+  }
+
+  let timestamp: number | null = null;
+  const v1Signatures: string[] = [];
+
+  for (const part of signatureHeader.split(",")) {
+    const eqIdx = part.indexOf("=");
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    const val = part.slice(eqIdx + 1).trim();
+    if (key === "t") {
+      const parsed = Number(val);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        timestamp = parsed;
+      }
+    } else if (key === "v1" && /^[0-9a-fA-F]{64}$/.test(val)) {
+      v1Signatures.push(val.toLowerCase());
+    }
+  }
+
+  if (timestamp === null || v1Signatures.length === 0) {
+    return { valid: false, reason: "malformed-signature-header" };
+  }
+
+  if (Math.abs(nowSec - timestamp) > WEBHOOK_TOLERANCE_SEC) {
+    return { valid: false, reason: "timestamp-outside-tolerance", timestamp };
+  }
+
+  const signedPayload = `${timestamp}.${rawBody}`;
+  const expectedHex = crypto
+    .createHmac("sha256", webhookSecret)
+    .update(signedPayload, "utf8")
+    .digest("hex");
+  const expectedBuf = Buffer.from(expectedHex, "hex");
+
+  for (const candidateHex of v1Signatures) {
+    const candidateBuf = Buffer.from(candidateHex, "hex");
+    if (
+      candidateBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(candidateBuf, expectedBuf)
+    ) {
+      return { valid: true, timestamp };
+    }
+  }
+
+  return { valid: false, reason: "signature-mismatch", timestamp };
+}
+
+export function isStripeCheckoutConfigured(): boolean {
+  return Boolean(
+    process.env.STRIPE_SECRET_KEY?.trim() && process.env.STRIPE_PRICE_ID?.trim()
+  );
+}
+
+export async function createStripeCheckoutSession(params: {
+  userId: string;
+  email: string;
+  stripeCustomerId?: string | null;
+  successUrl: string;
+  cancelUrl: string;
+}): Promise<
+  | { ok: true; sessionId: string; url: string }
+  | { ok: false; status: number; message: string }
+> {
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+  const priceId = process.env.STRIPE_PRICE_ID?.trim();
+  if (!secretKey || !priceId) {
+    return {
+      ok: false,
+      status: 503,
+      message: "Stripe決済がまだ設定されていません（環境変数未構成）",
+    };
+  }
+
+  const form = new URLSearchParams();
+  form.set("mode", "subscription");
+  form.set("line_items[0][price]", priceId);
+  form.set("line_items[0][quantity]", "1");
+  form.set("success_url", params.successUrl);
+  form.set("cancel_url", params.cancelUrl);
+  form.set("client_reference_id", params.userId);
+  form.set("metadata[user_id]", params.userId);
+  form.set("subscription_data[metadata][user_id]", params.userId);
+
+  if (params.stripeCustomerId) {
+    form.set("customer", params.stripeCustomerId);
+  } else if (params.email) {
+    form.set("customer_email", params.email);
+  }
+
+  const res = await fetch(`${STRIPE_API_BASE}/checkout/sessions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: form.toString(),
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: 502,
+      message: "Stripeチェックアウトセッションの作成に失敗しました",
+    };
+  }
+
+  const data = (await res.json()) as { id?: string; url?: string };
+  if (!data.id || !data.url) {
+    return {
+      ok: false,
+      status: 502,
+      message: "StripeチェックアウトURLの取得に失敗しました",
+    };
+  }
+
+  return { ok: true, sessionId: data.id, url: data.url };
+}
+
+export async function createStripeBillingPortalSession(params: {
+  stripeCustomerId: string;
+  returnUrl: string;
+}): Promise<
+  | { ok: true; url: string }
+  | { ok: false; status: number; message: string }
+> {
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!secretKey) {
+    return {
+      ok: false,
+      status: 503,
+      message: "Stripe決済がまだ設定されていません",
+    };
+  }
+
+  const form = new URLSearchParams();
+  form.set("customer", params.stripeCustomerId);
+  form.set("return_url", params.returnUrl);
+
+  const res = await fetch(`${STRIPE_API_BASE}/billing_portal/sessions`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: form.toString(),
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: 502,
+      message: "Stripe契約管理ポータルの起動に失敗しました",
+    };
+  }
+
+  const data = (await res.json()) as { url?: string };
+  if (!data.url) {
+    return {
+      ok: false,
+      status: 502,
+      message: "Stripe契約管理URLの取得に失敗しました",
+    };
+  }
+
+  return { ok: true, url: data.url };
+}

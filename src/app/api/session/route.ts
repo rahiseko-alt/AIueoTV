@@ -185,6 +185,15 @@ export async function POST(request: Request) {
       return safeJsonError(503, "セッション制御が一時的に利用できません", rpcRes.error);
     }
 
+    if (process.env.NODE_ENV === "production") {
+      return safeJsonError(
+        503,
+        "セッション制御のデータベース関数が利用できないため処理を停止しました",
+        rpcRes.error,
+        { reason: "session-rpc-unavailable" }
+      );
+    }
+
     // Fallback when RPC function is not yet deployed: fail-closed with per-user serialization
     return await withUserLock(userId, async () => {
       const nowIso = new Date().toISOString();
