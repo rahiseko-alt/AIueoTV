@@ -8,6 +8,23 @@
 
 ---
 
+## 2026-12-06 認証をGoogleアカウントのみに統一（PR #12・#13 マージ）
+
+**決めたこと**
+
+- Google OAuth をメイン認証にし（PR #12）、PR #13 で右上「ログイン」ボタンとメール登録・ログイン導線を削除してGoogleのみに統一。ボタン文言は「Googleアカウントで始める（新規登録・ログイン）」
+- メール登録済みの既存アカウントは画面から入れなくなる（利用者了承済み）
+- 利用者側で Supabase の Google プロバイダは ENABLED 済み
+
+**次にやること**
+
+- Supabase の URL Configuration（Site URL / Redirect URLs に `https://aiueotv.vercel.app/**`）と、SQL `alter table public.profiles add column if not exists avatar_url text;` の実行を確認する
+- 本番でGoogleログイン→マイページでGoogleアイコンが出るか確認する
+
+**未解決の問題**
+
+- Stripe 実決済連携は未接続
+
 ## 2026-12-06 Googleアカウント認証（Google OAuth）をメイン認証方式として実装（PR #12 作成）
 
 **決めたこと**
@@ -44,25 +61,6 @@
 
 - PR #11 を利用者確認のうえ `master` へマージする
 - Googleログイン時のアイコンをDBへ永続化したい場合、Supabase SQL Editor で `alter table public.profiles add column if not exists avatar_url text;` を実行する
-
-**未解決の問題**
-
-- Stripe 実決済連携（Checkout / Webhook）は未接続
-
-## 2026-12-05 登録入力順・招待QRフォント・管理画面シンプル化（詳細撤廃）・最上部3スライド日本語バナーを実装
-
-**決めたこと**
-
-- 4点のUI・操作性改善を実施し、PR #10 を `master` へマージ済み
-  1. **登録ステップ2の入力順修正**（`AuthGateView.tsx`）：`メールアドレス → パスワード → 表示名`（表示名を3番目）へ変更
-  2. **招待QRボタンの文字つぶれ解消**（`page.tsx`・`partner/page.tsx`・`admin/page.tsx`）：極太 Titillium Web による潰れを解消し、システムゴシック・`13.5px`・`fontWeight: 700`・字間調整でくっきり表示
-  3. **管理画面（`/admin`）のシンプル化**：`詳細` 列とスライドドロワーを撤廃し、機能を一切削らず「アカウント / 分配 / 仕訳」の3タブ構成へ統合（名前編集・契約状態・3権限・無料枠・無料算入ON/OFF・口座・端末リセット・使い回し警告解除・招待URLコピーをすべて一覧から直接操作）
-  4. **メイン最上部の3スライド自動バナー**（`page.tsx`）：英語プロモ表記を廃止し、「プレイヤー向け」「紹介者向け」「視聴者向け」の3案内を4.5秒ごとに自動スライド表示（ヘッダー `BROWSE` も `番組一覧` へ日本語化）
-- `npx tsc --noEmit && npm run build` および Playwright（1280×800 / 375×812）＋スクリーンショット目視で全画面の崩れなしを確認済み
-
-**次にやること**
-
-- 本番サイト（`https://aiueotv.vercel.app/`）で未ログインTOP・3スライドバナー・招待QR・シンプル管理画面の動作を確認する
 
 **未解決の問題**
 
