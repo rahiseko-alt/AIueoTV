@@ -8,7 +8,8 @@ import {
   ProfileRow,
 } from "@/lib/supabase/mappers";
 import { fetchViewerWatchSecondsWithFallback } from "@/lib/supabase/pagination";
-import { checkRateLimit, getClientIp } from "@/lib/security/rateLimit";
+import { checkDistributedRateLimit, getClientIp } from "@/lib/security/rateLimit";
+import { hashFreeInviteToken } from "@/lib/security/freeInviteToken";
 import { normalizeReferralCode, sanitizeDisplayText } from "@/lib/security/urlValidator";
 import {
   computeTwoWeekExpiryIso,
@@ -33,7 +34,12 @@ export async function POST(request: Request) {
     return safeJsonError(503, "認証サーバーが利用できません");
   }
 
-  const rl = checkRateLimit(`bootstrap:${getClientIp(request)}`, 15, 60_000);
+  const rl = await checkDistributedRateLimit(
+    supabase,
+    `bootstrap:${getClientIp(request)}`,
+    15,
+    60_000
+  );
   if (!rl.allowed) {
     return NextResponse.json(
       {
@@ -63,7 +69,7 @@ export async function POST(request: Request) {
   const authUser = userData.user;
   let body: {
     referralCode?: unknown;
-    inviteMode?: unknown;
+    freeInviteToken?: unknown;
     displayName?: unknown;
   } = {};
   try {
@@ -180,10 +186,15 @@ export async function POST(request: Request) {
       ? normalizeReferralCode(body.referralCode)
       : normalizeReferralCode(metaRef);
 
-  const metaInviteMode =
-    authUser.user_metadata?.invite_mode === "free" ? "free" : "standard";
-  const effectiveInviteMode =
-    body.inviteMode === "free" || metaInviteMode === "free" ? "free" : "standard";
+  const metaFreeToken =
+    typeof authUser.user_metadata?.free_invite_token === "string"
+      ? authUser.user_metadata.free_invite_token
+      : "";
+  const rawFreeInviteToken =
+    body.freeInviteToken !== undefined && body.freeInviteToken !== null && body.freeInviteToken !== ""
+      ? body.freeInviteToken
+      : metaFreeToken;
+  const freeInviteTokenHash = hashFreeInviteToken(rawFreeInviteToken);
 
   const joinedMs = profile.joined_at ? Date.parse(profile.joined_at) : NaN;
   const isRecentTriggerProfile =
@@ -228,11 +239,37 @@ export async function POST(request: Request) {
       (referrer.is_referrer === true || referrer.is_admin === true)
     ) {
       updates.referred_by_user_id = referrer.id;
-      // 運営専用「無料QR」のサーバー側検証: 新規登録直後かつ紹介元が運営(is_admin)のときのみ無期限無料を付与
-      if (effectiveInviteMode === "free" && referrer.is_admin === true) {
-        updates.free_access_type = "unlimited";
-        updates.free_access_expires_at = null;
-        updates.count_free_watch_for_payout = false;
+    }
+  }
+
+  // Dedicated admin-issued free invite token: verified & atomically consumed via RPC
+  // (Normal referral codes can NEVER escalate to unlimited free access.)
+  if (freeInviteTokenHash && canApplyInitialReferral) {
+    const { data: consumeRes, error: consumeErr } = await supabase.rpc(
+      "consume_free_invite_token",
+      {
+        p_token_hash: freeInviteTokenHash,
+        p_user_id: profile.id,
+      }
+    );
+
+    if (
+      !consumeErr &&
+      consumeRes &&
+      typeof consumeRes === "object" &&
+      (consumeRes as { ok?: boolean }).ok === true
+    ) {
+      updates.free_access_type = "unlimited";
+      updates.free_access_expires_at = null;
+      updates.count_free_watch_for_payout = false;
+
+      const tokenCreatorId = (consumeRes as { createdByUserId?: string }).createdByUserId;
+      if (
+        !updates.referred_by_user_id &&
+        typeof tokenCreatorId === "string" &&
+        tokenCreatorId !== profile.id
+      ) {
+        updates.referred_by_user_id = tokenCreatorId;
       }
     }
   }

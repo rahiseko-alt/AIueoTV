@@ -189,6 +189,10 @@ function createMockDb() {
     user_sessions: [],
     watch_sessions: [],
     admin_audit_logs: [],
+    free_invite_tokens: [],
+    free_invite_redemptions: [],
+    bunny_video_uploads: [],
+    api_rate_limits: [],
   };
 
   let nextCommentId = 1;
@@ -550,6 +554,64 @@ function createMockDb() {
         isCountedForPayout,
       };
     }
+
+    if (name === "check_distributed_rate_limit") {
+      const key = String(params.p_key || "");
+      const limit = Number(params.p_limit || 1);
+      const windowSec = Math.max(1, Number(params.p_window_sec || 60));
+      const nowMs = Date.now();
+      let row = tables.api_rate_limits.find((r) => r.bucket_key === key);
+      if (!row) {
+        row = {
+          bucket_key: key,
+          hit_count: 1,
+          window_started_at: new Date(nowMs).toISOString(),
+          updated_at: new Date(nowMs).toISOString(),
+        };
+        tables.api_rate_limits.push(row);
+      } else {
+        const startMs = Date.parse(row.window_started_at);
+        if (startMs + windowSec * 1000 <= nowMs) {
+          row.hit_count = 1;
+          row.window_started_at = new Date(nowMs).toISOString();
+        } else {
+          row.hit_count += 1;
+        }
+        row.updated_at = new Date(nowMs).toISOString();
+      }
+      if (row.hit_count > limit) {
+        const retryAfterSec = Math.max(
+          1,
+          Math.ceil((Date.parse(row.window_started_at) + windowSec * 1000 - nowMs) / 1000)
+        );
+        return { allowed: false, retryAfterSec, remaining: 0 };
+      }
+      return { allowed: true, retryAfterSec: 0, remaining: Math.max(0, limit - row.hit_count) };
+    }
+
+    if (name === "consume_free_invite_token") {
+      const hash = String(params.p_token_hash || "");
+      const uid = String(params.p_user_id || "");
+      if (tables.free_invite_redemptions.some((r) => r.user_id === uid)) {
+        return { ok: false, reason: "already_redeemed" };
+      }
+      const tok = tables.free_invite_tokens.find((t) => t.token_hash === hash);
+      if (!tok) return { ok: false, reason: "not_found" };
+      if (tok.revoked_at) return { ok: false, reason: "revoked" };
+      if (Date.parse(tok.expires_at) <= Date.now()) return { ok: false, reason: "expired" };
+      if (Number(tok.used_count || 0) >= Number(tok.max_uses || 0)) {
+        return { ok: false, reason: "exhausted" };
+      }
+      tok.used_count = Number(tok.used_count || 0) + 1;
+      tables.free_invite_redemptions.push({
+        id: crypto.randomUUID(),
+        token_id: tok.id,
+        user_id: uid,
+        redeemed_at: new Date().toISOString(),
+      });
+      return { ok: true, tokenId: tok.id, createdByUserId: tok.created_by_user_id };
+    }
+
     return null;
   }
 
@@ -674,6 +736,11 @@ function createMockDb() {
             if (tableName === "admin_audit_logs" && !row.id) {
               row.id = nextAuditId++;
               row.created_at = new Date().toISOString();
+            }
+            if (tableName === "free_invite_tokens" && !row.id) {
+              row.id = crypto.randomUUID();
+              row.created_at = new Date().toISOString();
+              if (row.revoked_at === undefined) row.revoked_at = null;
             }
             rows.push(row);
             inserted.push(pickColumns(row, selectParam));
@@ -890,8 +957,53 @@ async function main() {
       assert.equal(invWild.status, 200);
       assert.deepEqual(await invWild.json(), { valid: false, validFreeInvite: false });
 
-      const invOk = await fetch(`${baseUrl}/api/invites/validate?code=ADMIN001&invite=free`);
-      assert.deepEqual(await invOk.json(), { valid: true, validFreeInvite: true });
+      // Legacy ?code=ADMIN001&invite=free MUST NOT grant validFreeInvite anymore
+      const invLegacy = await fetch(`${baseUrl}/api/invites/validate?code=ADMIN001&invite=free`);
+      assert.deepEqual(await invLegacy.json(), { valid: true, validFreeInvite: false });
+
+      // Non-admin cannot issue dedicated free invite tokens
+      const nonAdminTok = await fetch(`${baseUrl}/api/admin/invite-tokens`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.referrer}`,
+        },
+        body: JSON.stringify({ label: "evil", maxUses: 1, expiresInDays: 7 }),
+      });
+      assert.equal(nonAdminTok.status, 403);
+
+      // Admin issues a dedicated free invite token, validates it, and revokes it
+      const adminTokRes = await fetch(`${baseUrl}/api/admin/invite-tokens`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({ label: "audit-test", maxUses: 2, expiresInDays: 7 }),
+      });
+      assert.equal(adminTokRes.status, 200);
+      const adminTokJson = await adminTokRes.json();
+      assert.ok(adminTokJson.rawToken && adminTokJson.token?.id);
+
+      const invDedicated = await fetch(
+        `${baseUrl}/api/invites/validate?freeToken=${encodeURIComponent(adminTokJson.rawToken)}`
+      );
+      assert.deepEqual(await invDedicated.json(), { valid: false, validFreeInvite: true });
+
+      const revokeRes = await fetch(`${baseUrl}/api/admin/invite-tokens`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({ id: adminTokJson.token.id, revoke: true }),
+      });
+      assert.equal(revokeRes.status, 200);
+
+      const invAfterRevoke = await fetch(
+        `${baseUrl}/api/invites/validate?freeToken=${encodeURIComponent(adminTokJson.rawToken)}`
+      );
+      assert.deepEqual(await invAfterRevoke.json(), { valid: false, validFreeInvite: false });
     });
 
     // 8. Programs GET masks videoUrl; POST/DELETE enforce ownership & soft delete

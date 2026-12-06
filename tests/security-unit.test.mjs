@@ -304,3 +304,104 @@ test("urlValidator & rateLimit: blocks dangerous schemes/wildcards and enforces 
   assert.equal(checkRateLimit("test:1", 2, 10_000, 2000).allowed, true);
   assert.equal(checkRateLimit("test:1", 2, 10_000, 3000).allowed, false);
 });
+
+test("P0 watchToken: refuses unsigned playback URLs when signing is required", () => {
+  const now = 1_700_000_000;
+  const prevKey = process.env.BUNNY_STREAM_TOKEN_AUTH_KEY;
+  delete process.env.BUNNY_STREAM_TOKEN_AUTH_KEY;
+  try {
+    const noKey = buildSignedBunnyPlaybackUrl(
+      "https://iframe.mediadelivery.net/embed/12345/abcdef-1234",
+      600,
+      now,
+      { requireSigned: true }
+    );
+    assert.equal(noKey.playbackUrl, null);
+    assert.equal(noKey.tokenSigned, false);
+    assert.equal(noKey.reason, "signing-key-missing");
+
+    process.env.BUNNY_STREAM_TOKEN_AUTH_KEY = "unit-test-bunny-secret";
+    const unsupportedHost = buildSignedBunnyPlaybackUrl(
+      "https://cdn.example.com/video.mp4",
+      600,
+      now,
+      { requireSigned: true }
+    );
+    assert.equal(unsupportedHost.playbackUrl, null);
+    assert.equal(unsupportedHost.tokenSigned, false);
+    assert.equal(unsupportedHost.reason, "unsupported-video-host");
+
+    const signed = buildSignedBunnyPlaybackUrl(
+      "https://iframe.mediadelivery.net/embed/12345/abcdef-1234",
+      600,
+      now,
+      { requireSigned: true }
+    );
+    assert.equal(signed.tokenSigned, true);
+    assert.ok(signed.playbackUrl && signed.playbackUrl.includes("token="));
+    // TTL should be duration (600) + 900 = 1500s (tighter than old 3600s minimum)
+    assert.equal(signed.expiresAt, now + 1500);
+  } finally {
+    if (prevKey === undefined) delete process.env.BUNNY_STREAM_TOKEN_AUTH_KEY;
+    else process.env.BUNNY_STREAM_TOKEN_AUTH_KEY = prevKey;
+  }
+});
+
+test("P0 freeInviteToken: generates high-entropy tokens, hashes deterministically, and rejects malformed inputs", async () => {
+  const {
+    generateFreeInviteToken,
+    hashFreeInviteToken,
+    normalizeFreeInviteToken,
+  } = await import("../src/lib/security/freeInviteToken.ts");
+
+  const t1 = generateFreeInviteToken();
+  const t2 = generateFreeInviteToken();
+  assert.notEqual(t1.rawToken, t2.rawToken);
+  assert.notEqual(t1.tokenHash, t2.tokenHash);
+  assert.equal(t1.tokenHash.length, 64);
+  assert.equal(t1.tokenPrefix, t1.rawToken.slice(0, 8));
+  assert.equal(hashFreeInviteToken(t1.rawToken), t1.tokenHash);
+
+  assert.equal(normalizeFreeInviteToken("short"), null);
+  assert.equal(normalizeFreeInviteToken("bad token with spaces!!"), null);
+  assert.equal(hashFreeInviteToken("too-short"), null);
+});
+
+test("P0 bunny verifier: parses valid mediadelivery embed URLs and rejects invalid ones", async () => {
+  const { extractBunnyEmbedInfo } = await import("../src/lib/bunny/verifyVideo.ts");
+
+  const ok = extractBunnyEmbedInfo(
+    "https://iframe.mediadelivery.net/embed/123456/abcd-ef01-2345?autoplay=true"
+  );
+  assert.deepEqual(ok, { libraryId: "123456", videoId: "abcd-ef01-2345" });
+
+  assert.equal(extractBunnyEmbedInfo("http://iframe.mediadelivery.net/embed/123/abcd-ef01"), null);
+  assert.equal(extractBunnyEmbedInfo("https://evil.example.com/embed/123/abcd-ef01"), null);
+  assert.equal(extractBunnyEmbedInfo("https://iframe.mediadelivery.net/play/123/abcd-ef01"), null);
+});
+
+test("P0 distributedRateLimit: uses Supabase RPC result and enforces limit", async () => {
+  const { checkDistributedRateLimit } = await import("../src/lib/security/rateLimit.ts");
+
+  let callCount = 0;
+  const mockSupabase = {
+    rpc: async (fn, args) => {
+      assert.equal(fn, "check_distributed_rate_limit");
+      assert.equal(args.p_key, "k:1");
+      callCount += 1;
+      if (callCount <= 2) {
+        return { data: { allowed: true, retryAfterSec: 0, remaining: 2 - callCount }, error: null };
+      }
+      return { data: { allowed: false, retryAfterSec: 42, remaining: 0 }, error: null };
+    },
+  };
+
+  const r1 = await checkDistributedRateLimit(mockSupabase, "k:1", 2, 60_000);
+  const r2 = await checkDistributedRateLimit(mockSupabase, "k:1", 2, 60_000);
+  const r3 = await checkDistributedRateLimit(mockSupabase, "k:1", 2, 60_000);
+  assert.equal(r1.allowed, true);
+  assert.equal(r1.distributed, true);
+  assert.equal(r2.allowed, true);
+  assert.equal(r3.allowed, false);
+  assert.equal(r3.retryAfterSec, 42);
+});

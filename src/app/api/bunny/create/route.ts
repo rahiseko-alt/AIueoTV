@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { requirePlayerOrAdmin, safeJsonError } from "@/lib/auth/guard";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkDistributedRateLimit } from "@/lib/security/rateLimit";
 import { sanitizeDisplayText } from "@/lib/security/urlValidator";
 
 export const runtime = "nodejs";
@@ -12,7 +12,12 @@ export async function POST(request: Request) {
   if (!auth.ok) return auth.response;
   const { ctx } = auth;
 
-  const rl = checkRateLimit(`bunny:${ctx.authUser.id}`, 5, 600_000);
+  const rl = await checkDistributedRateLimit(
+    ctx.supabase,
+    `bunny:${ctx.authUser.id}`,
+    5,
+    600_000
+  );
   if (!rl.allowed) {
     const res = safeJsonError(
       429,
@@ -78,7 +83,30 @@ export async function POST(request: Request) {
       return safeJsonError(502, "動画アップロードの初期化に失敗しました", created);
     }
 
-    // 2. Generate SHA-256 signature for direct browser-to-Bunny TUS upload (1-hour expiry)
+    // 2. Record video ownership in Supabase so /api/programs can verify uploader ownership
+    const { error: trackErr } = await ctx.supabase
+      .from("bunny_video_uploads")
+      .upsert(
+        {
+          video_id: videoId,
+          library_id: libraryId,
+          uploader_user_id: ctx.authUser.id,
+          title,
+        },
+        { onConflict: "video_id" }
+      );
+    if (trackErr) {
+      console.warn("[BunnyCreate] Failed to record upload ownership:", trackErr.message);
+      if (process.env.NODE_ENV === "production") {
+        return safeJsonError(
+          500,
+          "動画所有権の記録に失敗しました。時間をおいて再度お試しください。",
+          trackErr
+        );
+      }
+    }
+
+    // 3. Generate SHA-256 signature for direct browser-to-Bunny TUS upload (1-hour expiry)
     const expirationTime = Math.floor(Date.now() / 1000) + 3600;
     const signature = crypto
       .createHash("sha256")

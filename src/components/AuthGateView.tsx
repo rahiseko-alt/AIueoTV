@@ -10,7 +10,7 @@ interface AuthGateViewProps {
   initialMode?: "login" | "signup";
   nextPath?: string;
   refCodeParam?: string;
-  inviteModeParam?: "standard" | "free";
+  freeTokenParam?: string;
   programs?: ProgramItem[];
 }
 
@@ -41,15 +41,18 @@ export function AuthGateView({
   variant,
   nextPath = "/",
   refCodeParam,
+  freeTokenParam,
   programs = [],
 }: AuthGateViewProps) {
   const {
     pendingReferralCode,
+    pendingFreeInviteToken,
     isValidAdminFreeInvite,
     signInWithGoogle,
   } = usePlatform();
 
   const effectiveRefCode = refCodeParam?.trim() || pendingReferralCode || undefined;
+  const effectiveFreeToken = freeTokenParam?.trim() || pendingFreeInviteToken || undefined;
   const isVerifiedAdminFreeInvite = isValidAdminFreeInvite;
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -76,7 +79,7 @@ export function AuthGateView({
       const res = await signInWithGoogle({
         nextPath,
         referralCode: effectiveRefCode,
-        inviteMode: isVerifiedAdminFreeInvite ? "free" : "standard",
+        freeInviteToken: isVerifiedAdminFreeInvite ? effectiveFreeToken : undefined,
       });
       if (res.error) {
         setErrorMsg(res.error);

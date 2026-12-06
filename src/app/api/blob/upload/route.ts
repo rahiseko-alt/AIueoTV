@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 import { requirePlayerOrAdmin, safeJsonError } from "@/lib/auth/guard";
-import { checkRateLimit } from "@/lib/security/rateLimit";
+import { checkDistributedRateLimit } from "@/lib/security/rateLimit";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -53,7 +53,12 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!auth.ok) return auth.response;
   const { ctx } = auth;
 
-  const rl = checkRateLimit(`blob:${ctx.authUser.id}`, 10, 600_000);
+  const rl = await checkDistributedRateLimit(
+    ctx.supabase,
+    `blob:${ctx.authUser.id}`,
+    10,
+    600_000
+  );
   if (!rl.allowed) {
     const res = safeJsonError(
       429,

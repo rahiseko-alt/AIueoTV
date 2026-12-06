@@ -127,6 +127,15 @@ export async function POST(
       program.duration_seconds
     );
 
+    if (!signed.playbackUrl) {
+      return safeJsonError(
+        503,
+        "動画の署名付き再生URLを発行できませんでした。配信設定を確認してください。",
+        undefined,
+        { reason: signed.reason || "playback-signing-unavailable" }
+      );
+    }
+
     const watchSessionToken = issueWatchSessionToken({
       uid: ctx.authUser.id,
       pid: program.id,

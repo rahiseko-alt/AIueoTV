@@ -18,7 +18,7 @@ function LoginContent() {
       ? rawNext
       : "/";
   const refCode = searchParams.get("ref") || undefined;
-  const inviteMode = searchParams.get("invite") === "free" ? "free" : undefined;
+  const freeToken = searchParams.get("freeToken")?.trim() || undefined;
   const modeParam = searchParams.get("mode");
 
   const { currentUser, programs, logout } = usePlatform();
@@ -143,10 +143,10 @@ function LoginContent() {
   return (
     <AuthGateView
       variant="login"
-      initialMode={modeParam === "signup" || Boolean(refCode) || inviteMode === "free" ? "signup" : "login"}
+      initialMode={modeParam === "signup" || Boolean(refCode) || Boolean(freeToken) ? "signup" : "login"}
       nextPath={nextPath}
       refCodeParam={refCode}
-      inviteModeParam={inviteMode}
+      freeTokenParam={freeToken}
       programs={programs}
     />
   );

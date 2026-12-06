@@ -20,6 +20,17 @@ interface PartnerSummary {
   invitees: PartnerInvitee[];
 }
 
+interface FreeInviteTokenRecord {
+  id: string;
+  token_prefix: string;
+  label: string;
+  max_uses: number;
+  used_count: number;
+  expires_at: string;
+  revoked_at: string | null;
+  created_at: string;
+}
+
 function PartnerPortalContent() {
   const { currentUser, fetchWithAuth } = usePlatform();
   const [copied, setCopied] = useState(false);
@@ -27,6 +38,15 @@ function PartnerPortalContent() {
   const [summary, setSummary] = useState<PartnerSummary | null>(null);
   const [isLoadingSummary, setIsLoadingSummary] = useState(true);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+
+  // Admin-only dedicated free invite token state
+  const [freeTokens, setFreeTokens] = useState<FreeInviteTokenRecord[]>([]);
+  const [activeFreeInviteUrl, setActiveFreeInviteUrl] = useState<string | null>(null);
+  const [tokenLabel, setTokenLabel] = useState<string>("");
+  const [tokenMaxUses, setTokenMaxUses] = useState<number>(1);
+  const [tokenExpiresDays, setTokenExpiresDays] = useState<number>(14);
+  const [isIssuingToken, setIsIssuingToken] = useState(false);
+  const [tokenError, setTokenError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!currentUser?.id) return;
@@ -80,6 +100,22 @@ function PartnerPortalContent() {
     };
   }, [currentUser?.id, currentUser?.referralCode, fetchWithAuth]);
 
+  useEffect(() => {
+    if (!currentUser?.isAdmin || !isUuid(currentUser.id) || qrMode !== "free") return;
+    let cancelled = false;
+    fetchWithAuth("/api/admin/invite-tokens", { cache: "no-store" })
+      .then(async (res) => (res.ok ? ((await res.json()) as { tokens?: FreeInviteTokenRecord[] }) : null))
+      .then((data) => {
+        if (!cancelled && data?.tokens) {
+          setFreeTokens(data.tokens);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.isAdmin, qrMode, fetchWithAuth]);
+
   if (!currentUser) {
     return null;
   }
@@ -96,10 +132,65 @@ function PartnerPortalContent() {
   const effectiveQrMode = isAdminUser ? qrMode : "standard";
   const inviteUrl =
     effectiveQrMode === "free"
-      ? `https://aiueotv.vercel.app/?ref=${encodeURIComponent(refCode)}&invite=free`
+      ? activeFreeInviteUrl || ""
       : `https://aiueotv.vercel.app/?ref=${encodeURIComponent(refCode)}`;
 
+  const handleIssueFreeToken = async () => {
+    setTokenError(null);
+    setIsIssuingToken(true);
+    try {
+      const res = await fetchWithAuth("/api/admin/invite-tokens", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          label: tokenLabel.trim(),
+          maxUses: tokenMaxUses,
+          expiresInDays: tokenExpiresDays,
+        }),
+      });
+      const data = (await res.json()) as {
+        token?: FreeInviteTokenRecord;
+        inviteUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.inviteUrl) {
+        setTokenError(data.error || "専用トークンの発行に失敗しました");
+        return;
+      }
+      setActiveFreeInviteUrl(data.inviteUrl);
+      if (data.token) {
+        setFreeTokens((prev) => [data.token!, ...prev]);
+      }
+      setTokenLabel("");
+      setCopied(false);
+    } catch {
+      setTokenError("専用トークンの発行中に通信エラーが発生しました");
+    } finally {
+      setIsIssuingToken(false);
+    }
+  };
+
+  const handleRevokeFreeToken = async (id: string) => {
+    setTokenError(null);
+    try {
+      const res = await fetchWithAuth("/api/admin/invite-tokens", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, revoke: true }),
+      });
+      const data = (await res.json()) as { token?: FreeInviteTokenRecord; error?: string };
+      if (!res.ok || !data.token) {
+        setTokenError(data.error || "失効処理に失敗しました");
+        return;
+      }
+      setFreeTokens((prev) => prev.map((t) => (t.id === id ? data.token! : t)));
+    } catch {
+      setTokenError("失効処理中に通信エラーが発生しました");
+    }
+  };
+
   const handleCopy = () => {
+    if (!inviteUrl) return;
     if (typeof navigator !== "undefined" && navigator.clipboard) {
       navigator.clipboard.writeText(inviteUrl).catch(() => {});
     }
@@ -289,87 +380,260 @@ function PartnerPortalContent() {
             {effectiveQrMode === "free" ? (
               <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
                 <ShieldCheck size={14} />
-                運営限定：このQRから登録すると「支払無し・無期限無料（原則プレイヤー非カウント）」が自動付与されます。
+                運営限定：回数・期限つきの専用トークンを発行し、登録時に「無期限無料（原則プレイヤー非カウント）」を付与します。
               </span>
             ) : (
               "このQRから登録すると自動で2週間無料視聴が付与されます。有料プラン（月額¥1,000）継続で毎月¥200の紹介報酬が発生します。"
             )}
           </p>
 
-          <div
-            style={{
-              width: "180px",
-              height: "180px",
-              margin: "0 auto 16px",
-              padding: "12px",
-              border: "1px solid #e5e7eb",
-              borderRadius: "10px",
-              backgroundColor: "#ffffff",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-            }}
-          >
-            <img
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
-                inviteUrl
-              )}`}
-              alt={effectiveQrMode === "free" ? "運営専用 無料招待QRコード" : "通常招待QRコード"}
-              width={156}
-              height={156}
-              style={{ display: "block" }}
-            />
-          </div>
-
-          <div
-            style={{
-              maxWidth: "440px",
-              margin: "0 auto",
-              display: "flex",
-              alignItems: "center",
-              gap: "8px",
-              backgroundColor: "#ffffff",
-              border: "1px solid #e5e7eb",
-              borderRadius: "8px",
-              padding: "8px 12px",
-            }}
-          >
-            <span
+          {effectiveQrMode === "free" && (
+            <div
               style={{
-                flex: 1,
-                fontSize: "12.5px",
-                color: "#374151",
-                fontFamily: "monospace",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                whiteSpace: "nowrap",
+                maxWidth: "460px",
+                margin: "0 auto 16px",
+                padding: "12px",
+                borderRadius: "8px",
+                backgroundColor: "#ffffff",
+                border: "1px solid #fde68a",
                 textAlign: "left",
               }}
             >
-              {inviteUrl}
-            </span>
-            <button
-              type="button"
-              onClick={handleCopy}
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 84px 84px", gap: "8px", marginBottom: "8px" }}>
+                <input
+                  type="text"
+                  value={tokenLabel}
+                  onChange={(e) => setTokenLabel(e.target.value)}
+                  placeholder="用途メモ（例：関係者テスト）"
+                  maxLength={80}
+                  style={{
+                    padding: "7px 9px",
+                    borderRadius: "6px",
+                    border: "1px solid #d1d5db",
+                    fontSize: "12.5px",
+                  }}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  value={tokenMaxUses}
+                  onChange={(e) => setTokenMaxUses(Math.max(1, Math.min(1000, Number(e.target.value) || 1)))}
+                  aria-label="利用回数上限"
+                  title="利用回数上限"
+                  style={{
+                    padding: "7px 9px",
+                    borderRadius: "6px",
+                    border: "1px solid #d1d5db",
+                    fontSize: "12.5px",
+                  }}
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={90}
+                  value={tokenExpiresDays}
+                  onChange={(e) => setTokenExpiresDays(Math.max(1, Math.min(90, Number(e.target.value) || 14)))}
+                  aria-label="有効日数"
+                  title="有効日数"
+                  style={{
+                    padding: "7px 9px",
+                    borderRadius: "6px",
+                    border: "1px solid #d1d5db",
+                    fontSize: "12.5px",
+                  }}
+                />
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                <span style={{ fontSize: "11px", color: "#6b7280" }}>
+                  上限 {tokenMaxUses} 回 / 有効 {tokenExpiresDays} 日間（URLは発行直後のみ表示）
+                </span>
+                <button
+                  type="button"
+                  disabled={isIssuingToken}
+                  onClick={handleIssueFreeToken}
+                  style={{
+                    padding: "7px 14px",
+                    borderRadius: "6px",
+                    border: "none",
+                    backgroundColor: "#b45309",
+                    color: "#ffffff",
+                    fontSize: "12.5px",
+                    fontWeight: 700,
+                    cursor: isIssuingToken ? "wait" : "pointer",
+                    opacity: isIssuingToken ? 0.65 : 1,
+                    whiteSpace: "nowrap",
+                  }}
+                >
+                  {isIssuingToken ? "発行中..." : "専用無料QRを発行"}
+                </button>
+              </div>
+              {tokenError && (
+                <div style={{ marginTop: "8px", fontSize: "12px", color: "#b91c1c", fontWeight: 600 }}>
+                  {tokenError}
+                </div>
+              )}
+            </div>
+          )}
+
+          {inviteUrl ? (
+            <>
+              <div
+                style={{
+                  width: "180px",
+                  height: "180px",
+                  margin: "0 auto 16px",
+                  padding: "12px",
+                  border: "1px solid #e5e7eb",
+                  borderRadius: "10px",
+                  backgroundColor: "#ffffff",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                <img
+                  src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
+                    inviteUrl
+                  )}`}
+                  alt={effectiveQrMode === "free" ? "運営専用 無料招待QRコード" : "通常招待QRコード"}
+                  width={156}
+                  height={156}
+                  style={{ display: "block" }}
+                />
+              </div>
+
+              <div
+                style={{
+                  maxWidth: "440px",
+                  margin: "0 auto",
+                  display: "flex",
+                  alignItems: "center",
+                  gap: "8px",
+                  backgroundColor: "#ffffff",
+                  border: "1px solid #e5e7eb",
+                  borderRadius: "8px",
+                  padding: "8px 12px",
+                }}
+              >
+                <span
+                  style={{
+                    flex: 1,
+                    fontSize: "12.5px",
+                    color: "#374151",
+                    fontFamily: "monospace",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                    whiteSpace: "nowrap",
+                    textAlign: "left",
+                  }}
+                >
+                  {inviteUrl}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopy}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    padding: "6px 12px",
+                    borderRadius: "6px",
+                    border: "none",
+                    backgroundColor: effectiveQrMode === "free" ? "#b45309" : "#111827",
+                    color: "#ffffff",
+                    fontSize: "12px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    flexShrink: 0,
+                  }}
+                >
+                  {copied ? <Check size={14} /> : <Copy size={14} />}
+                  <span>{copied ? "コピー済" : "URLコピー"}</span>
+                </button>
+              </div>
+            </>
+          ) : (
+            <div style={{ fontSize: "12.5px", color: "#92400e", padding: "12px 0" }}>
+              上の「専用無料QRを発行」ボタンを押すと、一回限りの専用トークンURLとQRコードが生成されます。
+            </div>
+          )}
+
+          {effectiveQrMode === "free" && freeTokens.length > 0 && (
+            <div
               style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: "4px",
-                padding: "6px 12px",
-                borderRadius: "6px",
-                border: "none",
-                backgroundColor: effectiveQrMode === "free" ? "#b45309" : "#111827",
-                color: "#ffffff",
-                fontSize: "12px",
-                fontWeight: 700,
-                cursor: "pointer",
-                flexShrink: 0,
+                maxWidth: "460px",
+                margin: "16px auto 0",
+                textAlign: "left",
+                borderTop: "1px solid #fde68a",
+                paddingTop: "12px",
               }}
             >
-              {copied ? <Check size={14} /> : <Copy size={14} />}
-              <span>{copied ? "コピー済" : "URLコピー"}</span>
-            </button>
-          </div>
+              <div style={{ fontSize: "12px", fontWeight: 700, color: "#92400e", marginBottom: "8px" }}>
+                発行済み専用トークン（最新{freeTokens.length}件）
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                {freeTokens.slice(0, 10).map((tok) => {
+                  const isRevoked = Boolean(tok.revoked_at);
+                  const isExpired = Date.parse(tok.expires_at) <= Date.now();
+                  const isExhausted = tok.used_count >= tok.max_uses;
+                  const statusLabel = isRevoked
+                    ? "失効済"
+                    : isExpired
+                      ? "期限切"
+                      : isExhausted
+                        ? "上限達"
+                        : "有効";
+                  return (
+                    <div
+                      key={tok.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "8px",
+                        padding: "7px 10px",
+                        borderRadius: "6px",
+                        backgroundColor: "#ffffff",
+                        border: "1px solid #f3f4f6",
+                        fontSize: "12px",
+                      }}
+                    >
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontWeight: 700, color: "#111827" }}>
+                          <span style={{ fontFamily: "monospace" }}>{tok.token_prefix}…</span>{" "}
+                          {tok.label || "（メモなし）"}
+                        </div>
+                        <div style={{ fontSize: "11px", color: "#6b7280" }}>
+                          使用 {tok.used_count}/{tok.max_uses} ・ 期限 {tok.expires_at.slice(0, 10)} ・{" "}
+                          <strong>{statusLabel}</strong>
+                        </div>
+                      </div>
+                      {!isRevoked && !isExpired && !isExhausted && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevokeFreeToken(tok.id)}
+                          style={{
+                            padding: "4px 9px",
+                            borderRadius: "5px",
+                            border: "1px solid #fca5a5",
+                            backgroundColor: "#fef2f2",
+                            color: "#b91c1c",
+                            fontSize: "11.5px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                            flexShrink: 0,
+                          }}
+                        >
+                          失効
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
         {/* 2. 紹介実績（今月の収益予定 ＋ 招待者一覧［生きてる人のみ］） */}

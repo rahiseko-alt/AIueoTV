@@ -4,6 +4,23 @@ handover.md の保存上限（3 件）を超えて押し出された古いメモ
 会話開始時には読み込まれない。過去の経緯を掘り返すときだけ開く。新しいものを一番上に来るよう足す。
 
 ---
+## 2026-12-06 認証をGoogleアカウントのみに統一（PR #12・#13 マージ）
+
+**決めたこと**
+
+- Google OAuth をメイン認証にし（PR #12）、PR #13 で右上「ログイン」ボタンとメール登録・ログイン導線を削除してGoogleのみに統一。ボタン文言は「Googleアカウントで始める（新規登録・ログイン）」
+- メール登録済みの既存アカウントは画面から入れなくなる（利用者了承済み）
+- 利用者側で Supabase の Google プロバイダは ENABLED 済み
+
+**次にやること**
+
+- Supabase の URL Configuration（Site URL / Redirect URLs に `https://aiueotv.vercel.app/**`）と、SQL `alter table public.profiles add column if not exists avatar_url text;` の実行を確認する
+- 本番でGoogleログイン→マイページでGoogleアイコンが出るか確認する
+
+**未解決の問題**
+
+- Stripe 実決済連携は未接続
+
 ## 2026-12-06 Googleアカウント認証（Google OAuth）をメイン認証方式として実装（PR #12 作成）
 
 **決めたこと**
