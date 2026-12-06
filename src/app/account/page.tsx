@@ -29,7 +29,9 @@ import {
   SubscriptionStatus,
   MAX_DEVICES_PER_ACCOUNT,
   getAccountAccessSummary,
+  getRoleBadges,
 } from "@/lib/rbac";
+import { UserAvatar } from "@/components/UserAvatar";
 import { isUuid } from "@/lib/supabase/mappers";
 import type { AccountActivityResponse } from "@/app/api/crm/accounts/[id]/route";
 
@@ -343,7 +345,7 @@ function MemberAccountContent() {
               }}
             >
               <ArrowLeft size={16} />
-              <span>ホームへ</span>
+              <span>トップへ</span>
             </Link>
             <span style={{ color: "#3f3f3f" }}>|</span>
             <Link
@@ -385,10 +387,9 @@ function MemberAccountContent() {
         </div>
       </header>
 
-      {/* Mobile Tab Bar (4 equal columns, no horizontal scroll) */}
+      {/* Mobile Tab Bar (Clean YouTube-style underline tabs) */}
       <div className="account-mobile-tabs">
         {TABS.map((t) => {
-          const Icon = t.icon;
           const active = activeTab === t.key;
           return (
             <button
@@ -397,23 +398,21 @@ function MemberAccountContent() {
               onClick={() => selectTab(t.key)}
               style={{
                 display: "flex",
-                flexDirection: "column",
                 alignItems: "center",
                 justifyContent: "center",
-                gap: "3px",
-                minHeight: "50px",
-                padding: "6px 4px",
-                borderRadius: "10px",
+                minHeight: "44px",
+                padding: "10px 4px",
+                borderRadius: 0,
                 border: "none",
-                backgroundColor: active ? "#f1f1f1" : "#1c1c1c",
-                color: active ? "#0f0f0f" : "#cccccc",
-                fontSize: "11px",
-                fontWeight: active ? 800 : 700,
+                borderBottom: active ? "2px solid #ffffff" : "2px solid transparent",
+                backgroundColor: "transparent",
+                color: active ? "#ffffff" : "#8c8c8c",
+                fontSize: "13px",
+                fontWeight: active ? 700 : 500,
                 whiteSpace: "nowrap",
                 cursor: "pointer",
               }}
             >
-              <Icon size={16} />
               <span>{t.shortLabel}</span>
             </button>
           );
@@ -537,106 +536,81 @@ function MemberAccountContent() {
           {/* TAB 1: ホーム（YouTubeマイページ風） */}
           {activeTab === "home" && (
             <>
-              {/* Profile Header */}
+              {/* Profile Header (Clean: Google avatar + plain text status & role, zero noisy badges/duplicate pills) */}
               <section
                 style={{
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "space-between",
-                  gap: "18px",
+                  gap: "16px",
                   flexWrap: "wrap",
-                  paddingBottom: "22px",
-                  borderBottom: "1px solid #272727",
+                  paddingBottom: "20px",
+                  borderBottom: "1px solid #262626",
                 }}
               >
-                <div className="account-profile-header" style={{ width: "100%" }}>
-                  <div className="account-profile-avatar">
-                    {currentUser.name.slice(0, 1).toUpperCase()}
-                  </div>
+                <div className="account-profile-header" style={{ width: "100%", alignItems: "center" }}>
+                  <UserAvatar
+                    name={currentUser.name}
+                    email={currentUser.email}
+                    avatarUrl={currentUser.avatarUrl}
+                    size={58}
+                  />
 
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                      <h1
-                        style={{
-                          fontSize: "22px",
-                          fontWeight: 900,
-                          color: "#ffffff",
-                          overflowWrap: "anywhere",
-                        }}
-                      >
-                        {currentUser.name}
-                      </h1>
-                      <span
-                        style={{
-                          padding: "3px 10px",
-                          borderRadius: "999px",
-                          fontSize: "11.5px",
-                          fontWeight: 800,
-                          backgroundColor:
-                            accessSummary.tone === "paid"
-                              ? "rgba(34,197,94,0.18)"
-                              : accessSummary.tone === "free"
-                                ? "rgba(254,234,59,0.18)"
-                                : "rgba(255,255,255,0.1)",
-                          color:
-                            accessSummary.tone === "paid"
-                              ? "#4ade80"
-                              : accessSummary.tone === "free"
-                                ? "#feea3b"
-                                : "#aaaaaa",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {accessSummary.shortLabel}
-                      </span>
-                    </div>
+                    <h1
+                      style={{
+                        fontSize: "20px",
+                        fontWeight: 700,
+                        color: "#ffffff",
+                        overflowWrap: "anywhere",
+                        margin: 0,
+                      }}
+                    >
+                      {currentUser.name}
+                    </h1>
                     <div
                       style={{
                         fontSize: "13px",
-                        color: "#aaaaaa",
-                        marginTop: "4px",
+                        color: "#9ca3af",
+                        marginTop: "3px",
                         overflowWrap: "anywhere",
                       }}
                     >
                       {currentUser.email}
                     </div>
-                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginTop: "10px" }}>
-                      <button
-                        type="button"
-                        onClick={() => selectTab("settings")}
-                        style={{
-                          padding: "7px 14px",
-                          borderRadius: "999px",
-                          border: "none",
-                          backgroundColor: "#272727",
-                          color: "#f1f1f1",
-                          fontSize: "12.5px",
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        プロフィール編集
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => selectTab("plan")}
-                        style={{
-                          padding: "7px 14px",
-                          borderRadius: "999px",
-                          border: "none",
-                          backgroundColor:
-                            isSubscribed || isUnlimitedFree ? "#272727" : "#feea3b",
-                          color: isSubscribed || isUnlimitedFree ? "#f1f1f1" : "#0f0f0f",
-                          fontSize: "12.5px",
-                          fontWeight: 800,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {isSubscribed || isUnlimitedFree
-                          ? "プラン・視聴権限を確認"
-                          : "月額 ¥1,000 で見放題を始める"}
-                      </button>
+                    <div
+                      style={{
+                        fontSize: "12.5px",
+                        color: "#b3b3b3",
+                        marginTop: "5px",
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <div>{accessSummary.label}</div>
+                      <div style={{ color: "#8c8c8c", marginTop: "1px" }}>
+                        {getRoleBadges(currentUser).join(" / ")}
+                      </div>
                     </div>
+                    {!isSubscribed && !isUnlimitedFree && (
+                      <div style={{ marginTop: "10px" }}>
+                        <button
+                          type="button"
+                          onClick={() => selectTab("plan")}
+                          style={{
+                            padding: "8px 16px",
+                            borderRadius: "6px",
+                            border: "none",
+                            backgroundColor: "#feea3b",
+                            color: "#0f0f0f",
+                            fontSize: "13px",
+                            fontWeight: 700,
+                            cursor: "pointer",
+                          }}
+                        >
+                          見放題プランを始める（月額 ¥1,000）
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </section>

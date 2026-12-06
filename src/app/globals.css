@@ -1024,8 +1024,9 @@ textarea {
   .account-mobile-tabs {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 4px;
-    padding: 8px 10px;
+    gap: 0;
+    padding: 0 8px;
+    border-bottom: 1px solid #262626;
   }
   .account-mobile-portals {
     display: block;

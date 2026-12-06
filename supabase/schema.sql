@@ -34,6 +34,8 @@ alter table public.profiles
   add column if not exists free_access_expires_at timestamptz default (now() + interval '14 days');
 alter table public.profiles
   add column if not exists count_free_watch_for_payout boolean not null default false;
+alter table public.profiles
+  add column if not exists avatar_url text;
 
 create or replace function public.lock_referred_by()
 returns trigger language plpgsql as $$

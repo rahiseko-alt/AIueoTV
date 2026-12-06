@@ -11,6 +11,7 @@ export interface ProfileRow {
   id: string;
   email: string;
   display_name: string;
+  avatar_url?: string | null;
   is_player: boolean;
   is_referrer: boolean;
   is_admin: boolean;
@@ -127,6 +128,7 @@ export function mapProfileRowToUserAccount(
     crmCode: `USR-${row.id.slice(0, 6).toUpperCase()}`,
     name: row.display_name || row.email.split("@")[0] || "ユーザー",
     email: row.email,
+    avatarUrl: row.avatar_url ?? null,
     isPlayer: Boolean(row.is_player),
     isReferrer: Boolean(row.is_referrer),
     isAdmin: Boolean(row.is_admin),

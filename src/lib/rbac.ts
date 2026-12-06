@@ -36,6 +36,7 @@ export interface UserAccount {
   crmCode: string;
   name: string;
   email: string;
+  avatarUrl?: string | null;
   // 1-ID Multi-Role Flags
   isPlayer: boolean;
   isReferrer: boolean;
