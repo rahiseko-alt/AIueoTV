@@ -25,6 +25,7 @@ import {
 } from "@/lib/rbac";
 import { AuthGateView } from "@/components/AuthGateView";
 import { UserAvatar } from "@/components/UserAvatar";
+import { MotionLoader } from "@/components/MotionLoader";
 
 const POPULAR_SEARCH_KEYWORDS = [
   "24時間テレビ",
@@ -99,6 +100,7 @@ export default function DropoutStyleBrowsePage() {
   const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
   const [watchSessionToken, setWatchSessionToken] = useState<string | null>(null);
   const [isLoadingPlayback, setIsLoadingPlayback] = useState(false);
+  const [isPlayerBuffering, setIsPlayerBuffering] = useState(false);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [playbackRetryKey, setPlaybackRetryKey] = useState(0);
   const [commentText, setCommentText] = useState("");
@@ -191,6 +193,7 @@ export default function DropoutStyleBrowsePage() {
     setWatchSessionToken(null);
     setPlaybackError(null);
     setIsLoadingPlayback(false);
+    setIsPlayerBuffering(false);
 
     if (!activeProgramId) return;
 
@@ -225,6 +228,7 @@ export default function DropoutStyleBrowsePage() {
           setWatchSessionToken(null);
           return;
         }
+        setIsPlayerBuffering(true);
         setPlaybackUrl(res.playbackUrl);
         setWatchSessionToken(res.watchSessionToken || null);
       })
@@ -250,6 +254,14 @@ export default function DropoutStyleBrowsePage() {
     playbackRetryKey,
     requestProgramPlayback,
   ]);
+
+  useEffect(() => {
+    if (!isPlayerBuffering) return;
+    const timer = window.setTimeout(() => {
+      setIsPlayerBuffering(false);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [isPlayerBuffering]);
 
   const subscribeBunnyIframeEvents = useCallback(() => {
     const win = bunnyIframeRef.current?.contentWindow;
@@ -1293,21 +1305,9 @@ export default function DropoutStyleBrowsePage() {
                     </Link>
                   </div>
                 ) : isLoadingPlayback ? (
-                  <div
-                    style={{
-                      position: "absolute",
-                      inset: 0,
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "center",
-                      color: "#bebebb",
-                      fontSize: "14px",
-                      fontWeight: 700,
-                      backgroundColor: "#0a0a0a",
-                    }}
-                  >
-                    再生の準備をしています...
-                  </div>
+                  <MotionLoader
+                    seed={`${activeProgramId || "prog"}-${playbackRetryKey}`}
+                  />
                 ) : playbackError || !playbackUrl ? (
                   <div
                     style={{
@@ -1344,55 +1344,77 @@ export default function DropoutStyleBrowsePage() {
                     </button>
                   </div>
                 ) : playbackUrl.includes("iframe.mediadelivery.net") ? (
-                  <iframe
-                    ref={bunnyIframeRef}
-                    key={playbackUrl}
-                    src={playbackUrl}
-                    loading="eager"
-                    onLoad={subscribeBunnyIframeEvents}
-                    allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
-                    allowFullScreen
-                    style={{
-                      border: 0,
-                      position: "absolute",
-                      inset: 0,
-                      width: "100%",
-                      height: "100%",
-                    }}
-                  />
+                  <>
+                    <iframe
+                      ref={bunnyIframeRef}
+                      key={playbackUrl}
+                      src={playbackUrl}
+                      loading="eager"
+                      onLoad={() => {
+                        subscribeBunnyIframeEvents();
+                        setIsPlayerBuffering(false);
+                      }}
+                      allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
+                      allowFullScreen
+                      style={{
+                        border: 0,
+                        position: "absolute",
+                        inset: 0,
+                        width: "100%",
+                        height: "100%",
+                      }}
+                    />
+                    {isPlayerBuffering && (
+                      <MotionLoader
+                        seed={`${activeProgramId || "prog"}-${playbackRetryKey}`}
+                      />
+                    )}
+                  </>
                 ) : (
-                  <video
-                    ref={htmlVideoRef}
-                    key={playbackUrl}
-                    src={playbackUrl}
-                    poster={activeVideoProgram.heroBannerUrl}
-                    controls
-                    autoPlay
-                    muted
-                    playsInline
-                    onPlaying={() => {
-                      if (
-                        document.visibilityState === "visible" &&
-                        totalWatchedInSessionRef.current < activeProgramMaxDurationSec
-                      ) {
-                        isActuallyPlayingRef.current = true;
-                      }
-                    }}
-                    onPause={() => {
-                      isActuallyPlayingRef.current = false;
-                    }}
-                    onWaiting={() => {
-                      isActuallyPlayingRef.current = false;
-                    }}
-                    onEnded={() => {
-                      isActuallyPlayingRef.current = false;
-                      flushWatchRef.current?.(15);
-                    }}
-                    onError={() => {
-                      isActuallyPlayingRef.current = false;
-                    }}
-                    style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
-                  />
+                  <>
+                    <video
+                      ref={htmlVideoRef}
+                      key={playbackUrl}
+                      src={playbackUrl}
+                      poster={activeVideoProgram.heroBannerUrl}
+                      controls
+                      autoPlay
+                      muted
+                      playsInline
+                      onCanPlay={() => {
+                        setIsPlayerBuffering(false);
+                      }}
+                      onPlaying={() => {
+                        setIsPlayerBuffering(false);
+                        if (
+                          document.visibilityState === "visible" &&
+                          totalWatchedInSessionRef.current < activeProgramMaxDurationSec
+                        ) {
+                          isActuallyPlayingRef.current = true;
+                        }
+                      }}
+                      onPause={() => {
+                        isActuallyPlayingRef.current = false;
+                      }}
+                      onWaiting={() => {
+                        isActuallyPlayingRef.current = false;
+                      }}
+                      onEnded={() => {
+                        isActuallyPlayingRef.current = false;
+                        flushWatchRef.current?.(15);
+                      }}
+                      onError={() => {
+                        isActuallyPlayingRef.current = false;
+                        setIsPlayerBuffering(false);
+                      }}
+                      style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+                    />
+                    {isPlayerBuffering && (
+                      <MotionLoader
+                        seed={`${activeProgramId || "prog"}-${playbackRetryKey}`}
+                      />
+                    )}
+                  </>
                 )}
               </div>
               {watchBillingMode === "free" && (
