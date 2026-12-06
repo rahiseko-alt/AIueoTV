@@ -12,15 +12,15 @@
 
 **決めたこと**
 
-- 添付の Netflix 公式画面に合わせ、`src/components/AuthGateView.tsx` と `src/app/globals.css` を完全に同一構造へ刷新した（ブランチ `fix/netflix-exact-top`）
+- 添付の Netflix 公式画面に合わせ、`src/components/AuthGateView.tsx` と `src/app/globals.css` を完全に同一構造へ刷新し、PR #8 を `master` へマージ済み
   - 番組ポスターを斜め配置（`rotate(-10deg)`）したフルブリード背景＋透明ヘッダー（`AIueo TV`＋`ログイン`）
   - フォームを囲う黒い枠を撤去し、見出し・料金1行・案内1行の下に **メールアドレス1欄＋「今すぐ始める >」ボタン** のみを直接配置
   - メールアドレス入力後に次ステップで表示名・パスワード設定へ遷移（右上「ログイン」押下でログインフォームへ切替）
-- `npx tsc --noEmit && npm run build` および Playwright（375×812 / 1280×800）で Step 1 → Step 2 の遷移と表示を確認して PR を提出
+- `npx tsc --noEmit && npm run build` および Playwright（375×812 / 1280×800）で Step 1 → Step 2 の遷移と表示を確認済み
 
 **次にやること**
 
-- 利用者の確認後に `fix/netflix-exact-top` の PR を `master` へマージする
+- 本番サイト（`https://aiueotv.vercel.app/`）で未ログインTOP・運営2種QR・同時接続制御・Studio有効/無料表示の動作を確認する
 
 **未解決の問題**
 
