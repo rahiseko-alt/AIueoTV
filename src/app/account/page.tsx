@@ -18,7 +18,6 @@ import {
   ChevronRight,
   ArrowLeft,
   Pencil,
-  AlertCircle,
   MessageSquare,
   Building2,
   Smartphone,
@@ -26,7 +25,6 @@ import {
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
 import {
-  SubscriptionStatus,
   MAX_DEVICES_PER_ACCOUNT,
   getAccountAccessSummary,
   getLicenseText,
@@ -66,12 +64,15 @@ function formatDateTime(iso: string): string {
 function MemberAccountContent() {
   const router = useRouter();
   const {
-    accounts,
     currentUser,
+    referrerName,
+    referralSummary,
     programs,
     viewerWatchMap,
     currentDeviceId,
     currentDeviceLabel,
+    fetchWithAuth,
+    refreshAccount,
     updateAccountProfile,
     logout,
   } = usePlatform();
@@ -82,7 +83,6 @@ function MemberAccountContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [copiedInvite, setCopiedInvite] = useState(false);
-  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [activity, setActivity] = useState<AccountActivityResponse | null>(null);
 
   useEffect(() => {
@@ -106,9 +106,10 @@ function MemberAccountContent() {
   }, [currentUser?.name]);
 
   useEffect(() => {
-    if (!currentUser?.id) return;
+    if (!currentUser?.id || !isUuid(currentUser.id)) return;
     let cancelled = false;
-    fetch(`/api/crm/accounts/${encodeURIComponent(currentUser.id)}`, {
+    void refreshAccount();
+    fetchWithAuth("/api/account/activity", {
       cache: "no-store",
     })
       .then((res) => (res.ok ? res.json() : null))
@@ -119,7 +120,7 @@ function MemberAccountContent() {
     return () => {
       cancelled = true;
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, fetchWithAuth, refreshAccount]);
 
   const selectTab = (tab: AccountTab) => {
     setActiveTab(tab);
@@ -142,19 +143,6 @@ function MemberAccountContent() {
     () => new Map(programs.map((p) => [p.id, p])),
     [programs]
   );
-
-  const referrerAccount = useMemo(() => {
-    if (!currentUser?.referredByUserId) return null;
-    return accounts.find((a) => a.id === currentUser.referredByUserId) || null;
-  }, [accounts, currentUser?.referredByUserId]);
-
-  const activeInvitees = useMemo(() => {
-    if (!currentUser) return [];
-    return accounts.filter(
-      (a) =>
-        a.referredByUserId === currentUser.id && a.subscriptionStatus === "継続中"
-    );
-  }, [accounts, currentUser]);
 
   const myPrograms = useMemo(() => {
     if (!currentUser) return [];
@@ -211,6 +199,8 @@ function MemberAccountContent() {
   const accessSummary = getAccountAccessSummary(currentUser);
   const isUnlimitedFree = !isSubscribed && currentUser.freeAccessType === "unlimited";
   const hasCreatorOrPartner = currentUser.isReferrer || currentUser.isPlayer;
+  const activeReferralCount = referralSummary?.activeCount ?? 0;
+  const monthlyScheduledReferralRevenue = referralSummary?.monthlyScheduledRevenue ?? 0;
   const refCode =
     currentUser.referralCode || `ref-${currentUser.crmCode.toLowerCase()}`;
   const origin =
@@ -232,26 +222,6 @@ function MemberAccountContent() {
       );
       setIsEditingName(false);
       showToast("お名前を変更しました");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleSubscriptionChange = async (nextStatus: SubscriptionStatus) => {
-    if (isSaving) return;
-    setIsSaving(true);
-    try {
-      await updateAccountProfile(
-        currentUser.id,
-        { subscriptionStatus: nextStatus },
-        { selfService: isUuid(currentUser.id) }
-      );
-      setShowCancelConfirm(false);
-      showToast(
-        nextStatus === "継続中"
-          ? "見放題プランを開始しました"
-          : "見放題プランを解約しました"
-      );
     } finally {
       setIsSaving(false);
     }
@@ -596,7 +566,7 @@ function MemberAccountContent() {
                             cursor: "pointer",
                           }}
                         >
-                          見放題プランを始める（月額 ¥1,000）
+                          プラン・お支払いを見る
                         </button>
                       </div>
                     )}
@@ -783,9 +753,9 @@ function MemberAccountContent() {
                             marginTop: "4px",
                           }}
                         >
-                          ¥{(activeInvitees.length * 200).toLocaleString()}
+                          ¥{monthlyScheduledReferralRevenue.toLocaleString()}
                           <span style={{ fontSize: "13px", color: "#aaaaaa", marginLeft: "8px" }}>
-                            ({activeInvitees.length}名継続中)
+                            ({activeReferralCount}名継続中)
                           </span>
                         </div>
                         <div style={{ display: "flex", gap: "8px", marginTop: "14px", flexWrap: "wrap" }}>
@@ -1159,7 +1129,7 @@ function MemberAccountContent() {
                         : "すべてのオリジナル番組が見放題になります。月額料金の60%（600円）は、あなたが見た番組のクリエイターへ視聴時間に応じて届けられます。"}
                   </p>
 
-                  {referrerAccount && (
+                  {referrerName && (
                     <div
                       style={{
                         padding: "10px 14px",
@@ -1169,93 +1139,24 @@ function MemberAccountContent() {
                         color: "#d4d4d4",
                       }}
                     >
-                      <strong>{referrerAccount.name}</strong> さんの紹介で登録されています
+                      <strong>{referrerName}</strong> さんの紹介で登録されています
                     </div>
                   )}
 
                   {isSubscribed ? (
-                    showCancelConfirm ? (
-                      <div
-                        style={{
-                          padding: "16px",
-                          borderRadius: "10px",
-                          backgroundColor: "rgba(239,68,68,0.12)",
-                          border: "1px solid rgba(239,68,68,0.35)",
-                        }}
-                      >
-                        <div
-                          style={{
-                            display: "flex",
-                            alignItems: "center",
-                            gap: "6px",
-                            fontSize: "14px",
-                            fontWeight: 800,
-                            color: "#fca5a5",
-                            marginBottom: "6px",
-                          }}
-                        >
-                          <AlertCircle size={16} />
-                          <span>本当に解約しますか？</span>
-                        </div>
-                        <p style={{ fontSize: "13px", color: "#e5e5e5", marginBottom: "12px" }}>
-                          いつでも同じアカウントから再開できます。
-                        </p>
-                        <div style={{ display: "flex", gap: "10px" }}>
-                          <button
-                            type="button"
-                            disabled={isSaving}
-                            onClick={() => handleSubscriptionChange("解約済")}
-                            style={{
-                              padding: "8px 16px",
-                              borderRadius: "8px",
-                              border: "none",
-                              backgroundColor: "#dc2626",
-                              color: "#ffffff",
-                              fontSize: "13px",
-                              fontWeight: 800,
-                              cursor: "pointer",
-                            }}
-                          >
-                            解約する
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowCancelConfirm(false)}
-                            style={{
-                              padding: "8px 16px",
-                              borderRadius: "8px",
-                              border: "1px solid #404040",
-                              backgroundColor: "transparent",
-                              color: "#f1f1f1",
-                              fontSize: "13px",
-                              fontWeight: 700,
-                              cursor: "pointer",
-                            }}
-                          >
-                            やめる
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => setShowCancelConfirm(true)}
-                          style={{
-                            padding: "10px 18px",
-                            borderRadius: "8px",
-                            border: "1px solid #3f3f3f",
-                            backgroundColor: "transparent",
-                            color: "#aaaaaa",
-                            fontSize: "13.5px",
-                            fontWeight: 700,
-                            cursor: "pointer",
-                          }}
-                        >
-                          メンバーシップを解約する
-                        </button>
-                      </div>
-                    )
+                    <div
+                      style={{
+                        padding: "14px 16px",
+                        borderRadius: "10px",
+                        backgroundColor: "#222222",
+                        border: "1px solid #333333",
+                        fontSize: "13px",
+                        color: "#d4d4d4",
+                        lineHeight: 1.65,
+                      }}
+                    >
+                      現在、見放題プランをご利用中です。お支払い方法の変更や解約をご希望の場合は、現在オンライン決済（Stripe）ポータル連携準備中のため、運営管理者へお問い合わせください。
+                    </div>
                   ) : isUnlimitedFree ? (
                     <div
                       style={{
@@ -1271,26 +1172,18 @@ function MemberAccountContent() {
                       支払不要（無期限無料）が有効です。お支払い手続きは必要ありません。
                     </div>
                   ) : (
-                    <div>
-                      <button
-                        type="button"
-                        disabled={isSaving}
-                        onClick={() => handleSubscriptionChange("継続中")}
-                        style={{
-                          padding: "12px 24px",
-                          borderRadius: "999px",
-                          border: "none",
-                          backgroundColor: "#feea3b",
-                          color: "#0f0f0f",
-                          fontSize: "14.5px",
-                          fontWeight: 900,
-                          cursor: "pointer",
-                        }}
-                      >
-                        {currentUser.subscriptionStatus === "解約済"
-                          ? "見放題プランを再開する（月額 ¥1,000）"
-                          : "見放題プランを始める（月額 ¥1,000）"}
-                      </button>
+                    <div
+                      style={{
+                        padding: "14px 16px",
+                        borderRadius: "10px",
+                        backgroundColor: "#222222",
+                        border: "1px solid #333333",
+                        fontSize: "13px",
+                        color: "#d4d4d4",
+                        lineHeight: 1.65,
+                      }}
+                    >
+                      現在オンライン決済（Stripe）の接続準備中です。有料プランのお申し込み・再開をご希望の方は運営管理者へお問い合わせください。
                     </div>
                   )}
                 </div>

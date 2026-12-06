@@ -3,7 +3,6 @@
 import React, { useState, useRef } from "react";
 import Link from "next/link";
 import * as tus from "tus-js-client";
-import { uploadPresigned } from "@vercel/blob/client";
 import { Upload, CheckCircle2, ArrowLeft, Film, Trash2 } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
@@ -24,7 +23,16 @@ function formatSecondsToTimestamp(totalSec: number): { timestamp: string; minute
 }
 
 function PlayerStudioContent() {
-  const { programs, players, currentPlayer, currentUser, setCurrentPlayerId, registerProgram, deleteProgram } = usePlatform();
+  const {
+    programs,
+    players,
+    currentPlayer,
+    currentUser,
+    setCurrentPlayerId,
+    fetchWithAuth,
+    registerProgram,
+    deleteProgram,
+  } = usePlatform();
 
   const [newTitle, setNewTitle] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -47,7 +55,7 @@ function PlayerStudioContent() {
     ? programs.filter(
         (p) =>
           p.playerId === currentUser!.id ||
-          (currentUser!.isAdmin && !INITIAL_PROGRAM_IDS.has(p.id))
+          (currentUser!.isAdmin && !p.isDemo && !INITIAL_PROGRAM_IDS.has(p.id))
       )
     : programs.filter((p) => p.playerId === currentPlayer.id);
   const myValidWatchMinutes = myPrograms.reduce((acc, p) => acc + p.totalWatchMinutes, 0);
@@ -135,13 +143,13 @@ function PlayerStudioContent() {
 
     try {
       // 1. Create video in Bunny Stream and receive signed TUS upload credentials
-      const initRes = await fetch("/api/bunny/create", {
+      const initRes = await fetchWithAuth("/api/bunny/create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: newTitle.trim() }),
       });
 
-      const initData = (await initRes.json()) as {
+      const initData = (await initRes.json().catch(() => ({}))) as {
         libraryId?: string;
         videoId?: string;
         expirationTime?: number;
@@ -183,15 +191,22 @@ function PlayerStudioContent() {
         upload.start();
       });
 
-      // 3. Upload instant thumbnail frame to Blob (prevents blank thumb during initial 10s HLS encode)
+      // 3. Upload instant thumbnail frame to Blob via authenticated FormData POST (prevents blank thumb during initial 10s HLS encode)
       let finalThumbUrl: string | undefined = initData.thumbnailUrl;
       if (thumbnailBlob) {
         try {
-          const thumbResult = await uploadPresigned(`thumbnails/${Date.now()}.jpg`, thumbnailBlob, {
-            access: "public",
-            handleUploadUrl: "/api/blob/upload",
+          const formData = new FormData();
+          formData.append("file", thumbnailBlob, "thumbnail.jpg");
+          const thumbRes = await fetchWithAuth("/api/blob/upload", {
+            method: "POST",
+            body: formData,
           });
-          finalThumbUrl = thumbResult.url;
+          if (thumbRes.ok) {
+            const thumbResult = (await thumbRes.json()) as { url?: string };
+            if (thumbResult.url) {
+              finalThumbUrl = thumbResult.url;
+            }
+          }
         } catch {
           // Fallback to Bunny Stream auto-generated thumbnail
         }
@@ -645,10 +660,10 @@ function PlayerStudioContent() {
                   <button
                     type="button"
                     aria-label={`${prog.title}を削除`}
-                    onClick={() => {
+                    onClick={async () => {
                       if (window.confirm(`「${prog.title}」を削除しますか？`)) {
-                        deleteProgram(prog.id);
-                        setToast("削除しました");
+                        const ok = await deleteProgram(prog.id);
+                        setToast(ok ? "削除しました" : "削除に失敗しました");
                         setTimeout(() => setToast(null), 3000);
                       }
                     }}

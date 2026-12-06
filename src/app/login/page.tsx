@@ -12,7 +12,11 @@ import { UserAvatar } from "@/components/UserAvatar";
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") || "/";
+  const rawNext = searchParams.get("next") || "/";
+  const nextPath =
+    rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/\\")
+      ? rawNext
+      : "/";
   const refCode = searchParams.get("ref") || undefined;
   const inviteMode = searchParams.get("invite") === "free" ? "free" : undefined;
   const modeParam = searchParams.get("mode");

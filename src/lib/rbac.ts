@@ -4,6 +4,8 @@ export type SubscriptionStatus = "継続中" | "解約済" | "未契約";
 
 export type FreeAccessType = "none" | "two_weeks" | "unlimited";
 
+export type BillingSource = "none" | "stripe" | "manual_comp" | "manual_test";
+
 export const FREE_ACCESS_LABELS: Record<FreeAccessType, string> = {
   none: "無し",
   two_weeks: "2週間",
@@ -24,6 +26,7 @@ export interface UserDeviceRecord {
 
 export interface UserSessionSummary {
   activeSessionId?: string | null;
+  hasActiveSession?: boolean;
   activeDeviceId?: string | null;
   activeDeviceLabel?: string | null;
   lastHeartbeatAt?: string | null;
@@ -48,6 +51,7 @@ export interface UserAccount {
   referredByUserId: string | null;
   // Billing & Free Access (支払無し権限: 無し / 2週間 / 無期限)
   subscriptionStatus: SubscriptionStatus;
+  billingSource?: BillingSource;
   freeAccessType: FreeAccessType;
   freeAccessExpiresAt: string | null;
   /** 原則 false（非カウント）。true にすると無料視聴分もプレイヤー報酬の有効視聴時間に算入 */

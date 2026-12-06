@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect, useRef } from "react";
+import React, { useState, useMemo, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 import {
   Search,
@@ -82,7 +82,8 @@ export default function DropoutStyleBrowsePage() {
     pendingReferralCode,
     sessionConflict,
     deviceLimitError,
-    addWatchMinutes,
+    requestProgramPlayback,
+    reportVerifiedWatchHeartbeat,
     addComment,
     logout,
   } = usePlatform();
@@ -95,11 +96,27 @@ export default function DropoutStyleBrowsePage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchSort, setSearchSort] = useState<"relevance" | "newest" | "watchtime">("relevance");
   const [activeVideoProgram, setActiveVideoProgram] = useState<ProgramItem | null>(null);
+  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+  const [watchSessionToken, setWatchSessionToken] = useState<string | null>(null);
+  const [isLoadingPlayback, setIsLoadingPlayback] = useState(false);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [playbackRetryKey, setPlaybackRetryKey] = useState(0);
   const [commentText, setCommentText] = useState("");
   const [programComments, setProgramComments] = useState<ProgramCommentItem[]>([]);
   const [shareMsg, setShareMsg] = useState<string | null>(null);
   const [row1Offset, setRow1Offset] = useState(0);
   const hasOpenedDeepLinkRef = useRef(false);
+
+  const htmlVideoRef = useRef<HTMLVideoElement | null>(null);
+  const bunnyIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const isActuallyPlayingRef = useRef<boolean>(false);
+  const unsentPlayedSecondsRef = useRef<number>(0);
+  const totalWatchedInSessionRef = useRef<number>(0);
+  const seqRef = useRef<number>(0);
+  const lastHeartbeatSentAtMsRef = useRef<number>(0);
+  const heartbeatInFlightRef = useRef<boolean>(false);
+  const lastIframeTimeSecondsRef = useRef<number | null>(null);
+  const flushWatchRef = useRef<((minSeconds: number) => void) | null>(null);
 
   const canWatch = hasWatchAccess(currentUser);
   const watchBillingMode = getWatchBillingMode(currentUser);
@@ -117,6 +134,9 @@ export default function DropoutStyleBrowsePage() {
   useEffect(() => {
     if (sessionConflict || deviceLimitError) {
       setActiveVideoProgram(null);
+      setPlaybackUrl(null);
+      setWatchSessionToken(null);
+      isActuallyPlayingRef.current = false;
     }
   }, [sessionConflict, deviceLimitError]);
 
@@ -159,22 +179,20 @@ export default function DropoutStyleBrowsePage() {
   }, [programs, currentUser]);
 
   const activeProgramId = activeVideoProgram?.id || null;
+  const activeProgramMaxDurationSec = Math.max(
+    1,
+    activeVideoProgram?.durationSeconds || (activeVideoProgram?.durationMinutes || 1) * 60
+  );
 
+  // Fetch comments & signed playback URL + watchSessionToken when program modal opens
   useEffect(() => {
     setProgramComments([]);
-    if (!activeProgramId) return;
+    setPlaybackUrl(null);
+    setWatchSessionToken(null);
+    setPlaybackError(null);
+    setIsLoadingPlayback(false);
 
-    const shouldTrackWatch = canWatch && !sessionConflict && !deviceLimitError;
-    const initialTimer = shouldTrackWatch
-      ? window.setTimeout(() => {
-          addWatchMinutes(activeProgramId, 1);
-        }, 10000)
-      : null;
-    const intervalId = shouldTrackWatch
-      ? window.setInterval(() => {
-          addWatchMinutes(activeProgramId, 1);
-        }, 60000)
-      : null;
+    if (!activeProgramId) return;
 
     let cancelled = false;
     if (isUuid(activeProgramId)) {
@@ -190,14 +208,308 @@ export default function DropoutStyleBrowsePage() {
         .catch(() => {});
     }
 
+    const shouldLoadPlayback = canWatch && !sessionConflict && !deviceLimitError;
+    if (!shouldLoadPlayback) {
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    setIsLoadingPlayback(true);
+    requestProgramPlayback(activeProgramId)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.error || !res.playbackUrl) {
+          setPlaybackError(res.error || "再生URLを取得できませんでした");
+          setPlaybackUrl(null);
+          setWatchSessionToken(null);
+          return;
+        }
+        setPlaybackUrl(res.playbackUrl);
+        setWatchSessionToken(res.watchSessionToken || null);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPlaybackError("再生URLの取得に失敗しました");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingPlayback(false);
+        }
+      });
+
     return () => {
       cancelled = true;
-      if (initialTimer !== null) window.clearTimeout(initialTimer);
-      if (intervalId !== null) window.clearInterval(intervalId);
     };
-  }, [activeProgramId, addWatchMinutes, canWatch, sessionConflict, deviceLimitError]);
+  }, [
+    activeProgramId,
+    canWatch,
+    sessionConflict,
+    deviceLimitError,
+    playbackRetryKey,
+    requestProgramPlayback,
+  ]);
 
-  const heroProgram = programs[heroIndex % programs.length] || programs[0];
+  const subscribeBunnyIframeEvents = useCallback(() => {
+    const win = bunnyIframeRef.current?.contentWindow;
+    if (!win) return;
+    const events = ["play", "playing", "pause", "ended", "error", "timeupdate"];
+    for (const ev of events) {
+      try {
+        win.postMessage(
+          JSON.stringify({
+            context: "player.js",
+            version: "0.0.11",
+            method: "addEventListener",
+            value: ev,
+          }),
+          "https://iframe.mediadelivery.net"
+        );
+      } catch {
+        // Ignore postMessage failure
+      }
+    }
+  }, []);
+
+  // Verified real-playback watch tracking (HTML5 <video> & Bunny <iframe> + visibilitychange)
+  useEffect(() => {
+    isActuallyPlayingRef.current = false;
+    unsentPlayedSecondsRef.current = 0;
+    totalWatchedInSessionRef.current = 0;
+    seqRef.current = 0;
+    lastIframeTimeSecondsRef.current = null;
+
+    const shouldTrack =
+      Boolean(activeProgramId) &&
+      Boolean(playbackUrl) &&
+      Boolean(watchSessionToken) &&
+      isUuid(activeProgramId) &&
+      canWatch &&
+      !sessionConflict &&
+      !deviceLimitError;
+
+    if (!shouldTrack || !activeProgramId || !watchSessionToken) {
+      return;
+    }
+
+    const trackedProgramId = activeProgramId;
+    const trackedToken = watchSessionToken;
+    const maxDurationSec = activeProgramMaxDurationSec;
+
+    if (
+      htmlVideoRef.current &&
+      !htmlVideoRef.current.paused &&
+      !htmlVideoRef.current.ended &&
+      htmlVideoRef.current.readyState >= 3 &&
+      document.visibilityState === "visible"
+    ) {
+      isActuallyPlayingRef.current = true;
+    }
+
+    if (bunnyIframeRef.current) {
+      subscribeBunnyIframeEvents();
+    }
+
+    let effectDisposed = false;
+    heartbeatInFlightRef.current = false;
+
+    const flushWatch = (minSeconds: number) => {
+      const nowMs = Date.now();
+      if (heartbeatInFlightRef.current) return;
+      if (unsentPlayedSecondsRef.current < minSeconds) return;
+      if (nowMs - lastHeartbeatSentAtMsRef.current < 26_000) return;
+
+      const playedSeconds = Math.min(60, unsentPlayedSecondsRef.current);
+      const prevHeartbeatAt = lastHeartbeatSentAtMsRef.current;
+      const nextSeq = seqRef.current + 1;
+      seqRef.current = nextSeq;
+      unsentPlayedSecondsRef.current = Math.max(
+        0,
+        unsentPlayedSecondsRef.current - playedSeconds
+      );
+      lastHeartbeatSentAtMsRef.current = nowMs;
+      heartbeatInFlightRef.current = true;
+
+      void reportVerifiedWatchHeartbeat({
+        programId: trackedProgramId,
+        watchSessionToken: trackedToken,
+        playedSeconds,
+        seq: nextSeq,
+      })
+        .then((res) => {
+          if (effectDisposed) return;
+          if (
+            !res.persisted &&
+            (res.status === 429 || res.status === 500 || res.status === 503 || !res.status)
+          ) {
+            unsentPlayedSecondsRef.current = Math.min(
+              60,
+              unsentPlayedSecondsRef.current + playedSeconds
+            );
+            lastHeartbeatSentAtMsRef.current = prevHeartbeatAt;
+          }
+        })
+        .finally(() => {
+          if (!effectDisposed) {
+            heartbeatInFlightRef.current = false;
+          }
+        });
+    };
+    flushWatchRef.current = flushWatch;
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState !== "visible") {
+        isActuallyPlayingRef.current = false;
+        if (htmlVideoRef.current && !htmlVideoRef.current.paused) {
+          try {
+            htmlVideoRef.current.pause();
+          } catch {
+            // Ignore pause error
+          }
+        }
+        const win = bunnyIframeRef.current?.contentWindow;
+        if (win) {
+          try {
+            win.postMessage(
+              JSON.stringify({
+                context: "player.js",
+                version: "0.0.11",
+                method: "pause",
+              }),
+              "https://iframe.mediadelivery.net"
+            );
+          } catch {
+            // Ignore postMessage failure
+          }
+        }
+      }
+    };
+
+    const handleBunnyMessage = (event: MessageEvent) => {
+      if (event.origin !== "https://iframe.mediadelivery.net") return;
+      type BunnyMessagePayload = {
+        event?: unknown;
+        value?: { seconds?: unknown; duration?: unknown } | unknown;
+      };
+      const parsed: BunnyMessagePayload | null = (() => {
+        if (typeof event.data === "string") {
+          try {
+            return JSON.parse(event.data) as BunnyMessagePayload;
+          } catch {
+            return null;
+          }
+        }
+        if (event.data && typeof event.data === "object") {
+          return event.data as BunnyMessagePayload;
+        }
+        return null;
+      })();
+      if (!parsed || typeof parsed.event !== "string") return;
+
+      const evName = parsed.event.toLowerCase();
+      if (evName === "ready") {
+        subscribeBunnyIframeEvents();
+        return;
+      }
+      if (evName === "play" || evName === "playing") {
+        if (
+          document.visibilityState === "visible" &&
+          totalWatchedInSessionRef.current < maxDurationSec
+        ) {
+          isActuallyPlayingRef.current = true;
+        }
+        return;
+      }
+      if (evName === "pause" || evName === "ended" || evName === "error") {
+        isActuallyPlayingRef.current = false;
+        if (evName === "ended") {
+          flushWatch(15);
+        }
+        return;
+      }
+      if (evName === "timeupdate") {
+        if (
+          document.visibilityState !== "visible" ||
+          totalWatchedInSessionRef.current >= maxDurationSec
+        ) {
+          isActuallyPlayingRef.current = false;
+          return;
+        }
+        const val = parsed.value as { seconds?: unknown } | undefined;
+        if (val && typeof val.seconds === "number" && Number.isFinite(val.seconds)) {
+          if (
+            lastIframeTimeSecondsRef.current !== null &&
+            val.seconds > lastIframeTimeSecondsRef.current &&
+            val.seconds - lastIframeTimeSecondsRef.current < 5
+          ) {
+            isActuallyPlayingRef.current = true;
+          }
+          lastIframeTimeSecondsRef.current = val.seconds;
+        }
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("message", handleBunnyMessage);
+
+    const tickId = window.setInterval(() => {
+      if (
+        htmlVideoRef.current &&
+        (htmlVideoRef.current.paused || htmlVideoRef.current.ended)
+      ) {
+        isActuallyPlayingRef.current = false;
+      }
+      if (!isActuallyPlayingRef.current || document.visibilityState !== "visible") {
+        return;
+      }
+      if (totalWatchedInSessionRef.current >= maxDurationSec) {
+        isActuallyPlayingRef.current = false;
+        flushWatch(15);
+        return;
+      }
+
+      unsentPlayedSecondsRef.current += 1;
+      totalWatchedInSessionRef.current += 1;
+
+      if (totalWatchedInSessionRef.current >= maxDurationSec) {
+        isActuallyPlayingRef.current = false;
+        flushWatch(15);
+        return;
+      }
+
+      if (unsentPlayedSecondsRef.current >= 30) {
+        flushWatch(30);
+      }
+    }, 1000);
+
+    return () => {
+      window.clearInterval(tickId);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("message", handleBunnyMessage);
+      isActuallyPlayingRef.current = false;
+      flushWatch(15);
+      effectDisposed = true;
+      flushWatchRef.current = null;
+      heartbeatInFlightRef.current = false;
+      unsentPlayedSecondsRef.current = 0;
+      totalWatchedInSessionRef.current = 0;
+      seqRef.current = 0;
+      lastIframeTimeSecondsRef.current = null;
+    };
+  }, [
+    activeProgramId,
+    playbackUrl,
+    watchSessionToken,
+    activeProgramMaxDurationSec,
+    canWatch,
+    sessionConflict,
+    deviceLimitError,
+    reportVerifiedWatchHeartbeat,
+    subscribeBunnyIframeEvents,
+  ]);
+
+  const heroProgram = programs.length > 0 ? programs[heroIndex % programs.length] || programs[0] : null;
   const isSearching = searchQuery.trim().length > 0;
 
   // Multi-keyword full-text search across title, subtitle, hook/description, player name, and comments
@@ -278,10 +590,13 @@ export default function DropoutStyleBrowsePage() {
     e.preventDefault();
     const text = commentText.trim();
     if (!activeVideoProgram || !text) return;
-    setCommentText("");
     const created = await addComment(activeVideoProgram.id, text);
     if (created) {
+      setCommentText("");
       setProgramComments((prev) => [created, ...prev]);
+    } else {
+      setShareMsg("コメントを送信できませんでした（文字数・連投間隔・ログイン状態をご確認ください）");
+      setTimeout(() => setShareMsg(null), 3500);
     }
   };
 
@@ -771,7 +1086,9 @@ export default function DropoutStyleBrowsePage() {
               <>
                 <button
                   type="button"
-                  onClick={() => handleOpenPlayer(heroProgram)}
+                  onClick={() => {
+                    if (heroProgram) handleOpenPlayer(heroProgram);
+                  }}
                   className="dropout-nav-item"
                   style={{ fontWeight: 800, fontSize: "13px" }}
                 >
@@ -975,11 +1292,64 @@ export default function DropoutStyleBrowsePage() {
                       見放題プランを見る（月額 ¥1,000）
                     </Link>
                   </div>
-                ) : activeVideoProgram.videoUrl.includes("iframe.mediadelivery.net") ? (
+                ) : isLoadingPlayback ? (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      color: "#bebebb",
+                      fontSize: "14px",
+                      fontWeight: 700,
+                      backgroundColor: "#0a0a0a",
+                    }}
+                  >
+                    再生の準備をしています...
+                  </div>
+                ) : playbackError || !playbackUrl ? (
+                  <div
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      display: "flex",
+                      flexDirection: "column",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      padding: "20px",
+                      textAlign: "center",
+                      backgroundColor: "#0a0a0a",
+                      gap: "12px",
+                    }}
+                  >
+                    <div style={{ fontSize: "14px", fontWeight: 700, color: "#f87171" }}>
+                      {playbackError || "動画を読み込めませんでした"}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPlaybackRetryKey((prev) => prev + 1)}
+                      style={{
+                        padding: "8px 18px",
+                        borderRadius: "999px",
+                        border: "1px solid #323232",
+                        backgroundColor: "#1f1f1f",
+                        color: "#ffffff",
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        cursor: "pointer",
+                      }}
+                    >
+                      再試行
+                    </button>
+                  </div>
+                ) : playbackUrl.includes("iframe.mediadelivery.net") ? (
                   <iframe
-                    key={activeVideoProgram.videoUrl}
-                    src={activeVideoProgram.videoUrl}
+                    ref={bunnyIframeRef}
+                    key={playbackUrl}
+                    src={playbackUrl}
                     loading="eager"
+                    onLoad={subscribeBunnyIframeEvents}
                     allow="accelerometer; gyroscope; autoplay; encrypted-media; picture-in-picture;"
                     allowFullScreen
                     style={{
@@ -992,13 +1362,35 @@ export default function DropoutStyleBrowsePage() {
                   />
                 ) : (
                   <video
-                    key={activeVideoProgram.videoUrl}
-                    src={activeVideoProgram.videoUrl}
+                    ref={htmlVideoRef}
+                    key={playbackUrl}
+                    src={playbackUrl}
                     poster={activeVideoProgram.heroBannerUrl}
                     controls
                     autoPlay
                     muted
                     playsInline
+                    onPlaying={() => {
+                      if (
+                        document.visibilityState === "visible" &&
+                        totalWatchedInSessionRef.current < activeProgramMaxDurationSec
+                      ) {
+                        isActuallyPlayingRef.current = true;
+                      }
+                    }}
+                    onPause={() => {
+                      isActuallyPlayingRef.current = false;
+                    }}
+                    onWaiting={() => {
+                      isActuallyPlayingRef.current = false;
+                    }}
+                    onEnded={() => {
+                      isActuallyPlayingRef.current = false;
+                      flushWatchRef.current?.(15);
+                    }}
+                    onError={() => {
+                      isActuallyPlayingRef.current = false;
+                    }}
                     style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
                   />
                 )}
@@ -1217,6 +1609,7 @@ export default function DropoutStyleBrowsePage() {
            ===================================================================== */
         <>
           {/* Dropout.tv Framed Hero Billboard Carousel */}
+          {heroProgram && (
           <section className="dropout-hero-outer">
             <div
               className="dropout-hero-stage"
@@ -1372,6 +1765,7 @@ export default function DropoutStyleBrowsePage() {
               </div>
             </div>
           </section>
+          )}
 
           {/* Main Swimlanes Container */}
           <main className="dropout-browse-main">

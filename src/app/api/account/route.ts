@@ -1,90 +1,204 @@
 import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/server";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import { requireAuth, safeJsonError } from "@/lib/auth/guard";
 import {
-  appStatusToDb,
   getCurrentBillingMonthJst,
   mapProfileRowToUserAccount,
+  mapSessionRowToPublicSummary,
   ProfileRow,
 } from "@/lib/supabase/mappers";
-import type { SubscriptionStatus } from "@/lib/rbac";
+import { fetchViewerWatchSecondsWithFallback } from "@/lib/supabase/pagination";
+import { sanitizeDisplayText } from "@/lib/security/urlValidator";
+import type { UserDeviceRecord, UserSessionSummary } from "@/lib/rbac";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function PATCH(request: Request) {
-  const supabase = getSupabaseAdminClient();
-  if (!supabase) {
-    return NextResponse.json({ updated: false, source: "mock" });
+async function enrichAccountResponse(supabase: SupabaseClient, profile: ProfileRow) {
+  const billingMonth = getCurrentBillingMonthJst();
+  const [watchSeconds, devicesRes, sessionRes, referrerRes, referralCountRes] =
+    await Promise.all([
+      fetchViewerWatchSecondsWithFallback(supabase, profile.id, billingMonth),
+      supabase
+        .from("user_devices")
+        .select("device_id, device_label, first_seen_at, last_seen_at, ip_hash")
+        .eq("user_id", profile.id)
+        .eq("is_revoked", false)
+        .order("last_seen_at", { ascending: false }),
+      supabase
+        .from("user_sessions")
+        .select(
+          "active_session_id, active_device_id, active_device_label, last_heartbeat_at, switch_count_24h, suspicious_sharing_flag"
+        )
+        .eq("user_id", profile.id)
+        .maybeSingle(),
+      profile.referred_by_user_id
+        ? supabase
+            .from("profiles")
+            .select("display_name")
+            .eq("id", profile.referred_by_user_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+      profile.is_referrer || profile.is_admin
+        ? supabase
+            .from("profiles")
+            .select("*", { count: "exact", head: true })
+            .eq("referred_by_user_id", profile.id)
+            .eq("subscription_status", "active")
+        : Promise.resolve({ count: null, error: null }),
+    ]);
+
+  const registeredDevices: UserDeviceRecord[] =
+    !devicesRes.error && devicesRes.data
+      ? devicesRes.data.map((d) => ({
+          deviceId: d.device_id,
+          deviceLabel: d.device_label,
+          firstSeenAt: d.first_seen_at,
+          lastSeenAt: d.last_seen_at,
+          ipHash: d.ip_hash ?? null,
+        }))
+      : [];
+
+  const sessionSummary: UserSessionSummary | undefined =
+    !sessionRes.error && sessionRes.data
+      ? mapSessionRowToPublicSummary(sessionRes.data)
+      : undefined;
+
+  const account = mapProfileRowToUserAccount(profile, {
+    registeredDevices,
+    sessionSummary,
+  });
+  account.monthlyWatchMinutes = Math.round(watchSeconds / 60);
+
+  const referrerName =
+    !referrerRes.error && referrerRes.data?.display_name
+      ? String(referrerRes.data.display_name)
+      : null;
+
+  let referralSummary: { activeCount: number; monthlyScheduledRevenue: number } | null = null;
+  if (profile.is_referrer || profile.is_admin) {
+    const activeCount = !referralCountRes.error ? (referralCountRes.count ?? 0) : 0;
+    referralSummary = {
+      activeCount,
+      monthlyScheduledRevenue: activeCount * 200,
+    };
   }
 
-  const authHeader = request.headers.get("authorization") || "";
-  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (!token) {
-    return NextResponse.json({ error: "Missing bearer token" }, { status: 401 });
-  }
+  return {
+    account,
+    referrerName,
+    referralSummary,
+  };
+}
 
-  const { data: userData, error: userError } = await supabase.auth.getUser(token);
-  if (userError || !userData.user) {
+export async function GET(request: Request) {
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
+  try {
+    const payload = await enrichAccountResponse(auth.ctx.supabase, auth.ctx.profile);
     return NextResponse.json(
-      { error: userError?.message || "Invalid auth token" },
-      { status: 401 }
+      {
+        ...payload,
+        source: "supabase",
+      },
+      { headers: { "Cache-Control": "no-store" } }
     );
+  } catch (error) {
+    return safeJsonError(500, "アカウント情報の取得に失敗しました", error);
+  }
+}
+
+export async function PATCH(request: Request) {
+  const auth = await requireAuth(request);
+  if (!auth.ok) return auth.response;
+
+  const { supabase, authUser, profile } = auth.ctx;
+
+  let body: Record<string, unknown>;
+  try {
+    const parsed = (await request.json()) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return safeJsonError(400, "リクエスト形式が不正です");
+    }
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return safeJsonError(400, "リクエストJSONが不正です");
+  }
+
+  // Block any self-service modification of billing status, privileges, or payout flags
+  if (
+    body.subscriptionStatus !== undefined ||
+    body.subscription_status !== undefined ||
+    body.isAdmin !== undefined ||
+    body.is_admin !== undefined ||
+    body.isPlayer !== undefined ||
+    body.is_player !== undefined ||
+    body.isReferrer !== undefined ||
+    body.is_referrer !== undefined ||
+    body.freeAccessType !== undefined ||
+    body.free_access_type !== undefined ||
+    body.countFreeWatchForPayout !== undefined ||
+    body.count_free_watch_for_payout !== undefined ||
+    body.billingSource !== undefined ||
+    body.billing_source !== undefined
+  ) {
+    return safeJsonError(
+      403,
+      "契約ステータス・権限の変更は決済または運営管理からのみ行えます"
+    );
+  }
+
+  const updates: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+
+  if (body.name !== undefined) {
+    const cleanName = sanitizeDisplayText(body.name, 60);
+    if (!cleanName) {
+      return safeJsonError(400, "表示名は1〜60文字で入力してください");
+    }
+    updates.display_name = cleanName;
+  }
+
+  if (body.bankStatus !== undefined) {
+    if (!profile.is_player && !profile.is_referrer && !profile.is_admin) {
+      return safeJsonError(
+        403,
+        "振込先口座の設定はプレイヤー・紹介者・運営のみ利用できます"
+      );
+    }
+    if (body.bankStatus !== "登録済" && body.bankStatus !== "未登録") {
+      return safeJsonError(400, "振込先口座のステータスが不正です");
+    }
+    updates.bank_status = body.bankStatus === "登録済" ? "registered" : "unregistered";
+  }
+
+  if (Object.keys(updates).length <= 1) {
+    return safeJsonError(400, "更新対象の項目が指定されていません");
   }
 
   try {
-    const body = (await request.json()) as {
-      name?: string;
-      bankStatus?: "登録済" | "未登録";
-      subscriptionStatus?: SubscriptionStatus;
-    };
-
-    const updates: Record<string, unknown> = {
-      updated_at: new Date().toISOString(),
-    };
-
-    if (typeof body.name === "string" && body.name.trim().length > 0) {
-      updates.display_name = body.name.trim().slice(0, 60);
-    }
-    if (body.bankStatus === "登録済" || body.bankStatus === "未登録") {
-      updates.bank_status = body.bankStatus === "登録済" ? "registered" : "unregistered";
-    }
-    if (
-      body.subscriptionStatus === "継続中" ||
-      body.subscriptionStatus === "解約済" ||
-      body.subscriptionStatus === "未契約"
-    ) {
-      updates.subscription_status = appStatusToDb(body.subscriptionStatus);
-    }
-
     const { data, error } = await supabase
       .from("profiles")
       .update(updates)
-      .eq("id", userData.user.id)
+      .eq("id", authUser.id)
       .select("*")
       .single();
 
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error || !data) {
+      return safeJsonError(500, "アカウント情報の更新に失敗しました", error);
     }
 
-    const account = mapProfileRowToUserAccount(data as ProfileRow);
-    const billingMonth = getCurrentBillingMonthJst();
-    const { data: watchRows } = await supabase
-      .from("watch_logs")
-      .select("watched_seconds")
-      .eq("viewer_id", userData.user.id)
-      .eq("billing_month", billingMonth);
-    const totalSec = (watchRows || []).reduce((acc, w) => acc + (w.watched_seconds || 0), 0);
-    account.monthlyWatchMinutes = Math.round(totalSec / 60);
-
-    return NextResponse.json({
-      updated: true,
-      account,
-    });
-  } catch (error) {
+    const enriched = await enrichAccountResponse(supabase, data as ProfileRow);
     return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 500 }
+      {
+        updated: true,
+        ...enriched,
+      },
+      { headers: { "Cache-Control": "no-store" } }
     );
+  } catch (error) {
+    return safeJsonError(500, "アカウント情報の更新に失敗しました", error);
   }
 }

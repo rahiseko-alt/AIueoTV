@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/server";
+import { requireAdmin, safeJsonError } from "@/lib/auth/guard";
 import { getCurrentBillingMonthJst, isUuid } from "@/lib/supabase/mappers";
+import { fetchViewerMonthlyProgramSeconds } from "@/lib/supabase/pagination";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -39,31 +40,23 @@ export interface AccountActivityResponse {
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id } = await context.params;
-  const billingMonth = getCurrentBillingMonthJst();
-  const supabase = getSupabaseAdminClient();
+  const auth = await requireAdmin(request);
+  if (!auth.ok) return auth.response;
 
-  if (!supabase || !isUuid(id)) {
-    const empty: AccountActivityResponse = {
-      billingMonth,
-      source: "mock",
-      watchByProgram: [],
-      recentWatchLogs: [],
-      recentComments: [],
-    };
-    return NextResponse.json(empty, { headers: { "Cache-Control": "no-store" } });
+  const { id } = await context.params;
+  if (!isUuid(id)) {
+    return safeJsonError(400, "有効なユーザーID（UUID）を指定してください");
   }
 
+  const { supabase } = auth.ctx;
+  const billingMonth = getCurrentBillingMonthJst();
+
   try {
-    const [monthlyWatchRes, recentWatchRes, commentsRes] = await Promise.all([
-      supabase
-        .from("watch_logs")
-        .select("program_id, player_id, watched_seconds")
-        .eq("viewer_id", id)
-        .eq("billing_month", billingMonth),
+    const [monthlyRows, recentWatchRes, commentsRes] = await Promise.all([
+      fetchViewerMonthlyProgramSeconds(supabase, id, billingMonth),
       supabase
         .from("watch_logs")
         .select("id, program_id, watched_seconds, billing_month, recorded_at")
@@ -78,16 +71,24 @@ export async function GET(
         .limit(20),
     ]);
 
-    const monthlyRows = monthlyWatchRes.data || [];
+    if (recentWatchRes.error) {
+      return safeJsonError(500, "視聴履歴の取得に失敗しました", recentWatchRes.error);
+    }
+    if (commentsRes.error) {
+      return safeJsonError(500, "コメント履歴の取得に失敗しました", commentsRes.error);
+    }
+
     const recentRows = recentWatchRes.data || [];
     const commentRows = commentsRes.data || [];
 
     const programIds = Array.from(
-      new Set([
-        ...monthlyRows.map((r) => r.program_id),
-        ...recentRows.map((r) => r.program_id),
-        ...commentRows.map((r) => r.program_id),
-      ].filter(Boolean))
+      new Set(
+        [
+          ...monthlyRows.map((r) => r.program_id),
+          ...recentRows.map((r) => r.program_id),
+          ...commentRows.map((r) => r.program_id),
+        ].filter(Boolean)
+      )
     );
 
     const playerIds = Array.from(
@@ -97,22 +98,23 @@ export async function GET(
     const programTitleById = new Map<string, string>();
     const playerNameById = new Map<string, string>();
 
-    if (programIds.length > 0) {
-      const { data: progs } = await supabase
-        .from("programs")
-        .select("id, title")
-        .in("id", programIds);
-      for (const p of progs || []) {
+    const [programsLookup, playersLookup] = await Promise.all([
+      programIds.length > 0
+        ? supabase.from("programs").select("id, title").in("id", programIds)
+        : Promise.resolve({ data: [], error: null }),
+      playerIds.length > 0
+        ? supabase.from("profiles").select("id, display_name").in("id", playerIds)
+        : Promise.resolve({ data: [], error: null }),
+    ]);
+
+    if (!programsLookup.error && programsLookup.data) {
+      for (const p of programsLookup.data) {
         programTitleById.set(p.id, p.title);
       }
     }
 
-    if (playerIds.length > 0) {
-      const { data: pls } = await supabase
-        .from("profiles")
-        .select("id, display_name")
-        .in("id", playerIds);
-      for (const pl of pls || []) {
+    if (!playersLookup.error && playersLookup.data) {
+      for (const pl of playersLookup.data) {
         playerNameById.set(pl.id, pl.display_name || "プレイヤー");
       }
     }
@@ -164,9 +166,6 @@ export async function GET(
 
     return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return NextResponse.json(
-      { error: (error as Error).message },
-      { status: 500 }
-    );
+    return safeJsonError(500, "アカウント履歴の取得に失敗しました", error);
   }
 }
