@@ -351,6 +351,13 @@ export async function POST(request: Request) {
       });
     }
 
+    if (eventType === "checkout.session.completed" && userId) {
+      await supabase
+        .from("stripe_checkout_sessions")
+        .delete()
+        .eq("user_id", userId);
+    }
+
     return NextResponse.json({
       received: true,
       status: result.status || "ok",

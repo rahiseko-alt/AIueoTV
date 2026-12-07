@@ -6,22 +6,12 @@ import {
   safeJsonError,
   verifyActiveUserSession,
 } from "@/lib/auth/guard";
-import { withUserLock } from "@/lib/security/rateLimit";
 import { verifyWatchSessionToken } from "@/lib/security/watchToken";
 import { getCurrentBillingMonthJst, isUuid } from "@/lib/supabase/mappers";
 import { fetchMonthlyWatchSummaryWithFallback } from "@/lib/supabase/pagination";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-const LOG_PAGE_SIZE = 1000;
-const MAX_24H_PAGES = 10;
-const lastSeqByJti = new Map<string, number>();
-
-function isMissingDeletedAtError(error: { code?: string; message?: string } | null): boolean {
-  if (!error) return false;
-  return (error.message || "").toLowerCase().includes("deleted_at");
-}
 
 function isMissingWatchRpcError(error: { code?: string; message?: string } | null): boolean {
   if (!error) return false;
@@ -170,7 +160,7 @@ export async function POST(request: Request) {
   const billingMonth = getCurrentBillingMonthJst();
 
   try {
-    // 0. Atomic PostgreSQL RPC (locks viewer profile + verifies watch_sessions (jti, seq) + caps + inserts)
+    // Atomic PostgreSQL RPC (locks viewer profile + verifies watch_sessions (jti, seq) + caps + inserts)
     const { data: rpcData, error: rpcErr } = await ctx.supabase.rpc(
       "record_verified_watch_heartbeat",
       {
@@ -250,243 +240,12 @@ export async function POST(request: Request) {
       return safeJsonError(500, "視聴ログの記録処理に失敗しました", rpcErr);
     }
 
-    if (process.env.NODE_ENV === "production") {
-      return safeJsonError(
-        503,
-        "視聴計測のデータベース関数が利用できないため記録を停止しました",
-        rpcErr,
-        { reason: "watch-rpc-unavailable" }
-      );
-    }
-
-    type WatchProgramRow = {
-      id: string;
-      player_id: string;
-      duration_seconds: number;
-      is_published: boolean;
-      deleted_at?: string | null;
-    };
-
-    const loadProgram = async (): Promise<{
-      program: WatchProgramRow | null;
-      error: unknown;
-    }> => {
-      const progWithDeleted = await ctx.supabase
-        .from("programs")
-        .select("id, player_id, duration_seconds, is_published, deleted_at")
-        .eq("id", programId)
-        .maybeSingle();
-
-      if (progWithDeleted.error && isMissingDeletedAtError(progWithDeleted.error)) {
-        const legacyProg = await ctx.supabase
-          .from("programs")
-          .select("id, player_id, duration_seconds, is_published")
-          .eq("id", programId)
-          .maybeSingle();
-        return {
-          program: (legacyProg.data as WatchProgramRow | null) ?? null,
-          error: legacyProg.error,
-        };
-      }
-      return {
-        program: (progWithDeleted.data as WatchProgramRow | null) ?? null,
-        error: progWithDeleted.error,
-      };
-    };
-
-    const { program, error: progErr } = await loadProgram();
-    if (progErr) {
-      return safeJsonError(500, "番組情報の取得に失敗しました", progErr);
-    }
-
-    if (
-      !program ||
-      program.is_published !== true ||
-      (program.deleted_at !== undefined && program.deleted_at !== null)
-    ) {
-      return safeJsonError(404, "番組が見つかりません");
-    }
-
-    const activeProgram = program;
-
-    return await withUserLock(ctx.authUser.id, async () => {
-      const prevSeq = lastSeqByJti.get(tokenPayload.jti) ?? 0;
-      if (seq <= prevSeq) {
-        return safeJsonError(409, "送信済みの視聴シーケンスです", undefined, {
-          reason: "replay-seq",
-        });
-      }
-
-      const nowMs = Date.now();
-      const since24hIso = new Date(nowMs - 24 * 60 * 60 * 1000).toISOString();
-
-      // 1. Fetch latest log and 24h logs for this viewer
-      const { data: latestRows, error: latestErr } = await ctx.supabase
-        .from("watch_logs")
-        .select("recorded_at")
-        .eq("viewer_id", ctx.authUser.id)
-        .order("recorded_at", { ascending: false })
-        .limit(1);
-
-      if (latestErr) {
-        return safeJsonError(500, "視聴履歴の確認に失敗しました", latestErr);
-      }
-
-      const prevLog = latestRows && latestRows.length > 0 ? latestRows[0] : null;
-
-      let program24hSeconds = 0;
-      let totalValid24hSeconds = 0;
-
-      for (let page = 0; page < MAX_24H_PAGES; page += 1) {
-        const from = page * LOG_PAGE_SIZE;
-        const to = from + LOG_PAGE_SIZE - 1;
-        const { data: logs24h, error: logs24hErr } = await ctx.supabase
-          .from("watch_logs")
-          .select("program_id, watched_seconds, is_counted_for_payout")
-          .eq("viewer_id", ctx.authUser.id)
-          .gte("recorded_at", since24hIso)
-          .order("id", { ascending: true })
-          .range(from, to);
-
-        if (logs24hErr) {
-          return safeJsonError(500, "24時間視聴履歴の確認に失敗しました", logs24hErr);
-        }
-
-        const rows = (logs24h || []) as Array<{
-          program_id: string;
-          watched_seconds: number;
-          is_counted_for_payout?: boolean | null;
-        }>;
-
-        for (const row of rows) {
-          const sec = Math.max(0, Number(row.watched_seconds || 0));
-          if (row.program_id === activeProgram.id) {
-            program24hSeconds += sec;
-          }
-          if (row.is_counted_for_payout === true) {
-            totalValid24hSeconds += sec;
-          }
-        }
-
-        if (rows.length < LOG_PAGE_SIZE) {
-          break;
-        }
-      }
-
-      // 2. Rate & elapsed time verification
-      const elapsedSinceStart = nowMs / 1000 - tokenPayload.iat;
-      let elapsedSinceLast = Infinity;
-
-      if (elapsedSinceStart < 15) {
-        const retryAfterSec = Math.max(1, Math.ceil(15 - elapsedSinceStart));
-        const res = safeJsonError(
-          429,
-          "初回視聴ログの送信が早すぎます",
-          undefined,
-          { reason: "watch-too-short", retryAfterSec }
-        );
-        res.headers.set("Retry-After", String(retryAfterSec));
-        return res;
-      }
-
-      if (prevLog) {
-        const prevMs = Date.parse(String(prevLog.recorded_at || ""));
-        if (!Number.isFinite(prevMs)) {
-          return safeJsonError(500, "視聴履歴の時刻形式が不正です");
-        }
-        elapsedSinceLast = (nowMs - prevMs) / 1000;
-        if (elapsedSinceLast < 25) {
-          const retryAfterSec = Math.max(1, Math.ceil(25 - elapsedSinceLast));
-          const res = safeJsonError(
-            429,
-            "視聴ログの送信間隔が短すぎます",
-            undefined,
-            { reason: "heartbeat-too-frequent", retryAfterSec }
-          );
-          res.headers.set("Retry-After", String(retryAfterSec));
-          return res;
-        }
-      }
-
-      // 3. Per-heartbeat credit cap
-      const claimed = rawPlayedRounded;
-      const effectiveElapsed = Math.min(elapsedSinceLast, elapsedSinceStart);
-      const maxElapsed = Math.min(65, Math.floor(effectiveElapsed) + 1);
-      const creditedSeconds = Math.min(claimed, maxElapsed);
-
-      if (!Number.isFinite(creditedSeconds) || creditedSeconds < 1) {
-        return safeJsonError(400, "有効な視聴秒数が不足しています");
-      }
-
-      // 4. Payout eligibility checks (fail-closed)
-      let watchType: "paid" | "free" | "self" = access.watchType;
-      let isCountedForPayout = access.isCountedForPayout;
-
-      if (activeProgram.player_id === ctx.authUser.id) {
-        watchType = "self";
-        isCountedForPayout = false;
-      } else {
-        const programCapSec = Math.max((activeProgram.duration_seconds || 60) * 2, 600);
-        const dailyValidCapSec = 8 * 3600;
-        if (
-          program24hSeconds + creditedSeconds > programCapSec ||
-          totalValid24hSeconds + creditedSeconds > dailyValidCapSec
-        ) {
-          isCountedForPayout = false;
-        }
-      }
-
-      // 5. Explicit insert (NEVER omit watch_type or is_counted_for_payout)
-      let { error: insertErr } = await ctx.supabase.from("watch_logs").insert({
-        viewer_id: ctx.authUser.id,
-        program_id: activeProgram.id,
-        player_id: activeProgram.player_id,
-        watched_seconds: creditedSeconds,
-        watch_type: watchType,
-        is_counted_for_payout: isCountedForPayout,
-        billing_month: billingMonth,
-      });
-
-      if (insertErr && watchType === "self") {
-        const msg = (insertErr.message || "").toLowerCase();
-        const isSelfCheckViolation =
-          insertErr.code === "23514" || msg.includes("watch_type") || msg.includes("check");
-        if (isSelfCheckViolation) {
-          watchType = "free";
-          isCountedForPayout = false;
-          const retry = await ctx.supabase.from("watch_logs").insert({
-            viewer_id: ctx.authUser.id,
-            program_id: activeProgram.id,
-            player_id: activeProgram.player_id,
-            watched_seconds: creditedSeconds,
-            watch_type: "free",
-            is_counted_for_payout: false,
-            billing_month: billingMonth,
-          });
-          insertErr = retry.error;
-        }
-      }
-
-      if (insertErr) {
-        return safeJsonError(500, "視聴ログの保存に失敗しました", insertErr);
-      }
-
-      if (lastSeqByJti.size >= 10_000) {
-        const firstKey = lastSeqByJti.keys().next().value;
-        if (firstKey) lastSeqByJti.delete(firstKey);
-      }
-      lastSeqByJti.set(tokenPayload.jti, seq);
-
-      return NextResponse.json(
-        {
-          persisted: true,
-          creditedSeconds,
-          watchType,
-          isCountedForPayout,
-        },
-        { headers: { "Cache-Control": "no-store" } }
-      );
-    });
+    return safeJsonError(
+      503,
+      "視聴計測のデータベース関数が利用できないため記録を停止しました",
+      rpcErr,
+      { reason: "watch-rpc-unavailable" }
+    );
   } catch (error) {
     return safeJsonError(500, "視聴ログの記録中にエラーが発生しました", error);
   }

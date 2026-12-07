@@ -122,7 +122,7 @@ export async function createStripeCheckoutSession(params: {
   successUrl: string;
   cancelUrl: string;
 }): Promise<
-  | { ok: true; sessionId: string; url: string }
+  | { ok: true; sessionId: string; url: string; expiresAtIso: string; priceId: string }
   | { ok: false; status: number; message: string }
 > {
   const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
@@ -151,17 +151,12 @@ export async function createStripeCheckoutSession(params: {
     form.set("customer_email", params.email);
   }
 
-  // Deduplicate rapid multi-tab / double-click Checkout creation within a 5-minute window
-  const bucket5m = Math.floor(Date.now() / (5 * 60 * 1000));
-  const idempotencyKey = `checkout_${params.userId}_${priceId}_${bucket5m}`;
-
   const res = await fetch(`${STRIPE_API_BASE}/checkout/sessions`, {
     method: "POST",
     headers: {
       Authorization: `Bearer ${secretKey}`,
       "Content-Type": "application/x-www-form-urlencoded",
       "Stripe-Version": STRIPE_API_VERSION,
-      "Idempotency-Key": idempotencyKey,
     },
     body: form.toString(),
     cache: "no-store",
@@ -175,7 +170,7 @@ export async function createStripeCheckoutSession(params: {
     };
   }
 
-  const data = (await res.json()) as { id?: string; url?: string };
+  const data = (await res.json()) as { id?: string; url?: string; expires_at?: number };
   if (!data.id || !data.url) {
     return {
       ok: false,
@@ -184,7 +179,75 @@ export async function createStripeCheckoutSession(params: {
     };
   }
 
-  return { ok: true, sessionId: data.id, url: data.url };
+  const expiresAtIso =
+    typeof data.expires_at === "number" && Number.isFinite(data.expires_at) && data.expires_at > 0
+      ? new Date(data.expires_at * 1000).toISOString()
+      : new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+  return { ok: true, sessionId: data.id, url: data.url, expiresAtIso, priceId };
+}
+
+export async function retrieveStripeCheckoutSession(sessionId: string): Promise<
+  | { ok: true; id: string; status: string; url: string | null; expiresAtIso: string | null }
+  | { ok: false; status: number }
+> {
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+  const normalized = sessionId.trim();
+  if (!secretKey || !normalized) {
+    return { ok: false, status: 503 };
+  }
+
+  const res = await fetch(
+    `${STRIPE_API_BASE}/checkout/sessions/${encodeURIComponent(normalized)}`,
+    {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        "Stripe-Version": STRIPE_API_VERSION,
+      },
+      cache: "no-store",
+    }
+  );
+
+  if (!res.ok) {
+    return { ok: false, status: res.status };
+  }
+
+  const data = (await res.json()) as {
+    id?: string;
+    status?: string;
+    url?: string | null;
+    expires_at?: number;
+  };
+  return {
+    ok: true,
+    id: typeof data.id === "string" ? data.id : normalized,
+    status: typeof data.status === "string" ? data.status : "unknown",
+    url: typeof data.url === "string" ? data.url : null,
+    expiresAtIso:
+      typeof data.expires_at === "number" && Number.isFinite(data.expires_at)
+        ? new Date(data.expires_at * 1000).toISOString()
+        : null,
+  };
+}
+
+export async function expireStripeCheckoutSession(sessionId: string): Promise<boolean> {
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+  const normalized = sessionId.trim();
+  if (!secretKey || !normalized) return false;
+
+  const res = await fetch(
+    `${STRIPE_API_BASE}/checkout/sessions/${encodeURIComponent(normalized)}/expire`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+        "Stripe-Version": STRIPE_API_VERSION,
+      },
+      cache: "no-store",
+    }
+  );
+  return res.ok;
 }
 
 export async function createStripeBillingPortalSession(params: {

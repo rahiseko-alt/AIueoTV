@@ -323,22 +323,36 @@ export async function fetchMonthlyNetPaymentsByUser(
   supabase: SupabaseClient,
   billingMonth: string
 ): Promise<MonthlyNetPaymentsResult> {
-  const rpcRes = await supabase.rpc("get_monthly_net_payments_by_user", {
-    p_billing_month: billingMonth,
-  });
+  const netByUser: Record<string, number> = {};
+  let paidTransactionsCount = 0;
+  let totalPaidJpy = 0;
+  let totalRefundedJpy = 0;
+  let rpcAvailable = true;
 
-  if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-    const netByUser: Record<string, number> = {};
-    let paidTransactionsCount = 0;
-    let totalPaidJpy = 0;
-    let totalRefundedJpy = 0;
-    for (const row of rpcRes.data as Array<{
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const rpcRes = await supabase.rpc("get_monthly_net_payments_by_user", {
+      p_billing_month: billingMonth,
+      p_limit: PAGE_SIZE,
+      p_offset: page * PAGE_SIZE,
+    });
+
+    if (rpcRes.error) {
+      if (page === 0 && isRpcMissingError(rpcRes.error)) {
+        rpcAvailable = false;
+        break;
+      }
+      throw new Error(`get_monthly_net_payments_by_user RPC failed: ${rpcRes.error.message}`);
+    }
+
+    const rows = (Array.isArray(rpcRes.data) ? rpcRes.data : []) as Array<{
       user_id?: string;
       paid_jpy?: number | string;
       refunded_jpy?: number | string;
       net_jpy?: number | string;
       paid_tx_count?: number | string;
-    }>) {
+    }>;
+
+    for (const row of rows) {
       if (typeof row.user_id !== "string" || !row.user_id) continue;
       const paid = Math.max(0, Math.round(Number(row.paid_jpy || 0)));
       const refunded = Math.max(0, Math.round(Number(row.refunded_jpy || 0)));
@@ -350,18 +364,18 @@ export async function fetchMonthlyNetPaymentsByUser(
       }
       paidTransactionsCount += Math.max(0, Math.round(Number(row.paid_tx_count || 0)));
     }
-    return { netByUser, paidTransactionsCount, totalPaidJpy, totalRefundedJpy };
+
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
   }
 
-  if (rpcRes.error && !isRpcMissingError(rpcRes.error)) {
-    throw new Error(`get_monthly_net_payments_by_user RPC failed: ${rpcRes.error.message}`);
+  if (rpcAvailable) {
+    return { netByUser, paidTransactionsCount, totalPaidJpy, totalRefundedJpy };
   }
 
   // Fallback when RPC is not yet deployed: paginated full scan (no 1,000-row truncation)
   const rawNet = new Map<string, number>();
-  let paidTransactionsCount = 0;
-  let totalPaidJpy = 0;
-  let totalRefundedJpy = 0;
 
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const from = page * PAGE_SIZE;
@@ -403,7 +417,6 @@ export async function fetchMonthlyNetPaymentsByUser(
     }
   }
 
-  const netByUser: Record<string, number> = {};
   for (const [uid, amt] of rawNet.entries()) {
     if (amt > 0) {
       netByUser[uid] = amt;
@@ -411,4 +424,105 @@ export async function fetchMonthlyNetPaymentsByUser(
   }
 
   return { netByUser, paidTransactionsCount, totalPaidJpy, totalRefundedJpy };
+}
+
+export interface MonthlyViewerPlayerWatchRow {
+  viewer_id: string;
+  player_id: string;
+  valid_seconds: number;
+}
+
+/**
+ * Fetch grouped (viewer_id, player_id, valid_seconds) rows with pagination
+ * so >1,000 viewer-player pairs never silently truncate under PostgREST's default 1,000-row cap.
+ * Fail-closed: throws on any DB error.
+ */
+export async function fetchMonthlyViewerPlayerWatchSummaryPaginated(
+  supabase: SupabaseClient,
+  billingMonth: string
+): Promise<MonthlyViewerPlayerWatchRow[]> {
+  const allRows: MonthlyViewerPlayerWatchRow[] = [];
+  let rpcAvailable = true;
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const rpcRes = await supabase.rpc("get_monthly_viewer_player_watch_summary", {
+      p_billing_month: billingMonth,
+      p_limit: PAGE_SIZE,
+      p_offset: page * PAGE_SIZE,
+    });
+
+    if (rpcRes.error) {
+      if (page === 0 && isRpcMissingError(rpcRes.error)) {
+        rpcAvailable = false;
+        break;
+      }
+      throw new Error(
+        `get_monthly_viewer_player_watch_summary RPC failed: ${rpcRes.error.message}`
+      );
+    }
+
+    const rows = (Array.isArray(rpcRes.data) ? rpcRes.data : []) as Array<{
+      viewer_id?: string;
+      player_id?: string;
+      valid_seconds?: number | string;
+    }>;
+
+    for (const r of rows) {
+      if (typeof r.viewer_id !== "string" || typeof r.player_id !== "string") continue;
+      allRows.push({
+        viewer_id: r.viewer_id,
+        player_id: r.player_id,
+        valid_seconds: Math.max(0, Math.round(Number(r.valid_seconds || 0))),
+      });
+    }
+
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
+  }
+
+  if (rpcAvailable) {
+    return allRows;
+  }
+
+  // Fallback when RPC is not yet deployed: paginated full scan on watch_logs
+  const grouped = new Map<string, MonthlyViewerPlayerWatchRow>();
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+    const { data, error } = await supabase
+      .from("watch_logs")
+      .select("viewer_id, player_id, watched_seconds")
+      .eq("billing_month", billingMonth)
+      .eq("is_counted_for_payout", true)
+      .order("id", { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      throw new Error(`watch anomaly fallback query failed: ${error.message}`);
+    }
+
+    const rows = (data || []) as Array<{
+      viewer_id?: string;
+      player_id?: string;
+      watched_seconds?: number | string;
+    }>;
+    for (const r of rows) {
+      if (typeof r.viewer_id !== "string" || typeof r.player_id !== "string") continue;
+      const key = `${r.viewer_id}:${r.player_id}`;
+      const cur = grouped.get(key) || {
+        viewer_id: r.viewer_id,
+        player_id: r.player_id,
+        valid_seconds: 0,
+      };
+      cur.valid_seconds += Math.max(0, Math.round(Number(r.watched_seconds || 0)));
+      grouped.set(key, cur);
+    }
+
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return Array.from(grouped.values());
 }

@@ -3,8 +3,10 @@ import { requireAuth, safeJsonError } from "@/lib/auth/guard";
 import { checkDistributedRateLimit } from "@/lib/security/rateLimit";
 import {
   createStripeCheckoutSession,
+  expireStripeCheckoutSession,
   hasActiveStripeSubscription,
   isStripeCheckoutConfigured,
+  retrieveStripeCheckoutSession,
 } from "@/lib/stripe/server";
 
 export const runtime = "nodejs";
@@ -57,11 +59,19 @@ export async function POST(request: Request) {
   }
 
   try {
-    const { data: billingRow } = await ctx.supabase
-      .from("profiles")
-      .select("stripe_customer_id")
-      .eq("id", ctx.authUser.id)
-      .maybeSingle();
+    const [{ data: billingRow }, { data: openSessionRow, error: openSessionErr }] =
+      await Promise.all([
+        ctx.supabase
+          .from("profiles")
+          .select("stripe_customer_id")
+          .eq("id", ctx.authUser.id)
+          .maybeSingle(),
+        ctx.supabase
+          .from("stripe_checkout_sessions")
+          .select("session_id, checkout_url, price_id, expires_at")
+          .eq("user_id", ctx.authUser.id)
+          .maybeSingle(),
+      ]);
 
     const existingCustomerId =
       typeof billingRow?.stripe_customer_id === "string" && billingRow.stripe_customer_id.trim()
@@ -82,6 +92,42 @@ export async function POST(request: Request) {
       }
     }
 
+    const currentPriceId = process.env.STRIPE_PRICE_ID?.trim() || "";
+
+    // Enforce at most ONE open Checkout Session per user across any time window
+    if (!openSessionErr && openSessionRow?.session_id) {
+      const liveSession = await retrieveStripeCheckoutSession(String(openSessionRow.session_id));
+      if (liveSession.ok) {
+        if (liveSession.status === "complete") {
+          return safeJsonError(
+            409,
+            "決済手続きが完了済みです。契約反映まで数秒お待ちください。"
+          );
+        }
+        if (
+          liveSession.status === "open" &&
+          liveSession.url &&
+          openSessionRow.price_id === currentPriceId
+        ) {
+          return NextResponse.json(
+            {
+              checkoutUrl: liveSession.url,
+              sessionId: liveSession.id,
+              reused: true,
+            },
+            { headers: { "Cache-Control": "no-store" } }
+          );
+        }
+        if (liveSession.status === "open") {
+          await expireStripeCheckoutSession(liveSession.id);
+        }
+      }
+      await ctx.supabase
+        .from("stripe_checkout_sessions")
+        .delete()
+        .eq("user_id", ctx.authUser.id);
+    }
+
     const origin = getTrustedSiteOrigin();
     const session = await createStripeCheckoutSession({
       userId: ctx.authUser.id,
@@ -95,8 +141,20 @@ export async function POST(request: Request) {
       return safeJsonError(session.status, session.message);
     }
 
+    // Persist the single active open Checkout Session for this user
+    await ctx.supabase.from("stripe_checkout_sessions").upsert(
+      {
+        user_id: ctx.authUser.id,
+        session_id: session.sessionId,
+        checkout_url: session.url,
+        price_id: session.priceId,
+        expires_at: session.expiresAtIso,
+      },
+      { onConflict: "user_id" }
+    );
+
     return NextResponse.json(
-      { checkoutUrl: session.url, sessionId: session.sessionId },
+      { checkoutUrl: session.url, sessionId: session.sessionId, reused: false },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
