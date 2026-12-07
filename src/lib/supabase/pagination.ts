@@ -26,51 +26,57 @@ export async function fetchMonthlyWatchSummaryWithFallback(
   const validSecByPlayer: Record<string, number> = {};
   const freeSecByPlayer: Record<string, number> = {};
 
-  // 1. Prefer SQL RPC aggregation (no 1,000-row truncation and minimal payload)
+  // 1. Prefer paginated SQL RPC aggregation (eliminates 1,000-row truncation on programs, viewers, and players)
   try {
-    const [progRpc, viewerRpc, playerRpc] = await Promise.all([
-      supabase.rpc("get_monthly_program_watch_summary", {
-        p_billing_month: billingMonth,
-      }),
-      supabase.rpc("get_monthly_viewer_watch_summary", {
-        p_billing_month: billingMonth,
-      }),
-      supabase.rpc("get_monthly_player_watch_summary", {
-        p_billing_month: billingMonth,
-      }),
-    ]);
+    const fetchAllRpcPages = async <T>(rpcName: string): Promise<T[] | null> => {
+      const collected: T[] = [];
+      for (let page = 0; page < MAX_PAGES; page += 1) {
+        const res = await supabase.rpc(rpcName, {
+          p_billing_month: billingMonth,
+          p_limit: PAGE_SIZE,
+          p_offset: page * PAGE_SIZE,
+        });
+        if (res.error) {
+          if (page === 0) return null;
+          throw new Error(`${rpcName} RPC failed: ${res.error.message}`);
+        }
+        const rows = (Array.isArray(res.data) ? res.data : []) as T[];
+        collected.push(...rows);
+        if (rows.length < PAGE_SIZE) break;
+      }
+      return collected;
+    };
 
-    if (
-      !progRpc.error &&
-      !viewerRpc.error &&
-      !playerRpc.error &&
-      Array.isArray(progRpc.data) &&
-      Array.isArray(viewerRpc.data) &&
-      Array.isArray(playerRpc.data)
-    ) {
-      for (const row of progRpc.data as Array<{
+    const [progRows, viewerRows, playerRows] = await Promise.all([
+      fetchAllRpcPages<{
         program_id?: string;
         valid_seconds?: number | string;
         free_seconds?: number | string;
-      }>) {
+      }>("get_monthly_program_watch_summary"),
+      fetchAllRpcPages<{
+        viewer_id?: string;
+        total_seconds?: number | string;
+      }>("get_monthly_viewer_watch_summary"),
+      fetchAllRpcPages<{
+        player_id?: string;
+        valid_seconds?: number | string;
+        free_seconds?: number | string;
+      }>("get_monthly_player_watch_summary"),
+    ]);
+
+    if (progRows !== null && viewerRows !== null && playerRows !== null) {
+      for (const row of progRows) {
         if (!row.program_id) continue;
         validSecByProgram[row.program_id] = Number(row.valid_seconds || 0);
         freeSecByProgram[row.program_id] = Number(row.free_seconds || 0);
       }
 
-      for (const row of viewerRpc.data as Array<{
-        viewer_id?: string;
-        total_seconds?: number | string;
-      }>) {
+      for (const row of viewerRows) {
         if (!row.viewer_id) continue;
         secByViewer[row.viewer_id] = Number(row.total_seconds || 0);
       }
 
-      for (const row of playerRpc.data as Array<{
-        player_id?: string;
-        valid_seconds?: number | string;
-        free_seconds?: number | string;
-      }>) {
+      for (const row of playerRows) {
         if (!row.player_id) continue;
         validSecByPlayer[row.player_id] = Number(row.valid_seconds || 0);
         freeSecByPlayer[row.player_id] = Number(row.free_seconds || 0);
@@ -525,4 +531,78 @@ export async function fetchMonthlyViewerPlayerWatchSummaryPaginated(
   }
 
   return Array.from(grouped.values());
+}
+
+/**
+ * Fetch all pending payout_adjustments prior to billingMonth with 1,000-row pagination.
+ * Fail-closed: throws on any DB error.
+ */
+export async function fetchPendingPayoutAdjustmentsPaginated<T = Record<string, unknown>>(
+  supabase: SupabaseClient,
+  billingMonth: string
+): Promise<T[]> {
+  const allRows: T[] = [];
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+
+    const { data, error } = await supabase
+      .from("payout_adjustments")
+      .select("*")
+      .eq("status", "pending")
+      .lt("original_billing_month", billingMonth)
+      .order("created_at", { ascending: true })
+      .order("id", { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      throw new Error(`payout_adjustments pending paginated query failed: ${error.message}`);
+    }
+
+    const rows = (data || []) as T[];
+    allRows.push(...rows);
+
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return allRows;
+}
+
+/**
+ * Fetch all payout_adjustments belonging to a specific original_billing_month with pagination.
+ */
+export async function fetchMonthPayoutAdjustmentsPaginated<T = Record<string, unknown>>(
+  supabase: SupabaseClient,
+  billingMonth: string
+): Promise<T[]> {
+  const allRows: T[] = [];
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    const from = page * PAGE_SIZE;
+    const to = from + PAGE_SIZE - 1;
+
+    const { data, error } = await supabase
+      .from("payout_adjustments")
+      .select("*")
+      .eq("original_billing_month", billingMonth)
+      .order("created_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, to);
+
+    if (error) {
+      throw new Error(`payout_adjustments month paginated query failed: ${error.message}`);
+    }
+
+    const rows = (data || []) as T[];
+    allRows.push(...rows);
+
+    if (rows.length < PAGE_SIZE) {
+      break;
+    }
+  }
+
+  return allRows;
 }

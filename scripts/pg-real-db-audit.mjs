@@ -20,6 +20,7 @@ const MIGRATION_FILES = [
   "supabase/migrations/20261208_p0_chargeback_adjustments_locking.sql",
   "supabase/migrations/20261208_p1_operational_hardening.sql",
   "supabase/migrations/20261209_p0_billing_atomicity_disputes_carryover.sql",
+  "supabase/migrations/20261209_p2_watch_summary_pagination.sql",
 ];
 
 async function connectWithRetry(maxAttempts = 20) {
@@ -670,6 +671,49 @@ async function main() {
         [U_MEMBER]
       );
       assert.equal(prof.rows[0].subscription_status, "active");
+    });
+
+    await check("PG-14 (4-6 & D03): Program/viewer/player watch summary RPCs paginate cleanly and schema.sql enforces 4h cap", async () => {
+      const prog1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+      const prog2 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+      const prog3 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
+      await client.query(
+        `insert into public.programs (id, player_id, title, video_url, duration_seconds, is_published)
+         values
+           ($1, $4, 'P1', 'https://iframe.mediadelivery.net/embed/1/p1', 600, true),
+           ($2, $5, 'P2', 'https://iframe.mediadelivery.net/embed/1/p2', 600, true),
+           ($3, $4, 'P3', 'https://iframe.mediadelivery.net/embed/1/p3', 600, true)
+         on conflict (id) do nothing`,
+        [prog1, prog2, prog3, U_PLAYER_A, U_PLAYER_B]
+      );
+      await client.query(
+        `insert into public.watch_logs (viewer_id, program_id, player_id, watched_seconds, is_counted_for_payout, billing_month)
+         values
+           ($1, $2, $5, 120, true, '2027-05'),
+           ($1, $3, $6, 180, true, '2027-05'),
+           ($7, $4, $5, 240, true, '2027-05')`,
+        [U_MEMBER, prog1, prog2, prog3, U_PLAYER_A, U_PLAYER_B, U_INVITEE_1]
+      );
+
+      const progP1 = await client.query(`select * from public.get_monthly_program_watch_summary('2027-05', 2, 0)`);
+      const progP2 = await client.query(`select * from public.get_monthly_program_watch_summary('2027-05', 2, 2)`);
+      assert.equal(progP1.rows.length, 2);
+      assert.equal(progP2.rows.length, 1);
+
+      const playerP1 = await client.query(`select * from public.get_monthly_player_watch_summary('2027-05', 1, 0)`);
+      const playerP2 = await client.query(`select * from public.get_monthly_player_watch_summary('2027-05', 1, 1)`);
+      assert.equal(playerP1.rows.length, 1);
+      assert.equal(playerP2.rows.length, 1);
+      assert.notEqual(playerP1.rows[0].player_id, playerP2.rows[0].player_id);
+
+      const viewerP1 = await client.query(`select * from public.get_monthly_viewer_watch_summary('2027-05', 1, 0)`);
+      const viewerP2 = await client.query(`select * from public.get_monthly_viewer_watch_summary('2027-05', 1, 1)`);
+      assert.equal(viewerP1.rows.length, 1);
+      assert.equal(viewerP2.rows.length, 1);
+
+      const schemaText = fs.readFileSync(path.join(ROOT, "supabase/schema.sql"), "utf8");
+      assert.equal(schemaText.includes("v_daily_valid_cap_sec constant bigint := 14400;"), true);
+      assert.equal(schemaText.includes("28800"), false);
     });
 
     console.log(`\n✅ Real PostgreSQL 16 transaction & concurrency audit PASSED (${results.length} scenarios verified).`);

@@ -854,7 +854,7 @@ declare
   v_watch_type text;
   v_is_counted boolean;
   v_program_cap_sec bigint;
-  v_daily_valid_cap_sec constant bigint := 28800;
+  v_daily_valid_cap_sec constant bigint := 14400;
 begin
   perform 1 from public.profiles where id = p_viewer_id for update;
   if not found then
