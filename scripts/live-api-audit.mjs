@@ -251,6 +251,9 @@ function createMockDb() {
     if (expr.startsWith("lte.")) {
       return String(val ?? "") <= expr.slice(4);
     }
+    if (expr.startsWith("lt.")) {
+      return String(val ?? "") < expr.slice(3);
+    }
     return true;
   }
 
@@ -690,13 +693,51 @@ function createMockDb() {
       );
       const isFullRefund = Boolean(params.p_is_full_refund);
       const subStatus = params.p_subscription_status || null;
+      const disputeStatus = params.p_dispute_status || null;
       let targetMonth = String(params.p_billing_month || currentMonth);
+
+      const handledTypes = [
+        "checkout.session.completed",
+        "invoice.paid",
+        "invoice.payment_failed",
+        "charge.refunded",
+        "charge.dispute.created",
+        "charge.dispute.closed",
+        "customer.subscription.deleted",
+        "customer.subscription.updated",
+      ];
+      if (!handledTypes.includes(eventType)) {
+        return { status: "ignored", eventType };
+      }
 
       if (
         tables.stripe_webhook_events.some((e) => e.event_id === eventId) ||
         tables.payment_transactions.some((t) => t.provider_event_id === eventId)
       ) {
         return { status: "duplicate", eventId };
+      }
+
+      let resolvedUserId = userId;
+      if (!resolvedUserId && chargeId) {
+        const tx = tables.payment_transactions.find((t) => t.provider_charge_id === chargeId);
+        if (tx?.user_id) resolvedUserId = tx.user_id;
+      }
+      if (!resolvedUserId && invoiceId) {
+        const tx = tables.payment_transactions.find((t) => t.provider_invoice_id === invoiceId);
+        if (tx?.user_id) resolvedUserId = tx.user_id;
+      }
+      if (!resolvedUserId && customerId) {
+        const pr = tables.profiles.find((p) => p.stripe_customer_id === customerId);
+        if (pr?.id) resolvedUserId = pr.id;
+      }
+
+      if (!resolvedUserId) {
+        return { status: "unresolved_user", retryable: true, eventType };
+      }
+
+      const profile = tables.profiles.find((p) => p.id === resolvedUserId);
+      if (!profile) {
+        return { status: "unresolved_user", retryable: true, reason: "profile_not_found", eventType };
       }
 
       tables.stripe_webhook_events.push({
@@ -706,21 +747,16 @@ function createMockDb() {
         processed_at: new Date().toISOString(),
       });
 
-      if (!userId) {
-        return { status: "ignored_no_user", eventType };
-      }
-
-      const profile = tables.profiles.find((p) => p.id === userId);
-      if (!profile) {
-        return { status: "user_not_found", eventType };
-      }
-
       const lastTs = Number(profile.stripe_last_event_created || 0);
       const shouldUpdateStatus = eventCreated === 0 || eventCreated >= lastTs;
 
       if (eventType === "checkout.session.completed") {
-        if (customerId) profile.stripe_customer_id = customerId;
-        if (subscriptionId) profile.stripe_subscription_id = subscriptionId;
+        if (customerId && (shouldUpdateStatus || !profile.stripe_customer_id)) {
+          profile.stripe_customer_id = customerId;
+        }
+        if (subscriptionId && (shouldUpdateStatus || !profile.stripe_subscription_id)) {
+          profile.stripe_subscription_id = subscriptionId;
+        }
         if (subStatus === "active" && amountJpy > 0 && shouldUpdateStatus) {
           profile.subscription_status = "active";
           profile.billing_source = "stripe";
@@ -735,7 +771,7 @@ function createMockDb() {
         }
         tables.payment_transactions.push({
           id: crypto.randomUUID(),
-          user_id: userId,
+          user_id: resolvedUserId,
           provider: "stripe",
           provider_event_id: eventId,
           provider_invoice_id: invoiceId,
@@ -745,8 +781,12 @@ function createMockDb() {
           billing_month: targetMonth,
           created_at: new Date().toISOString(),
         });
-        if (customerId) profile.stripe_customer_id = customerId;
-        if (subscriptionId) profile.stripe_subscription_id = subscriptionId;
+        if (customerId && (shouldUpdateStatus || !profile.stripe_customer_id)) {
+          profile.stripe_customer_id = customerId;
+        }
+        if (subscriptionId && (shouldUpdateStatus || !profile.stripe_subscription_id)) {
+          profile.stripe_subscription_id = subscriptionId;
+        }
         if (shouldUpdateStatus) {
           profile.subscription_status = "active";
           profile.billing_source = "stripe";
@@ -758,7 +798,7 @@ function createMockDb() {
       if (eventType === "invoice.payment_failed") {
         tables.payment_transactions.push({
           id: crypto.randomUUID(),
-          user_id: userId,
+          user_id: resolvedUserId,
           provider: "stripe",
           provider_event_id: eventId,
           provider_invoice_id: invoiceId,
@@ -803,7 +843,7 @@ function createMockDb() {
         if (refundDelta > 0) {
           tables.payment_transactions.push({
             id: crypto.randomUUID(),
-            user_id: userId,
+            user_id: resolvedUserId,
             provider: "stripe",
             provider_event_id: eventId,
             provider_invoice_id: invoiceId,
@@ -822,8 +862,9 @@ function createMockDb() {
               id: crypto.randomUUID(),
               original_billing_month: targetMonth,
               adjustment_billing_month: month,
-              user_id: userId,
+              user_id: resolvedUserId,
               provider_event_id: eventId,
+              direction: "debit",
               reason:
                 eventType === "charge.dispute.created"
                   ? "chargeback_dispute"
@@ -852,7 +893,74 @@ function createMockDb() {
         return {
           status: "ok",
           eventType,
+          userId: resolvedUserId,
           refundDeltaJpy: refundDelta,
+          billingMonth: targetMonth,
+          adjustmentRecorded,
+        };
+      }
+
+      if (eventType === "charge.dispute.closed") {
+        if (disputeStatus !== "won") {
+          return {
+            status: "ok",
+            eventType,
+            disputeStatus: disputeStatus || "unknown",
+            restoredAmountJpy: 0,
+          };
+        }
+        let priorDisputed = 0;
+        if (chargeId) {
+          const orig = tables.payment_transactions.find(
+            (t) => t.provider_charge_id === chargeId && t.status === "paid"
+          );
+          if (orig?.billing_month) targetMonth = orig.billing_month;
+          priorDisputed = tables.payment_transactions
+            .filter((t) => t.provider_charge_id === chargeId && t.status === "refunded")
+            .reduce((sum, t) => sum + Number(t.amount_jpy || 0), 0);
+        }
+        const restoreAmount =
+          priorDisputed > 0 ? Math.min(amountJpy, priorDisputed) : amountJpy;
+        let adjustmentRecorded = false;
+        if (restoreAmount > 0) {
+          const isClosed = tables.monthly_payout_snapshots.some(
+            (s) => s.billing_month === targetMonth
+          );
+          if (isClosed) {
+            tables.payout_adjustments.push({
+              id: crypto.randomUUID(),
+              original_billing_month: targetMonth,
+              adjustment_billing_month: month,
+              user_id: resolvedUserId,
+              provider_event_id: eventId,
+              direction: "credit",
+              reason: "chargeback_won",
+              amount_jpy: restoreAmount,
+              status: "pending",
+              created_at: new Date().toISOString(),
+            });
+            adjustmentRecorded = true;
+          } else {
+            tables.payment_transactions.push({
+              id: crypto.randomUUID(),
+              user_id: resolvedUserId,
+              provider: "stripe",
+              provider_event_id: eventId,
+              provider_invoice_id: invoiceId,
+              provider_charge_id: chargeId,
+              amount_jpy: restoreAmount,
+              status: "paid",
+              billing_month: targetMonth,
+              created_at: new Date().toISOString(),
+            });
+          }
+        }
+        return {
+          status: "ok",
+          eventType,
+          disputeStatus: "won",
+          userId: resolvedUserId,
+          restoredAmountJpy: restoreAmount,
           billingMonth: targetMonth,
           adjustmentRecorded,
         };
@@ -877,9 +985,27 @@ function createMockDb() {
         ) {
           profile.subscription_status = "canceled";
           profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
+        } else if (["trialing", "incomplete"].includes(String(subStatus))) {
+          if (matchesSub) {
+            profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
+          }
+          return {
+            status: "ok",
+            eventType,
+            subscriptionStatus: subStatus,
+            accessGranted: false,
+          };
         } else if (subStatus === "active") {
+          const canOverwrite =
+            matchesSub ||
+            profile.subscription_status !== "active" ||
+            eventCreated > lastTs;
+          if (!canOverwrite) {
+            return { status: "ignored_mismatched_subscription", eventType };
+          }
           profile.subscription_status = "active";
           profile.billing_source = "stripe";
+          if (customerId) profile.stripe_customer_id = customerId;
           if (subscriptionId) profile.stripe_subscription_id = subscriptionId;
           profile.stripe_last_event_created = Math.max(lastTs, eventCreated);
         }
@@ -887,6 +1013,76 @@ function createMockDb() {
       }
 
       return { status: "ignored", eventType };
+    }
+
+    if (name === "close_monthly_payout_snapshot") {
+      const targetMonth = String(params.p_billing_month || "").trim();
+      if (tables.monthly_payout_snapshots.some((s) => s.billing_month === targetMonth)) {
+        return { status: "already_closed", billingMonth: targetMonth };
+      }
+      const actualPaid = tables.payment_transactions
+        .filter((t) => t.billing_month === targetMonth && t.status === "paid")
+        .reduce((acc, t) => acc + Number(t.amount_jpy || 0), 0);
+      const actualRefunded = tables.payment_transactions
+        .filter((t) => t.billing_month === targetMonth && t.status === "refunded")
+        .reduce((acc, t) => acc + Number(t.amount_jpy || 0), 0);
+
+      if (
+        actualPaid !== Number(params.p_expected_paid_jpy || 0) ||
+        actualRefunded !== Number(params.p_expected_refunded_jpy || 0)
+      ) {
+        return {
+          status: "concurrent_payment_change",
+          expectedPaidJpy: Number(params.p_expected_paid_jpy || 0),
+          actualPaidJpy: actualPaid,
+          expectedRefundedJpy: Number(params.p_expected_refunded_jpy || 0),
+          actualRefundedJpy: actualRefunded,
+        };
+      }
+
+      const appliedIds = Array.isArray(params.p_applied_adjustment_ids)
+        ? params.p_applied_adjustment_ids
+        : [];
+      if (appliedIds.length > 0) {
+        const pendingMatches = tables.payout_adjustments.filter(
+          (a) => appliedIds.includes(a.id) && a.status === "pending"
+        );
+        if (pendingMatches.length !== appliedIds.length) {
+          return {
+            status: "concurrent_adjustment_change",
+            expectedCount: appliedIds.length,
+            actualPendingCount: pendingMatches.length,
+          };
+        }
+      }
+
+      const snap = {
+        id: crypto.randomUUID(),
+        billing_month: targetMonth,
+        active_paid_members: Number(params.p_active_paid_members || 0),
+        total_revenue_jpy: Number(params.p_total_revenue_jpy || 0),
+        player_pool_jpy: Number(params.p_player_pool_jpy || 0),
+        referrer_pool_jpy: Number(params.p_referrer_pool_jpy || 0),
+        operator_pool_jpy: Number(params.p_operator_pool_jpy || 0),
+        breakdown: params.p_breakdown || {},
+        status: "closed",
+        closed_by: params.p_closed_by || null,
+        closed_at: new Date().toISOString(),
+        paid_at: null,
+      };
+      tables.monthly_payout_snapshots.push(snap);
+
+      for (const adj of tables.payout_adjustments) {
+        if (appliedIds.includes(adj.id) && adj.status === "pending") {
+          adj.status = "applied";
+          adj.applied_in_billing_month = targetMonth;
+          adj.applied_snapshot_id = snap.id;
+          adj.resolved_by = params.p_closed_by || null;
+          adj.resolved_at = new Date().toISOString();
+        }
+      }
+
+      return { status: "ok", snapshot: snap };
     }
 
     return null;
@@ -2173,7 +2369,8 @@ async function main() {
       const pcrJson = await postCloseRefund.json();
       assert.equal(pcrJson.adjustmentRecorded, true);
 
-      // Chargeback dispute on closed month 2026-10
+      // Realistic Stripe charge.dispute.created payload: NO customer and NO metadata.user_id!
+      // User MUST be resolved solely via charge -> payment_transactions.provider_charge_id.
       const disputeRes = await sendSignedEvent({
         id: "evt_p1_dispute_created_1",
         type: "charge.dispute.created",
@@ -2181,13 +2378,15 @@ async function main() {
         data: {
           object: {
             id: "dp_audit_001",
+            object: "dispute",
             charge: "ch_seed_prior_001",
             amount: 600,
-            metadata: { user_id: IDS.paidViewer },
+            status: "needs_response",
+            metadata: {},
           },
         },
       });
-      assert.equal(disputeRes.status, 200);
+      assert.equal(disputeRes.status, 200, "Realistic charge.dispute.created without metadata.user_id must succeed via charge lookup");
       const disputeJson = await disputeRes.json();
       assert.equal(disputeJson.adjustmentRecorded, true);
 
@@ -2202,6 +2401,294 @@ async function main() {
       const reasons = new Set(adjJson.adjustments.map((a) => a.reason));
       assert.ok(reasons.has("post_close_refund"));
       assert.ok(reasons.has("chargeback_dispute"));
+    });
+
+    await check("P0-26: Unresolved webhook user returns 500 (never marks processed) so retry succeeds once payment exists", async () => {
+      const ts = Math.floor(Date.now() / 1000);
+      const sendSignedEvent = async (payloadObj) => {
+        const raw = JSON.stringify(payloadObj);
+        const sig = crypto
+          .createHmac("sha256", "whsec_audit_stripe_secret")
+          .update(`${ts}.${raw}`, "utf8")
+          .digest("hex");
+        return fetch(`${baseUrl}/api/webhooks/stripe`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "stripe-signature": `t=${ts},v1=${sig}`,
+          },
+          body: raw,
+        });
+      };
+
+      const earlyDisputePayload = {
+        id: "evt_p0_early_dispute_retry_1",
+        type: "charge.dispute.created",
+        created: ts + 620,
+        data: {
+          object: {
+            id: "dp_early_001",
+            object: "dispute",
+            charge: "ch_late_arrival_001",
+            amount: 1000,
+            status: "needs_response",
+            metadata: {},
+          },
+        },
+      };
+
+      // 1. Arrives before ch_late_arrival_001 is recorded -> MUST return 500 and NOT insert stripe_webhook_events
+      const firstAttempt = await sendSignedEvent(earlyDisputePayload);
+      assert.equal(firstAttempt.status, 500, "Unresolved user webhook must return 500 for Stripe retry");
+      assert.equal(
+        tables.stripe_webhook_events.some((e) => e.event_id === "evt_p0_early_dispute_retry_1"),
+        false,
+        "Unresolved event must NOT be recorded in stripe_webhook_events"
+      );
+
+      // 2. Original invoice.paid arrives for 2026-11 with ch_late_arrival_001
+      const origPaid = await sendSignedEvent({
+        id: "evt_p0_late_invoice_paid_1",
+        type: "invoice.paid",
+        created: ts + 621,
+        data: {
+          object: {
+            id: "in_late_arrival_001",
+            charge: "ch_late_arrival_001",
+            customer: "cus_retry_001",
+            subscription: "sub_p1_order_001",
+            amount_paid: 1000,
+            period_start: Math.floor(Date.parse("2026-11-10T00:00:00Z") / 1000),
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      assert.equal(origPaid.status, 200);
+
+      // 3. Stripe retries the EXACT same dispute event_id -> MUST now succeed (200)
+      const retryAttempt = await sendSignedEvent(earlyDisputePayload);
+      assert.equal(retryAttempt.status, 200, "Retry of previously unresolved dispute must succeed");
+      assert.equal(
+        tables.stripe_webhook_events.some((e) => e.event_id === "evt_p0_early_dispute_retry_1"),
+        true
+      );
+    });
+
+    await check("P0-27: Post-close adjustments deduct next-month payouts, chargeback_won credits back, and close marks applied", async () => {
+      const ts = Math.floor(Date.now() / 1000);
+      const sendSignedEvent = async (payloadObj) => {
+        const raw = JSON.stringify(payloadObj);
+        const sig = crypto
+          .createHmac("sha256", "whsec_audit_stripe_secret")
+          .update(`${ts}.${raw}`, "utf8")
+          .digest("hex");
+        return fetch(`${baseUrl}/api/webhooks/stripe`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "stripe-signature": `t=${ts},v1=${sig}`,
+          },
+          body: raw,
+        });
+      };
+
+      // Seed 2026-11 paid revenue (¥2,000 across 2 paid members) + watch time so next month has positive pool
+      tables.payment_transactions.push(
+        {
+          id: crypto.randomUUID(),
+          user_id: IDS.paidViewer,
+          provider: "stripe",
+          provider_event_id: "evt_seed_2026_11_p1",
+          provider_invoice_id: "in_seed_2026_11_p1",
+          provider_charge_id: "ch_seed_2026_11_p1",
+          amount_jpy: 1000,
+          status: "paid",
+          billing_month: "2026-11",
+          created_at: "2026-11-05T00:00:00.000Z",
+        },
+        {
+          id: crypto.randomUUID(),
+          user_id: IDS.playerA,
+          provider: "stripe",
+          provider_event_id: "evt_seed_2026_11_p2",
+          provider_invoice_id: "in_seed_2026_11_p2",
+          provider_charge_id: "ch_seed_2026_11_p2",
+          amount_jpy: 1000,
+          status: "paid",
+          billing_month: "2026-11",
+          created_at: "2026-11-06T00:00:00.000Z",
+        }
+      );
+      tables.watch_logs.push({
+        id: crypto.randomUUID(),
+        viewer_id: IDS.paidViewer,
+        program_id: IDS.programPaid,
+        player_id: IDS.playerA,
+        watched_seconds: 600,
+        is_counted_for_payout: true,
+        billing_month: "2026-11",
+        recorded_at: "2026-11-10T00:00:00.000Z",
+      });
+
+      // Realistic charge.dispute.closed (status: won) WITHOUT metadata.user_id restores ¥600 as credit adjustment
+      const wonRes = await sendSignedEvent({
+        id: "evt_p0_dispute_won_1",
+        type: "charge.dispute.closed",
+        created: ts + 630,
+        data: {
+          object: {
+            id: "dp_audit_001",
+            object: "dispute",
+            charge: "ch_seed_prior_001",
+            amount: 600,
+            status: "won",
+            metadata: {},
+          },
+        },
+      });
+      assert.equal(wonRes.status, 200);
+      const wonJson = await wonRes.json();
+      assert.equal(wonJson.restoredAmountJpy, 600);
+      assert.equal(wonJson.adjustmentRecorded, true);
+
+      // Net pending adjustments from 2026-10: -400 (refund) - 600 (dispute) + 600 (won) = -400 JPY
+      // Player pool gross for 2026-11 is ¥1,200 (60% of ¥2,000); adjustment is -¥240 (60% of -¥400) -> net ¥960!
+      const novPreviewRes = await fetch(`${baseUrl}/api/admin/payouts?month=2026-11`, {
+        headers: { Authorization: `Bearer ${TOKENS.admin}` },
+      });
+      assert.equal(novPreviewRes.status, 200);
+      const novPreview = await novPreviewRes.json();
+      assert.equal(novPreview.preview.totalAdjustmentPlayerJpy, -240);
+      assert.equal(novPreview.preview.playerPoolJpy, 960);
+      assert.equal(novPreview.preview.appliedAdjustmentIds.length, 3);
+
+      // Close 2026-11 -> atomically saves net pool (¥960) and transitions all 3 adjustments to 'applied'
+      const novCloseRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({ billingMonth: "2026-11" }),
+      });
+      assert.equal(novCloseRes.status, 200);
+      const novClose = await novCloseRes.json();
+      assert.equal(novClose.snapshot.player_pool_jpy, 960);
+
+      const appliedCount = tables.payout_adjustments.filter(
+        (a) => a.original_billing_month === "2026-10" && a.status === "applied"
+      ).length;
+      assert.equal(appliedCount, 3, "All 3 pending adjustments must transition to status='applied' on close");
+
+      // Also verify admin resolve_adjustment (operator_absorbed) works on a fresh pending adjustment
+      const manualAdjId = crypto.randomUUID();
+      tables.payout_adjustments.push({
+        id: manualAdjId,
+        original_billing_month: "2026-11",
+        adjustment_billing_month: "2026-12",
+        user_id: IDS.paidViewer,
+        provider_event_id: "evt_manual_resolve_test",
+        direction: "debit",
+        reason: "post_close_refund",
+        amount_jpy: 1000,
+        status: "pending",
+        created_at: new Date().toISOString(),
+      });
+      const resolveRes = await fetch(`${baseUrl}/api/admin/payouts`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({
+          action: "resolve_adjustment",
+          adjustmentId: manualAdjId,
+          resolution: "operator_absorbed",
+          resolutionNote: "退会済み配信者のため運営負担として確定",
+        }),
+      });
+      assert.equal(resolveRes.status, 200);
+      const resolvedJson = await resolveRes.json();
+      assert.equal(resolvedJson.adjustment.status, "operator_absorbed");
+    });
+
+    await check("P0-28: Stale invoice.paid cannot overwrite stripe_customer_id/stripe_subscription_id and trialing/incomplete stay fail-closed", async () => {
+      const baseTs = Math.floor(Date.now() / 1000) + 1000;
+      const sendSignedEvent = async (payloadObj) => {
+        const raw = JSON.stringify(payloadObj);
+        const ts = Math.floor(Date.now() / 1000);
+        const sig = crypto
+          .createHmac("sha256", "whsec_audit_stripe_secret")
+          .update(`${ts}.${raw}`, "utf8")
+          .digest("hex");
+        return fetch(`${baseUrl}/api/webhooks/stripe`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "stripe-signature": `t=${ts},v1=${sig}`,
+          },
+          body: raw,
+        });
+      };
+
+      const prof = tables.profiles.find((p) => p.id === IDS.expiredViewer);
+      // 1. Newer invoice.paid establishes current customer/subscription at baseTs + 100
+      const newerPaid = await sendSignedEvent({
+        id: "evt_p0_newer_paid_1",
+        type: "invoice.paid",
+        created: baseTs + 100,
+        data: {
+          object: {
+            id: "in_newer_001",
+            charge: "ch_newer_001",
+            customer: "cus_current_new",
+            subscription: "sub_current_new",
+            amount_paid: 1000,
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      assert.equal(newerPaid.status, 200);
+      assert.equal(prof.stripe_customer_id, "cus_current_new");
+      assert.equal(prof.stripe_subscription_id, "sub_current_new");
+
+      // 2. Older/stale invoice.paid from baseTs + 10 MUST NOT overwrite customer_id or subscription_id
+      const stalePaid = await sendSignedEvent({
+        id: "evt_p0_stale_paid_1",
+        type: "invoice.paid",
+        created: baseTs + 10,
+        data: {
+          object: {
+            id: "in_stale_001",
+            charge: "ch_stale_001",
+            customer: "cus_old_ghost",
+            subscription: "sub_old_ghost",
+            amount_paid: 1000,
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      assert.equal(stalePaid.status, 200);
+      assert.equal(prof.stripe_customer_id, "cus_current_new", "Stale event must not overwrite stripe_customer_id");
+      assert.equal(prof.stripe_subscription_id, "sub_current_new", "Stale event must not overwrite stripe_subscription_id");
+
+      // 3. trialing / incomplete must NOT activate a canceled user
+      prof.subscription_status = "canceled";
+      const trialingRes = await sendSignedEvent({
+        id: "evt_p0_trialing_1",
+        type: "customer.subscription.updated",
+        created: baseTs + 200,
+        data: {
+          object: {
+            id: "sub_current_new",
+            customer: "cus_current_new",
+            status: "trialing",
+            metadata: { user_id: IDS.expiredViewer },
+          },
+        },
+      });
+      assert.equal(trialingRes.status, 200);
+      assert.equal(prof.subscription_status, "canceled", "trialing must remain fail-closed without paid invoice");
     });
 
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);

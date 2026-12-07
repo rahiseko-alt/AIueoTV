@@ -237,3 +237,67 @@ export async function createStripeBillingPortalSession(params: {
 
   return { ok: true, url: data.url };
 }
+
+export interface StripeChargeLookup {
+  id: string;
+  customer: string | null;
+  invoice: string | null;
+  metadataUserId: string | null;
+}
+
+/**
+ * Retrieve a Stripe Charge object by ID as a fallback when a charge.dispute.*
+ * webhook cannot be mapped solely from local payment_transactions.provider_charge_id.
+ */
+export async function fetchStripeChargeById(
+  chargeId: string
+): Promise<StripeChargeLookup | null> {
+  const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
+  const normalized = chargeId.trim();
+  if (!secretKey || !normalized) {
+    return null;
+  }
+
+  const res = await fetch(`${STRIPE_API_BASE}/charges/${encodeURIComponent(normalized)}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Stripe-Version": STRIPE_API_VERSION,
+    },
+    cache: "no-store",
+  });
+
+  if (!res.ok) {
+    return null;
+  }
+
+  const data = (await res.json()) as {
+    id?: string;
+    customer?: string | { id?: string } | null;
+    invoice?: string | { id?: string } | null;
+    metadata?: Record<string, unknown>;
+  };
+
+  const customer =
+    typeof data.customer === "string"
+      ? data.customer
+      : typeof data.customer?.id === "string"
+        ? data.customer.id
+        : null;
+  const invoice =
+    typeof data.invoice === "string"
+      ? data.invoice
+      : typeof data.invoice?.id === "string"
+        ? data.invoice.id
+        : null;
+  const metadataUserId =
+    typeof data.metadata?.user_id === "string" ? data.metadata.user_id : null;
+
+  return {
+    id: typeof data.id === "string" ? data.id : normalized,
+    customer,
+    invoice,
+    metadataUserId,
+  };
+}
+

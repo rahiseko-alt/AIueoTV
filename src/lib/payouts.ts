@@ -8,7 +8,10 @@ export interface ReferrerPayoutRow {
   type: "プレイヤー兼任" | "紹介専用" | "運営・その他紹介";
   activeCount: number;
   churnedCount: number;
+  grossMonthlyPayout: number;
+  adjustmentJpy: number;
   monthlyPayout: number;
+  unrecoveredShortfallJpy: number;
   bankStatus: "登録済" | "未登録";
 }
 
@@ -21,7 +24,10 @@ export interface PlayerPayoutRow {
   freeWatchSeconds: number;
   freeWatchMinutes: number;
   sharePct: string;
+  grossWatchPayout: number;
+  adjustmentJpy: number;
   watchPayout: number;
+  unrecoveredShortfallJpy: number;
   selfRefPayout: number;
   totalPayout: number;
   payoutHold: boolean;
@@ -31,6 +37,38 @@ export interface PlayerPayoutRow {
 export interface PlayerWatchSecondsMapEntry {
   validSeconds: number;
   freeSeconds: number;
+}
+
+export interface PayoutAdjustmentRecord {
+  id: string;
+  original_billing_month: string;
+  adjustment_billing_month?: string;
+  user_id: string;
+  direction?: "debit" | "credit" | string;
+  reason: string;
+  amount_jpy: number;
+  status: string;
+}
+
+export interface ClosedSnapshotBreakdownLike {
+  playerPayoutRows?: Array<{
+    id?: string;
+    watchSeconds?: number;
+    watchPayout?: number;
+  }>;
+}
+
+export interface RecipientAdjustmentSummary {
+  playerDeltas: Record<string, number>;
+  referrerDeltas: Record<string, number>;
+  operatorDelta: number;
+  appliedAdjustmentIds: string[];
+}
+
+export interface UnrecoveredAdjustmentShortfall {
+  recipientId: string;
+  recipientType: "player" | "referrer";
+  shortfallJpy: number;
 }
 
 export interface CalculateLedgerOptions {
@@ -63,6 +101,11 @@ export interface CalculateLedgerOptions {
    * Optional set of player IDs flagged by anomaly detection to hold before settlement.
    */
   anomalyHoldPlayerIds?: Set<string>;
+  /**
+   * Optional per-recipient adjustments from post-close refunds / chargebacks / chargeback wins
+   * to offset against this month's payouts.
+   */
+  recipientAdjustments?: RecipientAdjustmentSummary;
 }
 
 export interface PlatformLedgerSummary {
@@ -83,6 +126,12 @@ export interface PlatformLedgerSummary {
   totalValidWatchSeconds: number;
   totalValidWatchMinutes: number;
   unallocatedPlayerPool: number;
+  totalAdjustmentPlayerJpy: number;
+  totalAdjustmentReferrerJpy: number;
+  totalAdjustmentOperatorJpy: number;
+  totalUnrecoveredShortfallJpy: number;
+  unrecoveredShortfalls: UnrecoveredAdjustmentShortfall[];
+  appliedAdjustmentIds: string[];
   eligiblePrograms: ProgramItem[];
   referrerPayoutRows: ReferrerPayoutRow[];
   playerPayoutRows: PlayerPayoutRow[];
@@ -179,6 +228,82 @@ export function allocatePoolLargestRemainder(
   return result;
 }
 
+/**
+ * Attribute pending post-close refund / chargeback / chargeback_won adjustments
+ * to exact recipients (players by original closed month watch share, referrer by user_id,
+ * and operator remainder) so next-month payouts offset them accurately.
+ */
+export function computeRecipientAdjustmentDeltas(
+  adjustments: PayoutAdjustmentRecord[],
+  accounts: UserAccount[],
+  closedSnapshotsByMonth: Map<string, ClosedSnapshotBreakdownLike>
+): RecipientAdjustmentSummary {
+  const playerDeltas: Record<string, number> = {};
+  const referrerDeltas: Record<string, number> = {};
+  let operatorDelta = 0;
+  const appliedAdjustmentIds: string[] = [];
+
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+
+  for (const adj of adjustments) {
+    if (adj.status !== "pending") continue;
+    const amt = Math.max(0, Math.round(Number(adj.amount_jpy || 0)));
+    if (amt <= 0) continue;
+
+    appliedAdjustmentIds.push(adj.id);
+    const sign = adj.direction === "credit" ? 1 : -1;
+
+    const payer = accountById.get(adj.user_id);
+    const referrerId =
+      payer?.referredByUserId && accountById.has(payer.referredByUserId)
+        ? payer.referredByUserId
+        : null;
+
+    const playerPoolAbs = Math.round(amt * 0.6);
+    const referrerAbs = referrerId ? Math.round(amt * 0.2) : 0;
+    const operatorAbs = amt - playerPoolAbs - referrerAbs;
+
+    const origBreakdown = closedSnapshotsByMonth.get(adj.original_billing_month);
+    const origPlayerRows = Array.isArray(origBreakdown?.playerPayoutRows)
+      ? origBreakdown.playerPayoutRows
+      : [];
+    const weights = origPlayerRows
+      .filter((r): r is { id: string; watchSeconds?: number; watchPayout?: number } =>
+        typeof r.id === "string" && r.id.length > 0
+      )
+      .map((r) => ({
+        id: r.id,
+        weight: Math.max(0, Math.round(Number(r.watchSeconds ?? r.watchPayout ?? 0))),
+      }))
+      .filter((w) => w.weight > 0);
+
+    if (weights.length > 0 && playerPoolAbs > 0) {
+      const alloc = allocatePoolLargestRemainder(playerPoolAbs, weights);
+      for (const [playerId, share] of alloc.entries()) {
+        if (share > 0) {
+          playerDeltas[playerId] = (playerDeltas[playerId] || 0) + sign * share;
+        }
+      }
+    } else {
+      // Original month had no player watch allocation (player pool was unallocated/held by operator)
+      operatorDelta += sign * playerPoolAbs;
+    }
+
+    if (referrerId && referrerAbs > 0) {
+      referrerDeltas[referrerId] = (referrerDeltas[referrerId] || 0) + sign * referrerAbs;
+    }
+
+    operatorDelta += sign * operatorAbs;
+  }
+
+  return {
+    playerDeltas,
+    referrerDeltas,
+    operatorDelta,
+    appliedAdjustmentIds,
+  };
+}
+
 export function calculatePlatformLedger(
   accounts: UserAccount[],
   programs: ProgramItem[],
@@ -232,12 +357,11 @@ export function calculatePlatformLedger(
   ).length;
   const directActiveCount = activeCustomers.length - referredActiveCount;
 
-  // Compute revenue and pool splits from actual net payment per user (or ¥1,000 in simulation/fallback)
+  // Compute gross revenue and pool splits from actual net payment per user (or ¥1,000 in simulation/fallback)
   let totalRevenue = 0;
   let stripeVerifiedRevenue = 0;
-  let totalPlayerPool = 0;
-  let totalReferrerPool = 0;
-  let totalOperatorPool = 0;
+  let grossPlayerPool = 0;
+  let grossOperatorPool = 0;
   const referrerEarningsById = new Map<string, number>();
 
   for (const c of activeCustomers) {
@@ -248,9 +372,8 @@ export function calculatePlatformLedger(
     const operatorShare = netJpy - playerShare - referrerShare;
 
     totalRevenue += netJpy;
-    totalPlayerPool += playerShare;
-    totalReferrerPool += referrerShare;
-    totalOperatorPool += operatorShare;
+    grossPlayerPool += playerShare;
+    grossOperatorPool += operatorShare;
 
     if (hasReferrer && c.referredByUserId) {
       referrerEarningsById.set(
@@ -266,30 +389,74 @@ export function calculatePlatformLedger(
     stripeVerifiedRevenue = stripeVerifiedActiveCount * 1000;
   }
 
+  const adjSummary = options?.recipientAdjustments;
+  const playerDeltas = adjSummary?.playerDeltas ?? {};
+  const referrerDeltas = adjSummary?.referrerDeltas ?? {};
+  const operatorDelta = adjSummary?.operatorDelta ?? 0;
+  const appliedAdjustmentIds = adjSummary?.appliedAdjustmentIds ?? [];
+
+  const unrecoveredShortfalls: UnrecoveredAdjustmentShortfall[] = [];
+
   const referrerPayoutRows: ReferrerPayoutRow[] = accounts
     .map((ref) => {
       const invited = accounts.filter((u) => u.referredByUserId === ref.id);
       const activeCount = invited.filter((u) => payoutEligibleCustomerIds.has(u.id)).length;
       const churnedCount = invited.filter((u) => u.subscriptionStatus === "解約済").length;
-      const monthlyPayout = referrerEarningsById.get(ref.id) || 0;
-      return { ref, activeCount, churnedCount, monthlyPayout };
+      const grossMonthlyPayout = referrerEarningsById.get(ref.id) || 0;
+      const adjustmentJpy = referrerDeltas[ref.id] || 0;
+      const rawNet = grossMonthlyPayout + adjustmentJpy;
+      const monthlyPayout = Math.max(0, rawNet);
+      const unrecoveredShortfallJpy = rawNet < 0 ? Math.abs(rawNet) : 0;
+      return {
+        ref,
+        activeCount,
+        churnedCount,
+        grossMonthlyPayout,
+        adjustmentJpy,
+        monthlyPayout,
+        unrecoveredShortfallJpy,
+      };
     })
-    .filter(({ ref, activeCount, churnedCount, monthlyPayout }) =>
-      ref.isReferrer || activeCount > 0 || churnedCount > 0 || monthlyPayout > 0
+    .filter(({ ref, activeCount, churnedCount, grossMonthlyPayout, adjustmentJpy }) =>
+      ref.isReferrer ||
+      activeCount > 0 ||
+      churnedCount > 0 ||
+      grossMonthlyPayout > 0 ||
+      adjustmentJpy !== 0
     )
-    .map(({ ref, activeCount, churnedCount, monthlyPayout }) => ({
-      id: ref.id,
-      name: ref.name,
-      type: ref.isPlayer
-        ? "プレイヤー兼任"
-        : ref.isReferrer
-          ? "紹介専用"
-          : "運営・その他紹介",
+    .map(({
+      ref,
       activeCount,
       churnedCount,
+      grossMonthlyPayout,
+      adjustmentJpy,
       monthlyPayout,
-      bankStatus: ref.bankStatus,
-    }));
+      unrecoveredShortfallJpy,
+    }) => {
+      if (unrecoveredShortfallJpy > 0) {
+        unrecoveredShortfalls.push({
+          recipientId: ref.id,
+          recipientType: "referrer",
+          shortfallJpy: unrecoveredShortfallJpy,
+        });
+      }
+      return {
+        id: ref.id,
+        name: ref.name,
+        type: ref.isPlayer
+          ? "プレイヤー兼任"
+          : ref.isReferrer
+            ? "紹介専用"
+            : "運営・その他紹介",
+        activeCount,
+        churnedCount,
+        grossMonthlyPayout,
+        adjustmentJpy,
+        monthlyPayout,
+        unrecoveredShortfallJpy,
+        bankStatus: ref.bankStatus,
+      };
+    });
 
   const referrerPayoutById = new Map(
     referrerPayoutRows.map((r) => [r.id, r.monthlyPayout])
@@ -301,6 +468,7 @@ export function calculatePlatformLedger(
   const playerAccounts = accounts.filter(
     (a) =>
       a.isPlayer ||
+      (playerDeltas[a.id] || 0) !== 0 ||
       Boolean(
         directWatchMap &&
           directWatchMap[a.id] &&
@@ -348,7 +516,7 @@ export function calculatePlatformLedger(
   const totalValidWatchMinutes = Math.round(totalValidWatchSeconds / 60);
 
   const allocatedByPlayer = allocatePoolLargestRemainder(
-    totalPlayerPool,
+    grossPlayerPool,
     playerProgramAggs.map((item) => ({
       id: item.pl.id,
       weight: item.watchSeconds,
@@ -359,7 +527,18 @@ export function calculatePlatformLedger(
     .map(({ pl, plPrograms, watchSeconds, freeWatchSeconds }) => {
       const shareRatio =
         totalValidWatchSeconds > 0 ? watchSeconds / totalValidWatchSeconds : 0;
-      const watchPayout = allocatedByPlayer.get(pl.id) || 0;
+      const grossWatchPayout = allocatedByPlayer.get(pl.id) || 0;
+      const adjustmentJpy = playerDeltas[pl.id] || 0;
+      const rawNetWatch = grossWatchPayout + adjustmentJpy;
+      const watchPayout = Math.max(0, rawNetWatch);
+      const unrecoveredShortfallJpy = rawNetWatch < 0 ? Math.abs(rawNetWatch) : 0;
+      if (unrecoveredShortfallJpy > 0) {
+        unrecoveredShortfalls.push({
+          recipientId: pl.id,
+          recipientType: "player",
+          shortfallJpy: unrecoveredShortfallJpy,
+        });
+      }
       const selfRefPayout = referrerPayoutById.get(pl.id) || 0;
       return {
         id: pl.id,
@@ -370,7 +549,10 @@ export function calculatePlatformLedger(
         freeWatchSeconds,
         freeWatchMinutes: Math.round(freeWatchSeconds / 60),
         sharePct: (shareRatio * 100).toFixed(1),
+        grossWatchPayout,
+        adjustmentJpy,
         watchPayout,
+        unrecoveredShortfallJpy,
         selfRefPayout,
         totalPayout: watchPayout + selfRefPayout,
         payoutHold: Boolean(holdSet?.has(pl.id)),
@@ -379,8 +561,22 @@ export function calculatePlatformLedger(
     })
     .sort((a, b) => b.totalPayout - a.totalPayout);
 
-  const allocatedSum = playerPayoutRows.reduce((acc, r) => acc + r.watchPayout, 0);
-  const unallocatedPlayerPool = Math.max(0, totalPlayerPool - allocatedSum);
+  const grossAllocatedSum = playerPayoutRows.reduce((acc, r) => acc + r.grossWatchPayout, 0);
+  const unallocatedPlayerPool = Math.max(0, grossPlayerPool - grossAllocatedSum);
+
+  const totalAdjustmentPlayerJpy = Object.values(playerDeltas).reduce((a, b) => a + b, 0);
+  const totalAdjustmentReferrerJpy = Object.values(referrerDeltas).reduce((a, b) => a + b, 0);
+  const totalAdjustmentOperatorJpy = operatorDelta;
+  const totalUnrecoveredShortfallJpy = unrecoveredShortfalls.reduce(
+    (acc, item) => acc + item.shortfallJpy,
+    0
+  );
+
+  // Net payable pools after applying recipient adjustments
+  const totalPlayerPool =
+    playerPayoutRows.reduce((acc, r) => acc + r.watchPayout, 0) + unallocatedPlayerPool;
+  const totalReferrerPool = referrerPayoutRows.reduce((acc, r) => acc + r.monthlyPayout, 0);
+  const totalOperatorPool = Math.max(0, grossOperatorPool + operatorDelta);
 
   return {
     activeCustomers,
@@ -398,6 +594,12 @@ export function calculatePlatformLedger(
     totalValidWatchSeconds,
     totalValidWatchMinutes,
     unallocatedPlayerPool,
+    totalAdjustmentPlayerJpy,
+    totalAdjustmentReferrerJpy,
+    totalAdjustmentOperatorJpy,
+    totalUnrecoveredShortfallJpy,
+    unrecoveredShortfalls,
+    appliedAdjustmentIds,
     eligiblePrograms,
     referrerPayoutRows,
     playerPayoutRows,

@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { safeJsonError } from "@/lib/auth/guard";
-import { verifyStripeWebhookSignature } from "@/lib/stripe/server";
+import {
+  fetchStripeChargeById,
+  verifyStripeWebhookSignature,
+} from "@/lib/stripe/server";
 import { getCurrentBillingMonthJst, isUuid } from "@/lib/supabase/mappers";
 import { getSupabaseAdminClient } from "@/lib/supabase/server";
 
@@ -28,19 +31,26 @@ function billingMonthFromUnix(unixSec?: unknown): string {
   return getCurrentBillingMonthJst();
 }
 
+function extractStringOrNestedId(val: unknown): string | null {
+  if (typeof val === "string" && val.trim()) return val.trim();
+  if (val && typeof val === "object") {
+    const nestedId = (val as { id?: unknown }).id;
+    if (typeof nestedId === "string" && nestedId.trim()) return nestedId.trim();
+  }
+  return null;
+}
+
 function extractSubscriptionId(obj: Record<string, unknown>, eventType: string): string | null {
   if (eventType.startsWith("customer.subscription.") && typeof obj.id === "string" && obj.id) {
     return obj.id;
   }
-  if (typeof obj.subscription === "string" && obj.subscription) {
-    return obj.subscription;
-  }
+  const direct = extractStringOrNestedId(obj.subscription);
+  if (direct) return direct;
   // Stripe API 2025+ moves invoice.subscription under parent.subscription_details.subscription
   const parent = obj.parent as Record<string, unknown> | undefined;
   const subDetails = parent?.subscription_details as Record<string, unknown> | undefined;
-  if (typeof subDetails?.subscription === "string" && subDetails.subscription) {
-    return subDetails.subscription;
-  }
+  const parentSub = extractStringOrNestedId(subDetails?.subscription);
+  if (parentSub) return parentSub;
   return null;
 }
 
@@ -59,9 +69,61 @@ function extractInvoiceBillingMonth(
   return billingMonthFromUnix(fallbackEventCreated);
 }
 
+async function lookupUserIdByCustomerId(
+  supabase: SupabaseClient,
+  customerId: string
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("id")
+    .eq("stripe_customer_id", customerId)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`profile lookup by stripe_customer_id failed: ${error.message}`);
+  }
+  return data?.id && isUuid(data.id) ? data.id : null;
+}
+
+async function lookupUserIdByChargeId(
+  supabase: SupabaseClient,
+  chargeId: string
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("payment_transactions")
+    .select("user_id")
+    .eq("provider_charge_id", chargeId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`payment_transactions lookup by provider_charge_id failed: ${error.message}`);
+  }
+  return data?.user_id && isUuid(data.user_id) ? data.user_id : null;
+}
+
+async function lookupUserIdByInvoiceId(
+  supabase: SupabaseClient,
+  invoiceId: string
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("payment_transactions")
+    .select("user_id")
+    .eq("provider_invoice_id", invoiceId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`payment_transactions lookup by provider_invoice_id failed: ${error.message}`);
+  }
+  return data?.user_id && isUuid(data.user_id) ? data.user_id : null;
+}
+
 async function resolveUserIdFromStripeObject(
   supabase: SupabaseClient,
-  obj: Record<string, unknown>
+  obj: Record<string, unknown>,
+  eventType: string,
+  chargeId: string | null,
+  invoiceId: string | null
 ): Promise<string | null> {
   const clientRef = typeof obj.client_reference_id === "string" ? obj.client_reference_id : "";
   if (isUuid(clientRef)) return clientRef;
@@ -81,17 +143,53 @@ async function resolveUserIdFromStripeObject(
   const parentSubMetaUid = typeof parentSubMeta?.user_id === "string" ? parentSubMeta.user_id : "";
   if (isUuid(parentSubMetaUid)) return parentSubMetaUid;
 
-  const customerId = typeof obj.customer === "string" ? obj.customer : "";
-  if (customerId) {
-    const { data, error } = await supabase
-      .from("profiles")
-      .select("id")
-      .eq("stripe_customer_id", customerId)
-      .maybeSingle();
-    if (error) {
-      throw new Error(`profile lookup by stripe_customer_id failed: ${error.message}`);
+  // Expanded charge object (if Stripe expanded charge on a dispute event)
+  if (obj.charge && typeof obj.charge === "object") {
+    const expandedCharge = obj.charge as Record<string, unknown>;
+    const expandedMeta = expandedCharge.metadata as Record<string, unknown> | undefined;
+    const expandedMetaUid = typeof expandedMeta?.user_id === "string" ? expandedMeta.user_id : "";
+    if (isUuid(expandedMetaUid)) return expandedMetaUid;
+    const expandedCustomer = extractStringOrNestedId(expandedCharge.customer);
+    if (expandedCustomer) {
+      const uid = await lookupUserIdByCustomerId(supabase, expandedCustomer);
+      if (uid) return uid;
     }
-    if (data?.id && isUuid(data.id)) return data.id;
+  }
+
+  const customerId = extractStringOrNestedId(obj.customer);
+  if (customerId) {
+    const uid = await lookupUserIdByCustomerId(supabase, customerId);
+    if (uid) return uid;
+  }
+
+  // Standard Stripe charge.dispute.* payloads do NOT include customer or metadata.user_id.
+  // Resolve via local payment_transactions.provider_charge_id / provider_invoice_id first.
+  if (chargeId) {
+    const uid = await lookupUserIdByChargeId(supabase, chargeId);
+    if (uid) return uid;
+  }
+
+  if (invoiceId) {
+    const uid = await lookupUserIdByInvoiceId(supabase, invoiceId);
+    if (uid) return uid;
+  }
+
+  // Live Stripe Charge API fallback if local payment_transactions didn't have provider_charge_id
+  if (chargeId && (eventType.startsWith("charge.dispute.") || eventType === "charge.refunded")) {
+    const charge = await fetchStripeChargeById(chargeId);
+    if (charge) {
+      if (charge.metadataUserId && isUuid(charge.metadataUserId)) {
+        return charge.metadataUserId;
+      }
+      if (charge.invoice) {
+        const uid = await lookupUserIdByInvoiceId(supabase, charge.invoice);
+        if (uid) return uid;
+      }
+      if (charge.customer) {
+        const uid = await lookupUserIdByCustomerId(supabase, charge.customer);
+        if (uid) return uid;
+      }
+    }
   }
 
   return null;
@@ -133,12 +231,11 @@ export async function POST(request: Request) {
   }
 
   try {
-    const userId = await resolveUserIdFromStripeObject(supabase, obj);
     const eventCreated =
       typeof event.created === "number" && Number.isFinite(event.created)
         ? Math.floor(event.created)
         : 0;
-    const customerId = typeof obj.customer === "string" ? obj.customer : null;
+    const customerId = extractStringOrNestedId(obj.customer);
     const subscriptionId = extractSubscriptionId(obj, eventType);
 
     let invoiceId: string | null = null;
@@ -147,6 +244,7 @@ export async function POST(request: Request) {
     let cumulativeRefundedJpy = 0;
     let isFullRefund = false;
     let subscriptionStatus: string | null = null;
+    let disputeStatus: string | null = null;
     let billingMonth = billingMonthFromUnix(eventCreated);
 
     if (eventType === "checkout.session.completed") {
@@ -155,26 +253,31 @@ export async function POST(request: Request) {
       subscriptionStatus = paymentStatus === "paid" && amountJpy > 0 ? "active" : null;
     } else if (eventType === "invoice.paid") {
       invoiceId = typeof obj.id === "string" ? obj.id : null;
-      chargeId = typeof obj.charge === "string" ? obj.charge : null;
+      chargeId = extractStringOrNestedId(obj.charge);
       amountJpy = Math.max(0, Math.round(Number(obj.amount_paid || 0)));
       billingMonth = extractInvoiceBillingMonth(obj, eventCreated);
     } else if (eventType === "invoice.payment_failed") {
       invoiceId = typeof obj.id === "string" ? obj.id : null;
-      chargeId = typeof obj.charge === "string" ? obj.charge : null;
+      chargeId = extractStringOrNestedId(obj.charge);
       amountJpy = Math.max(0, Math.round(Number(obj.amount_due || 0)));
       billingMonth = extractInvoiceBillingMonth(obj, eventCreated);
     } else if (eventType === "charge.refunded") {
       chargeId = typeof obj.id === "string" ? obj.id : null;
-      invoiceId = typeof obj.invoice === "string" ? obj.invoice : null;
+      invoiceId = extractStringOrNestedId(obj.invoice);
       const amountTotal = Math.max(0, Math.round(Number(obj.amount || 0)));
       cumulativeRefundedJpy = Math.max(0, Math.round(Number(obj.amount_refunded || 0)));
       amountJpy = amountTotal;
       isFullRefund =
         obj.refunded === true || (amountTotal > 0 && cumulativeRefundedJpy >= amountTotal);
     } else if (eventType === "charge.dispute.created") {
-      chargeId = typeof obj.charge === "string" ? obj.charge : null;
+      chargeId = extractStringOrNestedId(obj.charge);
       amountJpy = Math.max(0, Math.round(Number(obj.amount || 0)));
+      disputeStatus = typeof obj.status === "string" ? obj.status : null;
       isFullRefund = true;
+    } else if (eventType === "charge.dispute.closed") {
+      chargeId = extractStringOrNestedId(obj.charge);
+      amountJpy = Math.max(0, Math.round(Number(obj.amount || 0)));
+      disputeStatus = typeof obj.status === "string" ? obj.status : null;
     } else if (
       eventType === "customer.subscription.deleted" ||
       eventType === "customer.subscription.updated"
@@ -182,9 +285,17 @@ export async function POST(request: Request) {
       subscriptionStatus = typeof obj.status === "string" ? obj.status : null;
     }
 
+    const userId = await resolveUserIdFromStripeObject(
+      supabase,
+      obj,
+      eventType,
+      chargeId,
+      invoiceId
+    );
+
     // Execute idempotency check, payment recording, partial refund delta calculation,
-    // and profile state update inside a SINGLE PostgreSQL transaction.
-    // On any DB failure, the transaction rolls back completely and returns 500 so Stripe retries safely.
+    // dispute handling, and profile state update inside a SINGLE PostgreSQL transaction.
+    // On any DB failure or unresolved_user, respond 500 so Stripe retries safely without losing events.
     const { data: rpcData, error: rpcErr } = await supabase.rpc(
       "process_stripe_webhook_event",
       {
@@ -201,6 +312,7 @@ export async function POST(request: Request) {
         p_is_full_refund: isFullRefund,
         p_subscription_status: subscriptionStatus,
         p_billing_month: billingMonth,
+        p_dispute_status: disputeStatus,
       }
     );
 
@@ -213,10 +325,21 @@ export async function POST(request: Request) {
         ? (rpcData as {
             status?: string;
             reason?: string;
+            retryable?: boolean;
             refundDeltaJpy?: number;
+            restoredAmountJpy?: number;
             adjustmentRecorded?: boolean;
           })
         : {};
+
+    if (result.status === "unresolved_user" || result.retryable === true) {
+      return safeJsonError(
+        500,
+        "対象会員を特定できないためStripe再送を要求します",
+        undefined,
+        { reason: result.reason || "unresolved_user", eventType }
+      );
+    }
 
     if (result.status === "duplicate") {
       return NextResponse.json({ received: true, duplicate: true });
@@ -233,6 +356,9 @@ export async function POST(request: Request) {
       status: result.status || "ok",
       ...(typeof result.refundDeltaJpy === "number"
         ? { refundDeltaJpy: result.refundDeltaJpy }
+        : {}),
+      ...(typeof result.restoredAmountJpy === "number"
+        ? { restoredAmountJpy: result.restoredAmountJpy }
         : {}),
       ...(typeof result.adjustmentRecorded === "boolean"
         ? { adjustmentRecorded: result.adjustmentRecorded }

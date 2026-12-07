@@ -267,6 +267,8 @@ export async function fetchViewerMonthlyProgramSeconds(
 export interface MonthlyNetPaymentsResult {
   netByUser: Record<string, number>;
   paidTransactionsCount: number;
+  totalPaidJpy: number;
+  totalRefundedJpy: number;
 }
 
 function isRpcMissingError(err: { code?: string; message?: string } | null | undefined): boolean {
@@ -328,19 +330,27 @@ export async function fetchMonthlyNetPaymentsByUser(
   if (!rpcRes.error && Array.isArray(rpcRes.data)) {
     const netByUser: Record<string, number> = {};
     let paidTransactionsCount = 0;
+    let totalPaidJpy = 0;
+    let totalRefundedJpy = 0;
     for (const row of rpcRes.data as Array<{
       user_id?: string;
+      paid_jpy?: number | string;
+      refunded_jpy?: number | string;
       net_jpy?: number | string;
       paid_tx_count?: number | string;
     }>) {
       if (typeof row.user_id !== "string" || !row.user_id) continue;
+      const paid = Math.max(0, Math.round(Number(row.paid_jpy || 0)));
+      const refunded = Math.max(0, Math.round(Number(row.refunded_jpy || 0)));
       const net = Math.max(0, Math.round(Number(row.net_jpy || 0)));
+      totalPaidJpy += paid;
+      totalRefundedJpy += refunded;
       if (net > 0) {
         netByUser[row.user_id] = net;
       }
       paidTransactionsCount += Math.max(0, Math.round(Number(row.paid_tx_count || 0)));
     }
-    return { netByUser, paidTransactionsCount };
+    return { netByUser, paidTransactionsCount, totalPaidJpy, totalRefundedJpy };
   }
 
   if (rpcRes.error && !isRpcMissingError(rpcRes.error)) {
@@ -350,6 +360,8 @@ export async function fetchMonthlyNetPaymentsByUser(
   // Fallback when RPC is not yet deployed: paginated full scan (no 1,000-row truncation)
   const rawNet = new Map<string, number>();
   let paidTransactionsCount = 0;
+  let totalPaidJpy = 0;
+  let totalRefundedJpy = 0;
 
   for (let page = 0; page < MAX_PAGES; page += 1) {
     const from = page * PAGE_SIZE;
@@ -378,8 +390,10 @@ export async function fetchMonthlyNetPaymentsByUser(
       const amt = Math.max(0, Math.round(Number(t.amount_jpy || 0)));
       if (t.status === "paid" && amt > 0) {
         paidTransactionsCount += 1;
+        totalPaidJpy += amt;
         rawNet.set(t.user_id, (rawNet.get(t.user_id) || 0) + amt);
       } else if (t.status === "refunded" && amt > 0) {
+        totalRefundedJpy += amt;
         rawNet.set(t.user_id, (rawNet.get(t.user_id) || 0) - amt);
       }
     }
@@ -396,5 +410,5 @@ export async function fetchMonthlyNetPaymentsByUser(
     }
   }
 
-  return { netByUser, paidTransactionsCount };
+  return { netByUser, paidTransactionsCount, totalPaidJpy, totalRefundedJpy };
 }
