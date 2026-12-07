@@ -38,7 +38,7 @@ interface AdminUserDetailViewProps {
 
 type DetailTab = "overview" | "roles" | "activity";
 
-const SUBSCRIPTION_OPTIONS: SubscriptionStatus[] = ["継続中", "解約済", "未契約"];
+const SUBSCRIPTION_OPTIONS: SubscriptionStatus[] = ["継続中", "支払い失敗", "解約済", "未契約"];
 const FREE_ACCESS_OPTIONS: FreeAccessType[] = ["none", "two_weeks", "unlimited"];
 
 function formatDateTime(iso: string): string {
@@ -796,6 +796,13 @@ export function AdminUserDetailView({
                       key={r.key}
                       type="button"
                       onClick={() => {
+                        if (r.key === "isAdmin") {
+                          const actionText = on ? "運営（管理者）権限を剥奪" : "運営（管理者）権限を付与";
+                          const ok = window.confirm(
+                            `【管理者権限の変更確認】\n対象: ${user.name} (${user.email})\n操作: ${actionText}\n\n本当に実行しますか？`
+                          );
+                          if (!ok) return;
+                        }
                         toggleUserRole(user.id, r.key);
                         showNotice(`${r.label}権限を ${on ? "OFF" : "ON"} にしました`);
                       }}

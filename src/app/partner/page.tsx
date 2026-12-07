@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Copy, Check, ArrowLeft, Sparkles, ShieldCheck } from "lucide-react";
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
+import { LocalQrCode } from "@/components/LocalQrCode";
 import { isUuid } from "@/lib/supabase/mappers";
 
 interface PartnerInvitee {
@@ -492,14 +493,10 @@ function PartnerPortalContent() {
                   justifyContent: "center",
                 }}
               >
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(
-                    inviteUrl
-                  )}`}
+                <LocalQrCode
+                  value={inviteUrl}
+                  size={156}
                   alt={effectiveQrMode === "free" ? "運営専用 無料招待QRコード" : "通常招待QRコード"}
-                  width={156}
-                  height={156}
-                  style={{ display: "block" }}
                 />
               </div>
 

@@ -915,6 +915,7 @@ function OperatorCrmContent() {
                               }}
                             >
                               <option value="継続中">継続中</option>
+                              <option value="支払い失敗">支払い失敗</option>
                               <option value="解約済">解約済</option>
                               <option value="未契約">未契約</option>
                             </select>
@@ -959,7 +960,19 @@ function OperatorCrmContent() {
                               </button>
                               <button
                                 type="button"
-                                onClick={() => toggleUserRole(acc.id, "isAdmin")}
+                                onClick={() => {
+                                  const actionText = acc.isAdmin
+                                    ? "運営（管理者）権限を剥奪"
+                                    : "運営（管理者）権限を付与";
+                                  if (
+                                    !window.confirm(
+                                      `【管理者権限の変更確認】\n対象: ${acc.name} (${acc.email})\n操作: ${actionText}\n\n本当に実行しますか？`
+                                    )
+                                  ) {
+                                    return;
+                                  }
+                                  toggleUserRole(acc.id, "isAdmin");
+                                }}
                                 style={{
                                   padding: "4px 8px",
                                   borderRadius: "5px",
@@ -1230,6 +1243,7 @@ function OperatorCrmContent() {
                           }}
                         >
                           <option value="継続中">継続中</option>
+                          <option value="支払い失敗">支払い失敗</option>
                           <option value="解約済">解約済</option>
                           <option value="未契約">未契約</option>
                         </select>
@@ -1271,7 +1285,19 @@ function OperatorCrmContent() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => toggleUserRole(acc.id, "isAdmin")}
+                          onClick={() => {
+                            const actionText = acc.isAdmin
+                              ? "運営（管理者）権限を剥奪"
+                              : "運営（管理者）権限を付与";
+                            if (
+                              !window.confirm(
+                                `【管理者権限の変更確認】\n対象: ${acc.name} (${acc.email})\n操作: ${actionText}\n\n本当に実行しますか？`
+                              )
+                            ) {
+                              return;
+                            }
+                            toggleUserRole(acc.id, "isAdmin");
+                          }}
                           style={{
                             padding: "6px 4px",
                             borderRadius: "6px",

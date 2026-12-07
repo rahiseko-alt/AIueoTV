@@ -1164,6 +1164,26 @@ function MemberAccountContent() {
                       </span>
                       <StripeBillingActions mode="portal" />
                     </div>
+                  ) : currentUser.subscriptionStatus === "支払い失敗" ? (
+                    <div
+                      style={{
+                        padding: "14px 16px",
+                        borderRadius: "10px",
+                        backgroundColor: "rgba(185, 28, 28, 0.14)",
+                        border: "1px solid rgba(248, 113, 113, 0.45)",
+                        fontSize: "13px",
+                        color: "#fecaca",
+                        lineHeight: 1.65,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: "12px",
+                      }}
+                    >
+                      <span>
+                        お支払いに失敗したため視聴が一時停止しています（再請求中）。二重課金を防ぐため、新規申し込みではなく下のStripe契約管理ポータルからお支払い方法を更新してください。
+                      </span>
+                      <StripeBillingActions mode="portal" />
+                    </div>
                   ) : isUnlimitedFree ? (
                     <div
                       style={{

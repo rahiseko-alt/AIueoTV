@@ -8,15 +8,12 @@ import { usePlatform } from "@/context/PlatformContext";
 import { getAccountAccessSummary, getLicenseText } from "@/lib/rbac";
 import { AuthGateView } from "@/components/AuthGateView";
 import { UserAvatar } from "@/components/UserAvatar";
+import { sanitizeInternalNextPath } from "@/lib/security/redirect";
 
 function LoginContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const rawNext = searchParams.get("next") || "/";
-  const nextPath =
-    rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.startsWith("/\\")
-      ? rawNext
-      : "/";
+  const nextPath = sanitizeInternalNextPath(searchParams.get("next"), "/");
   const refCode = searchParams.get("ref") || undefined;
   const freeToken = searchParams.get("freeToken")?.trim() || undefined;
   const modeParam = searchParams.get("mode");
