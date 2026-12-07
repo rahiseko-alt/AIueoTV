@@ -19,6 +19,7 @@ const MIGRATION_FILES = [
   "supabase/migrations/20261207_p1_billing_payout_controls.sql",
   "supabase/migrations/20261208_p0_chargeback_adjustments_locking.sql",
   "supabase/migrations/20261208_p1_operational_hardening.sql",
+  "supabase/migrations/20261209_p0_billing_atomicity_disputes_carryover.sql",
 ];
 
 async function connectWithRetry(maxAttempts = 20) {
@@ -429,6 +430,246 @@ async function main() {
       assert.equal(page2.rows.length, 1);
       const allIds = new Set([...page1.rows, ...page2.rows].map((r) => r.user_id));
       assert.equal(allIds.size, 3);
+    });
+
+    await check("PG-9 (4-1): Concurrent reserve_stripe_checkout_slot allows only 1 winner and blocks duplicate session", async () => {
+      const c1 = await connectWithRetry();
+      const c2 = await connectWithRetry();
+      try {
+        const [r1, r2] = await Promise.all([
+          c1.query(`select public.reserve_stripe_checkout_slot($1::uuid, 'price_1000', 60) as res`, [U_MEMBER]),
+          c2.query(`select public.reserve_stripe_checkout_slot($1::uuid, 'price_1000', 60) as res`, [U_MEMBER]),
+        ]);
+        const statuses = [r1.rows[0].res.status, r2.rows[0].res.status].sort();
+        assert.deepEqual(statuses, ["in_progress", "reserved"]);
+
+        const winner = r1.rows[0].res.status === "reserved" ? r1.rows[0].res : r2.rows[0].res;
+        assert.ok(winner.reservationId.startsWith("pending:"));
+        assert.ok(winner.idempotencyKey.startsWith(`checkout:${U_MEMBER}:`));
+
+        const fin = await client.query(
+          `select public.finalize_stripe_checkout_slot($1::uuid, $2, 'cs_real_pg_001', 'https://checkout.stripe.com/pay/cs_real_pg_001', 'price_1000', now() + interval '1 hour') as res`,
+          [U_MEMBER, winner.reservationId]
+        );
+        assert.equal(fin.rows[0].res.status, "ok");
+
+        const reuse = await client.query(
+          `select public.reserve_stripe_checkout_slot($1::uuid, 'price_1000', 60) as res`,
+          [U_MEMBER]
+        );
+        assert.equal(reuse.rows[0].res.status, "existing_open");
+        assert.equal(reuse.rows[0].res.sessionId, "cs_real_pg_001");
+
+        await client.query(`select public.release_stripe_checkout_slot($1::uuid, 'cs_real_pg_001')`, [U_MEMBER]);
+      } finally {
+        await c1.end();
+        await c2.end();
+      }
+    });
+
+    await check("PG-10 (4-2 & 4-4): Monthly close writes audit_log + carryover_shortfall atomically and rolls back ALL on audit failure", async () => {
+      // Seed pending adjustment for 2027-01
+      const adjIns = await client.query(
+        `insert into public.payout_adjustments (original_billing_month, adjustment_billing_month, user_id, provider_event_id, direction, reason, amount_jpy, status)
+         values ('2026-12', '2027-01', $1, 'evt_pg10_adj', 'debit', 'post_close_refund', 1000, 'pending')
+         returning id`,
+        [U_MEMBER]
+      );
+      const adjId = adjIns.rows[0].id;
+
+      // 1) Simulate real admin_audit_logs write failure via temporary trigger -> entire close MUST roll back
+      await client.query(`
+        create or replace function public._pg10_fail_audit() returns trigger language plpgsql as $$
+        begin
+          raise exception 'simulated audit log storage failure';
+        end;
+        $$;
+        create trigger trg_pg10_fail_audit
+          before insert on public.admin_audit_logs
+          for each row execute function public._pg10_fail_audit();
+      `);
+
+      let failedAsExpected = false;
+      try {
+        await client.query(
+          `select public.close_monthly_payout_snapshot(
+             '2027-01', 0, 0, 0, 0, 0, 0, 0, '{}'::jsonb, $1::uuid, array[$2::uuid],
+             $3::jsonb, '{"test":true}'::jsonb, 'iphash'
+           )`,
+          [
+            U_ADMIN,
+            adjId,
+            JSON.stringify([{ recipientId: U_PLAYER_A, recipientType: "player", shortfallJpy: 400 }]),
+          ]
+        );
+      } catch {
+        failedAsExpected = true;
+      } finally {
+        await client.query(`
+          drop trigger if exists trg_pg10_fail_audit on public.admin_audit_logs;
+          drop function if exists public._pg10_fail_audit();
+        `);
+      }
+      assert.equal(failedAsExpected, true, "Audit failure must raise and abort the transaction");
+
+      // Verify snapshot was NOT created and adjustment is STILL 'pending' (no lost adjustment!)
+      const snapCheck = await client.query(
+        `select count(*)::int as c from public.monthly_payout_snapshots where billing_month = '2027-01'`
+      );
+      assert.equal(snapCheck.rows[0].c, 0);
+      const adjStillPending = await client.query(
+        `select status from public.payout_adjustments where id = $1`,
+        [adjId]
+      );
+      assert.equal(adjStillPending.rows[0].status, "pending");
+
+      // 2) Valid close -> snapshot + applied adjustment + carryover_shortfall + admin_audit_logs all commit together
+      const okClose = await client.query(
+        `select public.close_monthly_payout_snapshot(
+           '2027-01', 0, 0, 0, 0, 0, 0, 0, '{}'::jsonb, $1::uuid, array[$2::uuid],
+           $3::jsonb, '{"billing_month":"2027-01"}'::jsonb, 'iphash_ok'
+         ) as res`,
+        [
+          U_ADMIN,
+          adjId,
+          JSON.stringify([{ recipientId: U_PLAYER_A, recipientType: "player", shortfallJpy: 400 }]),
+        ]
+      );
+      assert.equal(okClose.rows[0].res.status, "ok");
+      assert.equal(okClose.rows[0].res.carryoverCount, 1);
+
+      const carryoverRow = await client.query(
+        `select reason, amount_jpy, status, target_recipient_id, target_recipient_type
+         from public.payout_adjustments
+         where reason = 'carryover_shortfall' and original_billing_month = '2027-01'`
+      );
+      assert.equal(carryoverRow.rows.length, 1);
+      assert.equal(carryoverRow.rows[0].amount_jpy, 400);
+      assert.equal(carryoverRow.rows[0].status, "pending");
+      assert.equal(carryoverRow.rows[0].target_recipient_id, U_PLAYER_A);
+      assert.equal(carryoverRow.rows[0].target_recipient_type, "player");
+
+      const auditRow = await client.query(
+        `select action, actor_user_id from public.admin_audit_logs
+         where action = 'payout.close_month' and target_id = $1`,
+        [okClose.rows[0].res.snapshot.id]
+      );
+      assert.equal(auditRow.rows.length, 1);
+      assert.equal(auditRow.rows[0].actor_user_id, U_ADMIN);
+    });
+
+    await check("PG-11 (4-3): Post-close delayed invoice.paid records a credit adjustment for next month", async () => {
+      // 2027-01 is already closed in PG-10
+      const res = await client.query(
+        `select public.process_stripe_webhook_event(
+           'evt_pg11_delayed_pay', 'invoice.paid', 1785000000, $1::uuid,
+           'cus_pg11', 'sub_pg11', 'in_pg11_delayed', 'ch_pg11_delayed',
+           1000, 0, false, null, '2027-01', null, null, 'pi_pg11_delayed'
+         ) as res`,
+        [U_MEMBER]
+      );
+      assert.equal(res.rows[0].res.status, "ok");
+      assert.equal(res.rows[0].res.adjustmentRecorded, true);
+
+      const adj = await client.query(
+        `select direction, reason, amount_jpy, status, original_billing_month
+         from public.payout_adjustments where provider_event_id = 'evt_pg11_delayed_pay'`
+      );
+      assert.equal(adj.rows.length, 1);
+      assert.equal(adj.rows[0].direction, "credit");
+      assert.equal(adj.rows[0].reason, "post_close_payment");
+      assert.equal(adj.rows[0].amount_jpy, 1000);
+      assert.equal(adj.rows[0].original_billing_month, "2027-01");
+    });
+
+    await check("PG-12 (4-5): Out-of-order charge.dispute.closed (won) BEFORE created never inflates revenue", async () => {
+      // Seed paid charge in 2027-02
+      await client.query(
+        `select public.process_stripe_webhook_event(
+           'evt_pg12_paid', 'invoice.paid', 1786000000, $1::uuid,
+           'cus_pg12', 'sub_pg12', 'in_pg12', 'ch_pg12_ooo',
+           1000, 0, false, null, '2027-02', null, null, 'pi_pg12_ooo'
+         )`,
+        [U_MEMBER]
+      );
+
+      // 1) Out-of-order: dispute.closed (won) arrives FIRST
+      const wonFirst = await client.query(
+        `select public.process_stripe_webhook_event(
+           'evt_pg12_won_first', 'charge.dispute.closed', 1786000200, null,
+           null, null, null, 'ch_pg12_ooo',
+           1000, 0, false, null, '2027-02', 'won', 'dp_pg12_ooo', 'pi_pg12_ooo'
+         ) as res`
+      );
+      assert.equal(wonFirst.rows[0].res.status, "ok");
+      assert.equal(wonFirst.rows[0].res.restoredAmountJpy, 0, "Must NOT restore before debit happened");
+
+      // 2) Late-arriving dispute.created for same dispute_id must NOT debit
+      const createdLate = await client.query(
+        `select public.process_stripe_webhook_event(
+           'evt_pg12_created_late', 'charge.dispute.created', 1786000100, null,
+           null, null, null, 'ch_pg12_ooo',
+           1000, 0, true, null, '2027-02', 'needs_response', 'dp_pg12_ooo', 'pi_pg12_ooo'
+         ) as res`
+      );
+      assert.equal(createdLate.rows[0].res.status, "ok");
+      assert.equal(createdLate.rows[0].res.refundDeltaJpy, 0, "Already-won dispute must not debit");
+      assert.equal(createdLate.rows[0].res.alreadyWon, true);
+
+      // Net revenue for 2027-02 must remain exactly ¥1,000 (not ¥2,000, not ¥0)
+      const net = await client.query(
+        `select net_jpy::int from public.get_monthly_net_payments_by_user('2027-02', 100, 0) where user_id = $1`,
+        [U_MEMBER]
+      );
+      assert.equal(net.rows[0].net_jpy, 1000);
+    });
+
+    await check("PG-13 (N1 Basil & N2): Basil payment_intent refund maps to closed month & older-month refund keeps newer paid month active", async () => {
+      // Member pays for 2027-03 (with Basil payment_intent only, no charge_id) and 2027-04
+      await client.query(
+        `select public.process_stripe_webhook_event(
+           'evt_pg13_pay_mar', 'invoice.paid', 1798761600, $1::uuid,
+           'cus_pg13', 'sub_pg13', 'in_pg13_mar', null,
+           1000, 0, false, null, '2027-03', null, null, 'pi_pg13_basil_mar'
+         )`,
+        [U_MEMBER]
+      );
+      // Close 2027-03
+      await client.query(
+        `select public.close_monthly_payout_snapshot(
+           '2027-03', 1000, 0, 1, 1000, 600, 0, 400, '{}'::jsonb, $1::uuid, '{}'::uuid[],
+           '[]'::jsonb, null, null
+         )`,
+        [U_ADMIN]
+      );
+      // Member pays for 2027-04
+      await client.query(
+        `select public.process_stripe_webhook_event(
+           'evt_pg13_pay_apr', 'invoice.paid', 1801440000, $1::uuid,
+           'cus_pg13', 'sub_pg13', 'in_pg13_apr', 'ch_pg13_apr',
+           1000, 0, false, null, '2027-04', null, null, 'pi_pg13_basil_apr'
+         )`,
+        [U_MEMBER]
+      );
+
+      // Basil-style charge.refunded on 2027-03 (no invoice_id, matched via payment_intent_id)
+      const refMar = await client.query(
+        `select public.process_stripe_webhook_event(
+           'evt_pg13_ref_mar', 'charge.refunded', 1801500000, null,
+           null, 'sub_pg13', null, 'ch_pg13_mar_new',
+           1000, 1000, true, null, '2027-04', null, null, 'pi_pg13_basil_mar'
+         ) as res`
+      );
+      assert.equal(refMar.rows[0].res.status, "ok");
+      assert.equal(refMar.rows[0].res.billingMonth, "2027-03", "Basil refund must resolve original closed month 2027-03");
+      assert.equal(refMar.rows[0].res.adjustmentRecorded, true, "Closed month refund must record payout_adjustment");
+      assert.equal(refMar.rows[0].res.keptActiveForNewerMonth, true, "N2: Newer paid month 2027-04 must keep subscription active");
+
+      const prof = await client.query(
+        `select subscription_status from public.profiles where id = $1`,
+        [U_MEMBER]
+      );
+      assert.equal(prof.rows[0].subscription_status, "active");
     });
 
     console.log(`\n✅ Real PostgreSQL 16 transaction & concurrency audit PASSED (${results.length} scenarios verified).`);
