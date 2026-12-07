@@ -22,9 +22,11 @@ import {
 } from "@/lib/supabase/mappers";
 import {
   fetchAllProfilesPaginated,
+  fetchMonthPayoutAdjustmentsPaginated,
   fetchMonthlyNetPaymentsByUser,
   fetchMonthlyViewerPlayerWatchSummaryPaginated,
   fetchMonthlyWatchSummaryWithFallback,
+  fetchPendingPayoutAdjustmentsPaginated,
 } from "@/lib/supabase/pagination";
 
 export const runtime = "nodejs";
@@ -41,27 +43,14 @@ async function computeAuthoritativeMonthlyPayoutPreview(
   supabase: SupabaseClient,
   billingMonth: string
 ) {
-  const [profileRows, watchSummary, netPayments, viewerPlayerRows, pendingAdjRes] =
+  const [profileRows, watchSummary, netPayments, viewerPlayerRows, pendingAdjustments] =
     await Promise.all([
       fetchAllProfilesPaginated<ProfileRow>(supabase),
       fetchMonthlyWatchSummaryWithFallback(supabase, billingMonth),
       fetchMonthlyNetPaymentsByUser(supabase, billingMonth),
       fetchMonthlyViewerPlayerWatchSummaryPaginated(supabase, billingMonth),
-      supabase
-        .from("payout_adjustments")
-        .select("*")
-        .eq("status", "pending")
-        .lt("original_billing_month", billingMonth)
-        .order("created_at", { ascending: true }),
+      fetchPendingPayoutAdjustmentsPaginated<PayoutAdjustmentRecord>(supabase, billingMonth),
     ]);
-
-  if (pendingAdjRes.error) {
-    throw new Error(`payout_adjustments query failed: ${pendingAdjRes.error.message}`);
-  }
-
-  const pendingAdjustments = (
-    Array.isArray(pendingAdjRes.data) ? pendingAdjRes.data : []
-  ) as PayoutAdjustmentRecord[];
 
   const closedSnapshotsByMonth = new Map<string, ClosedSnapshotBreakdownLike>();
   if (pendingAdjustments.length > 0) {
@@ -156,18 +145,14 @@ export async function GET(request: Request) {
   const billingMonth = normalizeBillingMonth(monthParam);
 
   try {
-    const [preview, snapshotsRes, adjustmentsRes] = await Promise.all([
+    const [preview, snapshotsRes, adjustments] = await Promise.all([
       computeAuthoritativeMonthlyPayoutPreview(ctx.supabase, billingMonth),
       ctx.supabase
         .from("monthly_payout_snapshots")
         .select("*")
         .order("billing_month", { ascending: false })
         .limit(24),
-      ctx.supabase
-        .from("payout_adjustments")
-        .select("*")
-        .eq("original_billing_month", billingMonth)
-        .order("created_at", { ascending: false }),
+      fetchMonthPayoutAdjustmentsPaginated(ctx.supabase, billingMonth),
     ]);
 
     const snapshots = !snapshotsRes.error && Array.isArray(snapshotsRes.data)
@@ -175,10 +160,6 @@ export async function GET(request: Request) {
       : [];
     const currentSnapshot =
       snapshots.find((s) => s.billing_month === billingMonth) || null;
-    const adjustments =
-      !adjustmentsRes.error && Array.isArray(adjustmentsRes.data)
-        ? adjustmentsRes.data
-        : [];
 
     return NextResponse.json(
       {
