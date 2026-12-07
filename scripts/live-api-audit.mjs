@@ -695,6 +695,27 @@ function createMockDb() {
       return sorted.slice(offset, offset + limit);
     }
 
+    if (name === "resolve_payout_adjustment_atomic") {
+      const adj = tables.payout_adjustments.find((a) => a.id === params.p_adjustment_id);
+      if (!adj) return { status: "not_found" };
+      if (adj.status === "recovered_externally" || adj.status === "operator_absorbed") {
+        return { status: "already_resolved", currentStatus: adj.status };
+      }
+      adj.status = String(params.p_resolution || "");
+      adj.resolution_note = params.p_resolution_note ?? null;
+      adj.resolved_by = params.p_actor_user_id ?? null;
+      adj.resolved_at = new Date().toISOString();
+      tables.admin_audit_logs.push({
+        id: crypto.randomUUID(),
+        actor_user_id: params.p_actor_user_id,
+        action: "payout.resolve_adjustment",
+        target_type: "payout_adjustment",
+        target_id: adj.id,
+        created_at: new Date().toISOString(),
+      });
+      return { status: "ok", adjustment: adj };
+    }
+
     if (name === "update_monthly_payout_snapshot_state") {
       const snap = tables.monthly_payout_snapshots.find((s) => s.id === params.p_snapshot_id);
       if (!snap) return { status: "not_found" };

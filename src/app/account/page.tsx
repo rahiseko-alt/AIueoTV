@@ -31,6 +31,7 @@ import {
 } from "@/lib/rbac";
 import { UserAvatar } from "@/components/UserAvatar";
 import { StripeBillingActions } from "@/components/StripeBillingActions";
+import { AdminMfaPanel } from "@/components/AdminMfaPanel";
 import { isUuid } from "@/lib/supabase/mappers";
 import type { AccountActivityResponse } from "@/app/api/crm/accounts/[id]/route";
 
@@ -1228,6 +1229,8 @@ function MemberAccountContent() {
           {activeTab === "settings" && (
             <section style={{ maxWidth: "680px", display: "flex", flexDirection: "column", gap: "16px" }}>
               <h1 style={{ fontSize: "22px", fontWeight: 900 }}>アカウント設定</h1>
+
+              {currentUser.isAdmin && <AdminMfaPanel />}
 
               {/* Profile Form */}
               <div

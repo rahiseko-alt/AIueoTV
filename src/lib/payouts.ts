@@ -125,6 +125,7 @@ export interface PlatformLedgerSummary {
   totalPlayerPool: number;
   totalReferrerPool: number;
   totalOperatorPool: number;
+  operatorDeficitJpy: number;
   totalValidWatchSeconds: number;
   totalValidWatchMinutes: number;
   unallocatedPlayerPool: number;
@@ -589,11 +590,13 @@ export function calculatePlatformLedger(
     0
   );
 
-  // Net payable pools after applying recipient adjustments
+  // Net payable pools after applying recipient adjustments.
+  // Operator pool preserves signed net balance so deficits from post-close refunds are shown accurately.
   const totalPlayerPool =
     playerPayoutRows.reduce((acc, r) => acc + r.watchPayout, 0) + unallocatedPlayerPool;
   const totalReferrerPool = referrerPayoutRows.reduce((acc, r) => acc + r.monthlyPayout, 0);
-  const totalOperatorPool = Math.max(0, grossOperatorPool + operatorDelta);
+  const totalOperatorPool = grossOperatorPool + operatorDelta;
+  const operatorDeficitJpy = totalOperatorPool < 0 ? Math.abs(totalOperatorPool) : 0;
 
   return {
     activeCustomers,
@@ -608,6 +611,7 @@ export function calculatePlatformLedger(
     totalPlayerPool,
     totalReferrerPool,
     totalOperatorPool,
+    operatorDeficitJpy,
     totalValidWatchSeconds,
     totalValidWatchMinutes,
     unallocatedPlayerPool,

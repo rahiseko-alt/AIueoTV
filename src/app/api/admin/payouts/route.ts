@@ -187,6 +187,7 @@ export async function GET(request: Request) {
           playerPoolJpy: preview.ledger.totalPlayerPool,
           referrerPoolJpy: preview.ledger.totalReferrerPool,
           operatorPoolJpy: preview.ledger.totalOperatorPool,
+          operatorDeficitJpy: preview.ledger.operatorDeficitJpy,
           totalValidWatchSeconds: preview.ledger.totalValidWatchSeconds,
           unallocatedPlayerPoolJpy: preview.ledger.unallocatedPlayerPool,
           totalAdjustmentPlayerJpy: preview.ledger.totalAdjustmentPlayerJpy,
@@ -239,6 +240,7 @@ export async function POST(request: Request) {
       manualExcludedCount: preview.ledger.manualActiveCount,
       totalValidWatchSeconds: preview.ledger.totalValidWatchSeconds,
       unallocatedPlayerPoolJpy: preview.ledger.unallocatedPlayerPool,
+      operatorDeficitJpy: preview.ledger.operatorDeficitJpy,
       totalAdjustmentPlayerJpy: preview.ledger.totalAdjustmentPlayerJpy,
       totalAdjustmentReferrerJpy: preview.ledger.totalAdjustmentReferrerJpy,
       totalAdjustmentOperatorJpy: preview.ledger.totalAdjustmentOperatorJpy,
@@ -381,58 +383,38 @@ export async function PATCH(request: Request) {
       typeof body.resolutionNote === "string" ? body.resolutionNote.trim().slice(0, 500) : null;
 
     try {
-      const { data: existingAdj, error: adjFetchErr } = await ctx.supabase
-        .from("payout_adjustments")
-        .select("*")
-        .eq("id", body.adjustmentId)
-        .maybeSingle();
+      const { data: resolveData, error: resolveErr } = await ctx.supabase.rpc(
+        "resolve_payout_adjustment_atomic",
+        {
+          p_adjustment_id: body.adjustmentId,
+          p_resolution: resolution,
+          p_resolution_note: resolutionNote,
+          p_actor_user_id: ctx.authUser.id,
+          p_ip_hash: hashClientIpSalted(request),
+        }
+      );
 
-      if (adjFetchErr) {
-        return safeJsonError(500, "返金調整レコードの取得に失敗しました", adjFetchErr);
+      if (resolveErr) {
+        return safeJsonError(500, "返金調整の原子解決処理に失敗しました", resolveErr);
       }
-      if (!existingAdj) {
+
+      const resObj =
+        resolveData && typeof resolveData === "object"
+          ? (resolveData as { status?: string; adjustment?: Record<string, unknown> })
+          : {};
+
+      if (resObj.status === "not_found") {
         return safeJsonError(404, "対象の返金調整レコードが見つかりません");
       }
-      if (
-        existingAdj.status === "recovered_externally" ||
-        existingAdj.status === "operator_absorbed"
-      ) {
+      if (resObj.status === "already_resolved") {
         return safeJsonError(409, "この返金調整はすでに解決確定済みです");
       }
-
-      const { data: updatedAdj, error: adjUpdateErr } = await ctx.supabase
-        .from("payout_adjustments")
-        .update({
-          status: resolution,
-          resolution_note: resolutionNote,
-          resolved_by: ctx.authUser.id,
-          resolved_at: new Date().toISOString(),
-        })
-        .eq("id", body.adjustmentId)
-        .select("*")
-        .single();
-
-      if (adjUpdateErr || !updatedAdj) {
-        return safeJsonError(500, "返金調整の解決更新に失敗しました", adjUpdateErr);
+      if (resObj.status !== "ok" || !resObj.adjustment) {
+        return safeJsonError(500, "返金調整の解決結果が不正です");
       }
 
-      await recordAdminAuditLog(ctx.supabase, {
-        actorUserId: ctx.authUser.id,
-        action: "payout.resolve_adjustment",
-        targetType: "payout_adjustment",
-        targetId: String(updatedAdj.id),
-        afterData: {
-          original_billing_month: updatedAdj.original_billing_month,
-          amount_jpy: updatedAdj.amount_jpy,
-          resolution,
-          resolution_note: resolutionNote,
-        },
-        ipHash: hashClientIpSalted(request),
-        strict: true,
-      });
-
       return NextResponse.json(
-        { adjustment: updatedAdj },
+        { adjustment: resObj.adjustment },
         { headers: { "Cache-Control": "no-store" } }
       );
     } catch (error) {

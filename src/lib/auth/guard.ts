@@ -94,6 +94,20 @@ export async function requireAuth(request: Request): Promise<AuthGuardResult> {
   };
 }
 
+export function extractJwtAal(accessToken: string): string | null {
+  try {
+    const parts = accessToken.split(".");
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const json = Buffer.from(padded, "base64").toString("utf8");
+    const payload = JSON.parse(json) as { aal?: unknown };
+    return typeof payload.aal === "string" ? payload.aal : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function requireAdmin(request: Request): Promise<AuthGuardResult> {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth;
@@ -103,6 +117,27 @@ export async function requireAdmin(request: Request): Promise<AuthGuardResult> {
       response: safeJsonError(403, "運営管理者権限が必要です"),
     };
   }
+
+  const requireMfaEnv = process.env.REQUIRE_ADMIN_MFA?.trim().toLowerCase() === "true";
+  const hasVerifiedMfaFactor = Array.isArray(auth.ctx.authUser.factors)
+    ? auth.ctx.authUser.factors.some((f) => f.status === "verified")
+    : false;
+
+  if (requireMfaEnv || hasVerifiedMfaFactor) {
+    const aal = extractJwtAal(auth.ctx.accessToken);
+    if (aal !== "aal2") {
+      return {
+        ok: false,
+        response: safeJsonError(
+          403,
+          "運営管理操作には二段階認証（MFA）でのログインが必要です。アカウント設定からMFA認証を完了してください。",
+          undefined,
+          { mfaRequired: true, currentAal: aal || "aal1" }
+        ),
+      };
+    }
+  }
+
   return auth;
 }
 

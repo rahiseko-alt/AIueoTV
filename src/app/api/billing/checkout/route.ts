@@ -84,24 +84,10 @@ export async function POST(request: Request) {
         ? billingRow.stripe_customer_id.trim()
         : null;
 
-    // Live check against Stripe to prevent duplicate subscriptions (including past_due/unpaid/incomplete)
-    if (existingCustomerId) {
-      const activeCheck = await hasActiveStripeSubscription(existingCustomerId);
-      if (!activeCheck.ok) {
-        return safeJsonError(activeCheck.status, activeCheck.message);
-      }
-      if (activeCheck.hasActive) {
-        const msg =
-          activeCheck.blockingStatus === "past_due" || activeCheck.blockingStatus === "unpaid"
-            ? "現在お支払い失敗中のご契約があります。契約管理ポータルからお支払い方法を更新してください。"
-            : "すでにStripe上で有効または手続き中のサブスクリプション契約が存在します。契約管理画面をご確認ください。";
-        return safeJsonError(409, msg);
-      }
-    }
-
     const currentPriceId = process.env.STRIPE_PRICE_ID?.trim() || "";
 
-    // Atomically reserve a per-user checkout slot (serialized via pg_advisory_xact_lock)
+    // Atomically reserve a per-user checkout slot FIRST (serialized via pg_advisory_xact_lock)
+    // so live subscription checks and session creation execute inside the same exclusive slot.
     const reserveSlot = async () => {
       const { data, error } = await ctx.supabase.rpc("reserve_stripe_checkout_slot", {
         p_user_id: ctx.authUser.id,
@@ -113,6 +99,7 @@ export async function POST(request: Request) {
       }
       return data as {
         status?: string;
+        recovered?: boolean;
         sessionId?: string;
         checkoutUrl?: string;
         priceId?: string;
@@ -201,6 +188,29 @@ export async function POST(request: Request) {
       );
     }
 
+    // Live check against Stripe INSIDE the exclusive reservation slot (eliminates check-to-reserve race)
+    if (existingCustomerId) {
+      const activeCheck = await hasActiveStripeSubscription(existingCustomerId);
+      if (!activeCheck.ok) {
+        await ctx.supabase.rpc("release_stripe_checkout_slot", {
+          p_user_id: ctx.authUser.id,
+          p_expected_session_id: slot.reservationId,
+        });
+        return safeJsonError(activeCheck.status, activeCheck.message);
+      }
+      if (activeCheck.hasActive) {
+        await ctx.supabase.rpc("release_stripe_checkout_slot", {
+          p_user_id: ctx.authUser.id,
+          p_expected_session_id: slot.reservationId,
+        });
+        const msg =
+          activeCheck.blockingStatus === "past_due" || activeCheck.blockingStatus === "unpaid"
+            ? "現在お支払い失敗中のご契約があります。契約管理ポータルからお支払い方法を更新してください。"
+            : "すでにStripe上で有効または手続き中のサブスクリプション契約が存在します。契約管理画面をご確認ください。";
+        return safeJsonError(409, msg);
+      }
+    }
+
     const origin = getTrustedSiteOrigin();
     const session = await createStripeCheckoutSession({
       userId: ctx.authUser.id,
@@ -212,10 +222,15 @@ export async function POST(request: Request) {
     });
 
     if (!session.ok) {
-      await ctx.supabase.rpc("release_stripe_checkout_slot", {
-        p_user_id: ctx.authUser.id,
-        p_expected_session_id: slot.reservationId,
-      });
+      // 4-1: Only release the pending slot on explicit 4xx rejection.
+      // On 5xx / timeout / unknown network failure, KEEP the pending row & idempotency_key
+      // so the next retry recovers the exact Stripe session with the SAME Idempotency-Key.
+      if (session.status >= 400 && session.status < 500) {
+        await ctx.supabase.rpc("release_stripe_checkout_slot", {
+          p_user_id: ctx.authUser.id,
+          p_expected_session_id: slot.reservationId,
+        });
+      }
       return safeJsonError(session.status, session.message);
     }
 
@@ -252,7 +267,7 @@ export async function POST(request: Request) {
     }
 
     return NextResponse.json(
-      { checkoutUrl: session.url, sessionId: session.sessionId, reused: false },
+      { checkoutUrl: session.url, sessionId: session.sessionId, reused: Boolean(slot.recovered) },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
