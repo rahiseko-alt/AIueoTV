@@ -118,12 +118,55 @@ async function lookupUserIdByInvoiceId(
   return data?.user_id && isUuid(data.user_id) ? data.user_id : null;
 }
 
+async function lookupUserIdByPaymentIntentId(
+  supabase: SupabaseClient,
+  paymentIntentId: string
+): Promise<string | null> {
+  const { data, error } = await supabase
+    .from("payment_transactions")
+    .select("user_id")
+    .eq("provider_payment_intent_id", paymentIntentId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) {
+    throw new Error(`payment_transactions lookup by provider_payment_intent_id failed: ${error.message}`);
+  }
+  return data?.user_id && isUuid(data.user_id) ? data.user_id : null;
+}
+
+function extractPaymentIntentId(obj: Record<string, unknown>): string | null {
+  const direct = extractStringOrNestedId(obj.payment_intent);
+  if (direct) return direct;
+  // Stripe API 2025-03-31 (Basil)+ moves invoice payment references under payments.data[].payment
+  const payments = obj.payments as { data?: Array<{ payment?: Record<string, unknown> }> } | undefined;
+  const firstPayment = payments?.data?.[0]?.payment;
+  if (firstPayment) {
+    const basilPi = extractStringOrNestedId(firstPayment.payment_intent);
+    if (basilPi) return basilPi;
+  }
+  return null;
+}
+
+function extractInvoiceChargeId(obj: Record<string, unknown>): string | null {
+  const direct = extractStringOrNestedId(obj.charge);
+  if (direct) return direct;
+  const payments = obj.payments as { data?: Array<{ payment?: Record<string, unknown> }> } | undefined;
+  const firstPayment = payments?.data?.[0]?.payment;
+  if (firstPayment) {
+    const basilCharge = extractStringOrNestedId(firstPayment.charge);
+    if (basilCharge) return basilCharge;
+  }
+  return null;
+}
+
 async function resolveUserIdFromStripeObject(
   supabase: SupabaseClient,
   obj: Record<string, unknown>,
   eventType: string,
   chargeId: string | null,
-  invoiceId: string | null
+  invoiceId: string | null,
+  paymentIntentId: string | null
 ): Promise<string | null> {
   const clientRef = typeof obj.client_reference_id === "string" ? obj.client_reference_id : "";
   if (isUuid(clientRef)) return clientRef;
@@ -162,8 +205,8 @@ async function resolveUserIdFromStripeObject(
     if (uid) return uid;
   }
 
-  // Standard Stripe charge.dispute.* payloads do NOT include customer or metadata.user_id.
-  // Resolve via local payment_transactions.provider_charge_id / provider_invoice_id first.
+  // Standard Stripe charge.dispute.* and Basil charge.refunded payloads may omit customer/invoice.
+  // Resolve via local payment_transactions (charge_id -> invoice_id -> payment_intent_id).
   if (chargeId) {
     const uid = await lookupUserIdByChargeId(supabase, chargeId);
     if (uid) return uid;
@@ -171,6 +214,11 @@ async function resolveUserIdFromStripeObject(
 
   if (invoiceId) {
     const uid = await lookupUserIdByInvoiceId(supabase, invoiceId);
+    if (uid) return uid;
+  }
+
+  if (paymentIntentId) {
+    const uid = await lookupUserIdByPaymentIntentId(supabase, paymentIntentId);
     if (uid) return uid;
   }
 
@@ -240,6 +288,8 @@ export async function POST(request: Request) {
 
     let invoiceId: string | null = null;
     let chargeId: string | null = null;
+    let paymentIntentId: string | null = extractPaymentIntentId(obj);
+    let disputeId: string | null = null;
     let amountJpy = 0;
     let cumulativeRefundedJpy = 0;
     let isFullRefund = false;
@@ -253,29 +303,36 @@ export async function POST(request: Request) {
       subscriptionStatus = paymentStatus === "paid" && amountJpy > 0 ? "active" : null;
     } else if (eventType === "invoice.paid") {
       invoiceId = typeof obj.id === "string" ? obj.id : null;
-      chargeId = extractStringOrNestedId(obj.charge);
+      chargeId = extractInvoiceChargeId(obj);
+      paymentIntentId = extractPaymentIntentId(obj);
       amountJpy = Math.max(0, Math.round(Number(obj.amount_paid || 0)));
       billingMonth = extractInvoiceBillingMonth(obj, eventCreated);
     } else if (eventType === "invoice.payment_failed") {
       invoiceId = typeof obj.id === "string" ? obj.id : null;
-      chargeId = extractStringOrNestedId(obj.charge);
+      chargeId = extractInvoiceChargeId(obj);
+      paymentIntentId = extractPaymentIntentId(obj);
       amountJpy = Math.max(0, Math.round(Number(obj.amount_due || 0)));
       billingMonth = extractInvoiceBillingMonth(obj, eventCreated);
     } else if (eventType === "charge.refunded") {
       chargeId = typeof obj.id === "string" ? obj.id : null;
       invoiceId = extractStringOrNestedId(obj.invoice);
+      paymentIntentId = extractPaymentIntentId(obj);
       const amountTotal = Math.max(0, Math.round(Number(obj.amount || 0)));
       cumulativeRefundedJpy = Math.max(0, Math.round(Number(obj.amount_refunded || 0)));
       amountJpy = amountTotal;
       isFullRefund =
         obj.refunded === true || (amountTotal > 0 && cumulativeRefundedJpy >= amountTotal);
     } else if (eventType === "charge.dispute.created") {
+      disputeId = typeof obj.id === "string" ? obj.id : null;
       chargeId = extractStringOrNestedId(obj.charge);
+      paymentIntentId = extractPaymentIntentId(obj);
       amountJpy = Math.max(0, Math.round(Number(obj.amount || 0)));
       disputeStatus = typeof obj.status === "string" ? obj.status : null;
       isFullRefund = true;
     } else if (eventType === "charge.dispute.closed") {
+      disputeId = typeof obj.id === "string" ? obj.id : null;
       chargeId = extractStringOrNestedId(obj.charge);
+      paymentIntentId = extractPaymentIntentId(obj);
       amountJpy = Math.max(0, Math.round(Number(obj.amount || 0)));
       disputeStatus = typeof obj.status === "string" ? obj.status : null;
     } else if (
@@ -290,12 +347,13 @@ export async function POST(request: Request) {
       obj,
       eventType,
       chargeId,
-      invoiceId
+      invoiceId,
+      paymentIntentId
     );
 
     // Execute idempotency check, payment recording, partial refund delta calculation,
-    // dispute handling, and profile state update inside a SINGLE PostgreSQL transaction.
-    // On any DB failure or unresolved_user, respond 500 so Stripe retries safely without losing events.
+    // dispute state machine, delayed payment adjustments, and profile state update inside
+    // a SINGLE PostgreSQL transaction.
     const { data: rpcData, error: rpcErr } = await supabase.rpc(
       "process_stripe_webhook_event",
       {
@@ -313,6 +371,8 @@ export async function POST(request: Request) {
         p_subscription_status: subscriptionStatus,
         p_billing_month: billingMonth,
         p_dispute_status: disputeStatus,
+        p_dispute_id: disputeId,
+        p_payment_intent_id: paymentIntentId,
       }
     );
 
@@ -351,16 +411,24 @@ export async function POST(request: Request) {
       });
     }
 
-    if (eventType === "checkout.session.completed" && userId) {
-      await supabase
-        .from("stripe_checkout_sessions")
-        .delete()
-        .eq("user_id", userId);
+    const knownHandledStatuses = new Set([
+      "ok",
+      "ignored_stale_event",
+      "ignored_mismatched_subscription",
+    ]);
+    if (!result.status || !knownHandledStatuses.has(result.status)) {
+      // N3: Never silently return 200 when the RPC returns an unknown/error status
+      return safeJsonError(
+        500,
+        "Webhookイベントの処理結果が不正です（Stripe再送対象）",
+        undefined,
+        { status: result.status || "empty", eventType }
+      );
     }
 
     return NextResponse.json({
       received: true,
-      status: result.status || "ok",
+      status: result.status,
       ...(typeof result.refundDeltaJpy === "number"
         ? { refundDeltaJpy: result.refundDeltaJpy }
         : {}),

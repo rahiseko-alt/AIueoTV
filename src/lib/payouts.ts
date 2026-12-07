@@ -44,6 +44,8 @@ export interface PayoutAdjustmentRecord {
   original_billing_month: string;
   adjustment_billing_month?: string;
   user_id: string;
+  target_recipient_id?: string | null;
+  target_recipient_type?: "player" | "referrer" | string | null;
   direction?: "debit" | "credit" | string;
   reason: string;
   amount_jpy: number;
@@ -252,6 +254,21 @@ export function computeRecipientAdjustmentDeltas(
 
     appliedAdjustmentIds.push(adj.id);
     const sign = adj.direction === "credit" ? 1 : -1;
+
+    // Direct recipient-targeted carryover shortfall (carried over from a prior month's clawback)
+    if (
+      adj.target_recipient_id &&
+      (adj.target_recipient_type === "player" || adj.target_recipient_type === "referrer")
+    ) {
+      if (adj.target_recipient_type === "player") {
+        playerDeltas[adj.target_recipient_id] =
+          (playerDeltas[adj.target_recipient_id] || 0) + sign * amt;
+      } else {
+        referrerDeltas[adj.target_recipient_id] =
+          (referrerDeltas[adj.target_recipient_id] || 0) + sign * amt;
+      }
+      continue;
+    }
 
     const payer = accountById.get(adj.user_id);
     const referrerId =

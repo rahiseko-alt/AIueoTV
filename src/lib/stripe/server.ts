@@ -138,6 +138,7 @@ export async function createStripeCheckoutSession(params: {
   stripeCustomerId?: string | null;
   successUrl: string;
   cancelUrl: string;
+  idempotencyKey?: string | null;
 }): Promise<
   | { ok: true; sessionId: string; url: string; expiresAtIso: string; priceId: string }
   | { ok: false; status: number; message: string }
@@ -168,13 +169,18 @@ export async function createStripeCheckoutSession(params: {
     form.set("customer_email", params.email);
   }
 
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${secretKey}`,
+    "Content-Type": "application/x-www-form-urlencoded",
+    "Stripe-Version": STRIPE_API_VERSION,
+  };
+  if (params.idempotencyKey && params.idempotencyKey.trim()) {
+    headers["Idempotency-Key"] = params.idempotencyKey.trim();
+  }
+
   const res = await fetch(`${STRIPE_API_BASE}/checkout/sessions`, {
     method: "POST",
-    headers: {
-      Authorization: `Bearer ${secretKey}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-      "Stripe-Version": STRIPE_API_VERSION,
-    },
+    headers,
     body: form.toString(),
     cache: "no-store",
   });

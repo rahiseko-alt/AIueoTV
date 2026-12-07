@@ -271,9 +271,20 @@ export async function POST(request: Request) {
       paidRecipientIds: [] as string[],
     };
 
-    // Execute monthly close atomically inside PostgreSQL with per-month pg_advisory_xact_lock
-    // serialized against process_stripe_webhook_event(), re-verifying paid/refunded totals
-    // and atomically marking applied payout_adjustments as 'applied'.
+    const auditAfterData = {
+      billing_month: billingMonth,
+      active_paid_members: preview.ledger.activeCustomers.length,
+      total_revenue_jpy: preview.ledger.totalRevenue,
+      player_pool_jpy: preview.ledger.totalPlayerPool,
+      referrer_pool_jpy: preview.ledger.totalReferrerPool,
+      applied_adjustment_count: preview.ledger.appliedAdjustmentIds.length,
+      unrecovered_shortfall_jpy: preview.ledger.totalUnrecoveredShortfallJpy,
+      carryover_shortfall_count: preview.ledger.unrecoveredShortfalls.length,
+      anomaly_count: preview.anomalies.alerts.length,
+    };
+
+    // Execute monthly close, adjustment application, shortfall carryover creation,
+    // and admin_audit_logs insertion atomically inside a SINGLE PostgreSQL transaction.
     const { data: closeRpcData, error: closeRpcErr } = await ctx.supabase.rpc(
       "close_monthly_payout_snapshot",
       {
@@ -288,6 +299,9 @@ export async function POST(request: Request) {
         p_breakdown: breakdown,
         p_closed_by: ctx.authUser.id,
         p_applied_adjustment_ids: preview.ledger.appliedAdjustmentIds,
+        p_unrecovered_shortfalls: preview.ledger.unrecoveredShortfalls,
+        p_audit_after_data: auditAfterData,
+        p_audit_ip_hash: hashClientIpSalted(request),
       }
     );
 
@@ -300,6 +314,7 @@ export async function POST(request: Request) {
         ? (closeRpcData as {
             status?: string;
             snapshot?: Record<string, unknown>;
+            carryoverCount?: number;
           })
         : {};
 
@@ -329,38 +344,8 @@ export async function POST(request: Request) {
       return safeJsonError(500, "月次報酬スナップショットの保存結果が不正です");
     }
 
-    const audit = await recordAdminAuditLog(ctx.supabase, {
-      actorUserId: ctx.authUser.id,
-      action: "payout.close_month",
-      targetType: "monthly_payout_snapshot",
-      targetId: String(inserted.id),
-      afterData: {
-        billing_month: billingMonth,
-        active_paid_members: inserted.active_paid_members,
-        total_revenue_jpy: inserted.total_revenue_jpy,
-        player_pool_jpy: inserted.player_pool_jpy,
-        referrer_pool_jpy: inserted.referrer_pool_jpy,
-        applied_adjustment_count: preview.ledger.appliedAdjustmentIds.length,
-        unrecovered_shortfall_jpy: preview.ledger.totalUnrecoveredShortfallJpy,
-        anomaly_count: preview.anomalies.alerts.length,
-      },
-      ipHash: hashClientIpSalted(request),
-      strict: true,
-    });
-
-    if (!audit.ok && process.env.NODE_ENV === "production") {
-      await ctx.supabase
-        .from("monthly_payout_snapshots")
-        .delete()
-        .eq("id", inserted.id);
-      return safeJsonError(
-        500,
-        "監査ログの記録に失敗したため月次確定を取り消しました"
-      );
-    }
-
     return NextResponse.json(
-      { snapshot: inserted },
+      { snapshot: inserted, carryoverCount: closeRes.carryoverCount ?? 0 },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
