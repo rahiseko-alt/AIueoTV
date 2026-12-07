@@ -31,6 +31,7 @@ import {
 } from "@/lib/rbac";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 import { isUuid } from "@/lib/supabase/mappers";
+import { sanitizeInternalNextPath } from "@/lib/security/redirect";
 
 const STORAGE_USER_KEY = "aiueo_tv_current_user_id";
 const PENDING_REF_KEY = "aiueo_tv_pending_ref";
@@ -1187,8 +1188,7 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
       // Ignore storage errors
     }
 
-    const safeNext =
-      options?.nextPath && options.nextPath.startsWith("/") ? options.nextPath : "/";
+    const safeNext = sanitizeInternalNextPath(options?.nextPath, "/");
     const redirectTo =
       typeof window !== "undefined" ? `${window.location.origin}${safeNext}` : undefined;
 

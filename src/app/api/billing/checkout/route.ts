@@ -43,10 +43,20 @@ export async function POST(request: Request) {
   }
 
   if (
-    ctx.profile.subscription_status === "active" &&
-    ctx.profile.billing_source === "stripe"
+    ctx.profile.billing_source === "stripe" &&
+    ctx.profile.subscription_status === "active"
   ) {
     return safeJsonError(409, "すでにStripe見放題プランをご契約中です");
+  }
+
+  if (
+    ctx.profile.billing_source === "stripe" &&
+    ctx.profile.subscription_status === "past_due"
+  ) {
+    return safeJsonError(
+      409,
+      "現在お支払い失敗中のご契約があります。二重課金を防ぐため、新規申し込みではなく契約管理ポータルからお支払い方法を更新してください。"
+    );
   }
 
   if (!isStripeCheckoutConfigured()) {
@@ -78,17 +88,18 @@ export async function POST(request: Request) {
         ? billingRow.stripe_customer_id.trim()
         : null;
 
-    // Live check against Stripe to prevent duplicate subscriptions when local webhook sync is pending
+    // Live check against Stripe to prevent duplicate subscriptions (including past_due/unpaid/incomplete)
     if (existingCustomerId) {
       const activeCheck = await hasActiveStripeSubscription(existingCustomerId);
       if (!activeCheck.ok) {
         return safeJsonError(activeCheck.status, activeCheck.message);
       }
       if (activeCheck.hasActive) {
-        return safeJsonError(
-          409,
-          "すでにStripe上で有効なサブスクリプション契約が存在します。契約管理画面をご確認ください。"
-        );
+        const msg =
+          activeCheck.blockingStatus === "past_due" || activeCheck.blockingStatus === "unpaid"
+            ? "現在お支払い失敗中のご契約があります。契約管理ポータルからお支払い方法を更新してください。"
+            : "すでにStripe上で有効または手続き中のサブスクリプション契約が存在します。契約管理画面をご確認ください。";
+        return safeJsonError(409, msg);
       }
     }
 

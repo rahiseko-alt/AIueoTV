@@ -76,9 +76,20 @@ export function isStripeCheckoutConfigured(): boolean {
   );
 }
 
+const BLOCKING_SUBSCRIPTION_STATUSES = new Set([
+  "active",
+  "past_due",
+  "unpaid",
+  "trialing",
+  "incomplete",
+]);
+
 export async function hasActiveStripeSubscription(
   stripeCustomerId: string
-): Promise<{ ok: true; hasActive: boolean } | { ok: false; status: number; message: string }> {
+): Promise<
+  | { ok: true; hasActive: boolean; blockingStatus: string | null }
+  | { ok: false; status: number; message: string }
+> {
   const secretKey = process.env.STRIPE_SECRET_KEY?.trim();
   if (!secretKey) {
     return {
@@ -90,8 +101,8 @@ export async function hasActiveStripeSubscription(
 
   const query = new URLSearchParams({
     customer: stripeCustomerId,
-    status: "active",
-    limit: "1",
+    status: "all",
+    limit: "20",
   });
   const res = await fetch(`${STRIPE_API_BASE}/subscriptions?${query.toString()}`, {
     method: "GET",
@@ -111,8 +122,14 @@ export async function hasActiveStripeSubscription(
   }
 
   const data = (await res.json()) as { data?: Array<{ id?: string; status?: string }> };
-  const hasActive = Array.isArray(data.data) && data.data.length > 0;
-  return { ok: true, hasActive };
+  const blocking = (Array.isArray(data.data) ? data.data : []).find(
+    (sub) => typeof sub.status === "string" && BLOCKING_SUBSCRIPTION_STATUSES.has(sub.status)
+  );
+  return {
+    ok: true,
+    hasActive: Boolean(blocking),
+    blockingStatus: blocking?.status ?? null,
+  };
 }
 
 export async function createStripeCheckoutSession(params: {

@@ -1,6 +1,6 @@
 export type RequiredRole = "viewer" | "player" | "referrer" | "admin";
 
-export type SubscriptionStatus = "継続中" | "解約済" | "未契約";
+export type SubscriptionStatus = "継続中" | "支払い失敗" | "解約済" | "未契約";
 
 export type FreeAccessType = "none" | "two_weeks" | "unlimited";
 
@@ -140,6 +140,13 @@ export function getAccountAccessSummary(
     return {
       label: "2週間無料期間が終了しました",
       shortLabel: "無料期限切れ",
+      tone: "expired",
+    };
+  }
+  if (user.subscriptionStatus === "支払い失敗") {
+    return {
+      label: "お支払い失敗（再請求中・視聴一時停止）",
+      shortLabel: "支払い失敗",
       tone: "expired",
     };
   }

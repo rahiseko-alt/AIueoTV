@@ -109,14 +109,16 @@ export function isUuid(value: unknown): value is string {
 
 export function dbStatusToApp(status: string): SubscriptionStatus {
   if (status === "active") return "継続中";
-  if (status === "canceled" || status === "past_due") return "解約済";
+  if (status === "past_due") return "支払い失敗";
+  if (status === "canceled") return "解約済";
   return "未契約";
 }
 
 export function appStatusToDb(
   status: SubscriptionStatus
-): "active" | "canceled" | "none" {
+): "active" | "past_due" | "canceled" | "none" {
   if (status === "継続中") return "active";
+  if (status === "支払い失敗") return "past_due";
   if (status === "解約済") return "canceled";
   return "none";
 }

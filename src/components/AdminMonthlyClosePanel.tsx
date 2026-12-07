@@ -94,6 +94,18 @@ export function AdminMonthlyClosePanel() {
   }, [selectedMonth, loadMonth]);
 
   const handleCloseMonth = async () => {
+    const rev = preview?.totalRevenueJpy ?? 0;
+    const playerPool = preview?.playerPoolJpy ?? 0;
+    const alertCount = preview?.anomalies?.alerts?.length ?? 0;
+    const confirmed = window.confirm(
+      `【月次確定の確認】\n` +
+        `対象月: ${selectedMonth}\n` +
+        `実決済売上: ¥${rev.toLocaleString()} / プレイヤー原資: ¥${playerPool.toLocaleString()}\n` +
+        `異常視聴アラート: ${alertCount}件\n\n` +
+        `確定後のスナップショットは画面から取り消せません。本当に確定しますか？`
+    );
+    if (!confirmed) return;
+
     setError(null);
     setNotice(null);
     setSubmitting(true);
@@ -119,16 +131,44 @@ export function AdminMonthlyClosePanel() {
 
   const handlePatchSnapshot = async (
     snapshotId: string,
-    payload: { action: "mark_recipient_paid" | "clear_hold" | "mark_month_paid"; recipientId?: string; playerId?: string }
+    payload: {
+      action: "mark_recipient_paid" | "clear_hold" | "mark_month_paid";
+      recipientId?: string;
+      recipientLabel?: string;
+      playerId?: string;
+      holdReason?: string;
+    }
   ) => {
+    let confirmMsg = "";
+    if (payload.action === "mark_month_paid") {
+      confirmMsg =
+        `【月次振込完了の確認】\n` +
+        `対象月: ${selectedMonth}\n\n` +
+        `この月の振込ステータスを「振込完了済」にします。画面から取り消せません。よろしいですか？`;
+    } else if (payload.action === "mark_recipient_paid") {
+      confirmMsg =
+        `【個別振込済の確認】\n` +
+        `対象: ${payload.recipientLabel || payload.recipientId || "受取人"}\n\n` +
+        `振込完了として記録します。画面から取り消せません。よろしいですか？`;
+    } else if (payload.action === "clear_hold") {
+      confirmMsg =
+        `【異常視聴保留の解除確認】\n` +
+        `${payload.holdReason ? `内容: ${payload.holdReason}\n\n` : ""}` +
+        `確認済みとして支払い保留を解除しますか？`;
+    }
+    if (confirmMsg && !window.confirm(confirmMsg)) {
+      return;
+    }
+
     setError(null);
     setNotice(null);
     setSubmitting(true);
     try {
+      const { recipientLabel: _rl, holdReason: _hr, ...apiPayload } = payload;
       const res = await fetchWithAuth("/api/admin/payouts", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ snapshotId, ...payload }),
+        body: JSON.stringify({ snapshotId, ...apiPayload }),
       });
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -408,7 +448,11 @@ export function AdminMonthlyClosePanel() {
                       type="button"
                       disabled={submitting}
                       onClick={() =>
-                        handlePatchSnapshot(snap.id, { action: "clear_hold", playerId: al.playerId })
+                        handlePatchSnapshot(snap.id, {
+                          action: "clear_hold",
+                          playerId: al.playerId,
+                          holdReason: al.reason,
+                        })
                       }
                       style={{
                         padding: "3px 8px",
@@ -472,6 +516,7 @@ export function AdminMonthlyClosePanel() {
                       handlePatchSnapshot(snap.id, {
                         action: "mark_recipient_paid",
                         recipientId: row.id,
+                        recipientLabel: `${row.name}（¥${row.totalPayout.toLocaleString()}）`,
                       })
                     }
                     style={{

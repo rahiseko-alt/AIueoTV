@@ -30,7 +30,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 function isValidSubscriptionStatus(val: unknown): val is SubscriptionStatus {
-  return val === "継続中" || val === "解約済" || val === "未契約";
+  return val === "継続中" || val === "支払い失敗" || val === "解約済" || val === "未契約";
 }
 
 function isValidFreeAccessType(val: unknown): val is FreeAccessType {
