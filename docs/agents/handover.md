@@ -8,6 +8,29 @@
 
 ---
 
+## 2026-12-07 PR #29・#30・#31（第5回レビュー 4-1〜4-6 ＋ サイドレビュー画面高5件・N1〜N3・D03 全件修正）本番マージ完了
+
+### 決めたこと
+- **PR #29（画面側高5件）**、**PR #30（決済・会計 P0/P1＋N1〜N3）**、**PR #31（1,000件上限ページネーション残存解消＋`schema.sql` 4時間上限同期）** をすべて `master` へマージ＆GitHub Actions CI（実 PostgreSQL 16 全14シナリオ含む）・Vercel 本番反映完了（詳細は [`LocalQrCode.tsx`](../../src/components/LocalQrCode.tsx)・[`redirect.ts`](../../src/lib/security/redirect.ts)・[`20261209_p0_billing_atomicity_disputes_carryover.sql`](../../supabase/migrations/20261209_p0_billing_atomicity_disputes_carryover.sql)・[`20261209_p2_watch_summary_pagination.sql`](../../supabase/migrations/20261209_p2_watch_summary_pagination.sql)・[`pg-real-db-audit.mjs`](../../scripts/pg-real-db-audit.mjs) を参照）。
+- **判断理由（Why）**: 第5回レビュー（92点）で残存していた商用公開ブロッカー（Checkout 作成競合・DB保存失敗時未失効、監査ログ失敗による返金調整消失、確定後遅延入金未調整、未回収残高の翌月繰越欠如、チャージバック通知順逆転での過大復元、1,000件上限残存）とサイドレビュー指摘（外部QR API への無料招待トークン送信、制御文字オープンリダイレクト、`past_due` 二重課金、管理操作の確認なし実行、Stripe Basil `payment_intent` 突合、過去月返金での今月分誤停止、異常通知200返却、`schema.sql` 8時間退行）をすべて単一トランザクション SQL・状態機械・クライアント防御へ落とし込み、実 PostgreSQL 16 上で14シナリオ自動検証した。
+
+### 次にやること
+1. Supabase SQL Editor で未適用のマイグレーション SQL 6本を上から順に本番 DB へ適用する：
+   - [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql)
+   - [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql)
+   - [`20261208_p0_chargeback_adjustments_locking.sql`](../../supabase/migrations/20261208_p0_chargeback_adjustments_locking.sql)
+   - [`20261208_p1_operational_hardening.sql`](../../supabase/migrations/20261208_p1_operational_hardening.sql)
+   - [`20261209_p0_billing_atomicity_disputes_carryover.sql`](../../supabase/migrations/20261209_p0_billing_atomicity_disputes_carryover.sql)
+   - [`20261209_p2_watch_summary_pagination.sql`](../../supabase/migrations/20261209_p2_watch_summary_pagination.sql)
+2. 本番（https://aiueotv.vercel.app ）で Bunny 実動画再生・視聴計測・ローカル QR 招待トークン発行・管理画面の月次締めパネル（確認ダイアログ含む）を実機確認する。
+3. 課金開始の準備ができたら、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）と Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイする。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未適用（運営操作待ち）**: 上記 20261207〜20261209 のマイグレーション SQL 6本の本番 Supabase 適用。
+- **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）および Vercel 環境変数登録。
+- **P2（運用後調整／要方針判断）**: 管理者 MFA（二段階認証）必須化、実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-07 PR #26・#28（第4回レビュー P0/P1 全件修正＋実 PostgreSQL 16 CI テスト）本番マージ完了
 
 ### 決めたこと
@@ -41,22 +64,4 @@
 - **未適用（運営操作待ち）**: [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) および [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql) の本番 Supabase 適用。
 - **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）および Vercel 環境変数登録。
 - **P2（運用後調整）**: 実データに基づく異常視聴検知しきい値のチューニング。
-
-## 2026-12-07 フェーズA（P0決済・会計整合性修正）PR作成（`fix/p0-billing-accounting-integrity`）
-
-### 決めたこと
-- 第3回独立レビューの P0（Critical）指摘5件を修正する小分け PR を作成（詳細は [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql)・[`webhooks/stripe/route.ts`](../../src/app/api/webhooks/stripe/route.ts)・[`payouts.ts`](../../src/lib/payouts.ts)・[`pagination.ts`](../../src/lib/supabase/pagination.ts)・[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts) を参照）。
-- **判断理由（Why）**: 旧 Stripe Webhook は処理済み記録を先行登録していたため DB 障害時に再送が捨てられ、部分返金は累積額を二重計上し、報酬計算は実純額ではなく一律 ¥1,000 かつ現在継続中会員のみを対象にしていた。これらを単一トランザクション RPC・返金差分計上・ユーザー別純額ベース計算・過去月売上と現契約状態の分離・DB取得失敗時フェイルクローズ＆SQL集計化で根本解消した。
-- **検証済み**: `npm run typecheck`・`npm run build`・`npm run test:security`（20 API ルート静的検査＋19単体テスト）・`node scripts/live-api-audit.mjs`（19シナリオ、DB障害再送復旧・複数部分返金・解約後過去売上維持・DB障害500拒否を含む）すべて通過。
-
-### 次にやること
-1. フェーズA PR（`fix/p0-billing-accounting-integrity`）をレビュー・マージし、Supabase SQL Editor で [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) を本番 DB へ適用する。
-2. フェーズB（P1 運用整合性：当月確定禁止・全受取人振込確認・確定後返金調整・Webhook `past_due`/多重Checkout対策・異常系テスト拡充）の PR を作成する。
-3. 本番（https://aiueotv.vercel.app ）で実機確認後、課金開始直前に Stripe ダッシュボード設定と Vercel 環境変数登録を実施する。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **未適用（マージ後）**: [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) の本番 Supabase 適用。
-- **未着手（フェーズB: P1）**: 当月途中確定禁止、全受取人振込完了確認、確定後返金・チャージバック調整、多重 Checkout 防止。
-- **未設定（意図的に保留中）**: Stripe ダッシュボード設定および Vercel 環境変数登録。
 
