@@ -156,3 +156,43 @@ test("4-3 post_close_payment: delayed payment credit distributes 60/20/20 to ori
   assert.equal(deltas.playerDeltas[PLAYER_A], 600);
   assert.equal(deltas.operatorDelta, 400);
 });
+
+test("4-2 operator deficit: negative operator pool is preserved accurately instead of clamped to 0", () => {
+  const origSnapshots = new Map([
+    [
+      "2026-10",
+      {
+        playerPayoutRows: [{ id: PLAYER_A, watchSeconds: 3600, watchPayout: 600 }],
+      },
+    ],
+  ]);
+
+  // Refund of ¥1,000 -> operatorDelta = -¥400 (direct member); current month net rev ¥250 -> grossOperatorPool = ¥100
+  // Actual operator balance = ¥100 - ¥400 = -¥300 (deficit ¥300)
+  const deltas = computeRecipientAdjustmentDeltas(
+    [
+      {
+        id: "adj-op-deficit",
+        original_billing_month: "2026-10",
+        user_id: MEMBER_1,
+        direction: "debit",
+        reason: "post_close_refund",
+        amount_jpy: 1000,
+        status: "pending",
+      },
+    ],
+    baseAccounts,
+    origSnapshots
+  );
+  assert.equal(deltas.operatorDelta, -400);
+
+  const ledger = calculatePlatformLedger(baseAccounts, [], {
+    includeDemo: false,
+    netPaidAmountByUser: { [MEMBER_1]: 250 }, // 60% = ¥150 player, 40% = ¥100 operator
+    watchSecondsByPlayer: { [PLAYER_A]: { validSeconds: 600, freeSeconds: 0 } },
+    recipientAdjustments: deltas,
+  });
+
+  assert.equal(ledger.totalOperatorPool, -300);
+  assert.equal(ledger.operatorDeficitJpy, 300);
+});

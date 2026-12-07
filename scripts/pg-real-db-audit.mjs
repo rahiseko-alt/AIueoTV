@@ -21,6 +21,7 @@ const MIGRATION_FILES = [
   "supabase/migrations/20261208_p1_operational_hardening.sql",
   "supabase/migrations/20261209_p0_billing_atomicity_disputes_carryover.sql",
   "supabase/migrations/20261209_p2_watch_summary_pagination.sql",
+  "supabase/migrations/20261210_review6_checkout_recovery_deficit_atomic_resolve.sql",
 ];
 
 async function connectWithRetry(maxAttempts = 20) {
@@ -714,6 +715,119 @@ async function main() {
       const schemaText = fs.readFileSync(path.join(ROOT, "supabase/schema.sql"), "utf8");
       assert.equal(schemaText.includes("v_daily_valid_cap_sec constant bigint := 14400;"), true);
       assert.equal(schemaText.includes("28800"), false);
+    });
+
+    await check("PG-15 (4-1): Timed-out pending checkout slot preserves exact idempotency_key for crash recovery", async () => {
+      await client.query(`select public.release_stripe_checkout_slot($1::uuid, null)`, [U_MEMBER]);
+      const first = await client.query(
+        `select public.reserve_stripe_checkout_slot($1::uuid, 'price_1000', 60) as res`,
+        [U_MEMBER]
+      );
+      assert.equal(first.rows[0].res.status, "reserved");
+      assert.equal(first.rows[0].res.recovered, false);
+      const origKey = first.rows[0].res.idempotencyKey;
+      const origResId = first.rows[0].res.reservationId;
+
+      // Simulate network timeout / lock expiry while Stripe may have already created the session
+      await client.query(
+        `update public.stripe_checkout_sessions set locked_until = now() - interval '5 seconds' where user_id = $1`,
+        [U_MEMBER]
+      );
+
+      // Retry within 23h window -> MUST return the EXACT same idempotencyKey & reservationId
+      const retry = await client.query(
+        `select public.reserve_stripe_checkout_slot($1::uuid, 'price_1000', 60) as res`,
+        [U_MEMBER]
+      );
+      assert.equal(retry.rows[0].res.status, "reserved");
+      assert.equal(retry.rows[0].res.recovered, true);
+      assert.equal(retry.rows[0].res.idempotencyKey, origKey);
+      assert.equal(retry.rows[0].res.reservationId, origResId);
+
+      await client.query(`select public.release_stripe_checkout_slot($1::uuid, $2)`, [U_MEMBER, origResId]);
+    });
+
+    await check("PG-16 (4-2): Monthly close persists negative operator_pool_jpy deficit accurately without clamping to 0", async () => {
+      const closeRes = await client.query(
+        `select public.close_monthly_payout_snapshot(
+           '2027-06', 0, 0, 0, 0, 0, 0, -300, '{"operatorDeficitJpy":300}'::jsonb, $1::uuid,
+           '{}'::uuid[], '[]'::jsonb, null, null
+         ) as res`,
+        [U_ADMIN]
+      );
+      assert.equal(closeRes.rows[0].res.status, "ok");
+      assert.equal(closeRes.rows[0].res.snapshot.operator_pool_jpy, -300);
+
+      const dbRow = await client.query(
+        `select operator_pool_jpy from public.monthly_payout_snapshots where billing_month = '2027-06'`
+      );
+      assert.equal(dbRow.rows[0].operator_pool_jpy, -300);
+    });
+
+    await check("PG-17 (4-3): resolve_payout_adjustment_atomic prevents concurrent double-resolution and rolls back on audit failure", async () => {
+      const ins = await client.query(
+        `insert into public.payout_adjustments (original_billing_month, adjustment_billing_month, user_id, provider_event_id, direction, reason, amount_jpy, status)
+         values ('2027-06', '2027-07', $1, 'evt_pg17_resolve', 'debit', 'post_close_refund', 600, 'pending')
+         returning id`,
+        [U_MEMBER]
+      );
+      const adjId = ins.rows[0].id;
+
+      // 1) Audit failure must roll back status change
+      await client.query(`
+        create or replace function public._pg17_fail_audit() returns trigger language plpgsql as $$
+        begin
+          raise exception 'simulated audit failure on resolve';
+        end;
+        $$;
+        create trigger trg_pg17_fail_audit
+          before insert on public.admin_audit_logs
+          for each row execute function public._pg17_fail_audit();
+      `);
+      let rolledBack = false;
+      try {
+        await client.query(
+          `select public.resolve_payout_adjustment_atomic($1::uuid, 'operator_absorbed', 'note', $2::uuid, 'ip')`,
+          [adjId, U_ADMIN]
+        );
+      } catch {
+        rolledBack = true;
+      } finally {
+        await client.query(`
+          drop trigger if exists trg_pg17_fail_audit on public.admin_audit_logs;
+          drop function if exists public._pg17_fail_audit();
+        `);
+      }
+      assert.equal(rolledBack, true);
+      const stillPending = await client.query(`select status from public.payout_adjustments where id = $1`, [adjId]);
+      assert.equal(stillPending.rows[0].status, "pending");
+
+      // 2) Concurrent resolution from 2 admin connections -> exactly 1 ok, 1 already_resolved
+      const c1 = await connectWithRetry();
+      const c2 = await connectWithRetry();
+      try {
+        const [r1, r2] = await Promise.all([
+          c1.query(
+            `select public.resolve_payout_adjustment_atomic($1::uuid, 'recovered_externally', 'bank transfer', $2::uuid, 'ip1') as res`,
+            [adjId, U_ADMIN]
+          ),
+          c2.query(
+            `select public.resolve_payout_adjustment_atomic($1::uuid, 'operator_absorbed', 'write off', $2::uuid, 'ip2') as res`,
+            [adjId, U_ADMIN]
+          ),
+        ]);
+        const statuses = [r1.rows[0].res.status, r2.rows[0].res.status].sort();
+        assert.deepEqual(statuses, ["already_resolved", "ok"]);
+
+        const audits = await client.query(
+          `select count(*)::int as c from public.admin_audit_logs where action = 'payout.resolve_adjustment' and target_id = $1`,
+          [adjId]
+        );
+        assert.equal(audits.rows[0].c, 1);
+      } finally {
+        await c1.end();
+        await c2.end();
+      }
     });
 
     console.log(`\n✅ Real PostgreSQL 16 transaction & concurrency audit PASSED (${results.length} scenarios verified).`);
