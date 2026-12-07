@@ -4,6 +4,23 @@ handover.md の保存上限（3 件）を超えて押し出された古いメモ
 会話開始時には読み込まれない。過去の経緯を掘り返すときだけ開く。新しいものを一番上に来るよう足す。
 
 ---
+## 2026-12-07 PR #24・#25（第3回レビュー P0/P1 決済・会計整合性修正）本番マージ完了
+
+### 決めたこと
+- **PR #24（フェーズA: P0）** と **PR #25（フェーズB: P1）** をすべて `master` へマージ＆Vercel 本番反映完了（詳細は [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql)・[`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql)・[`webhooks/stripe/route.ts`](../../src/app/api/webhooks/stripe/route.ts)・[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)・[`payouts.ts`](../../src/lib/payouts.ts) を参照）。
+- **判断理由（Why）**: 第3回独立レビューで指摘された P0/P1 決済・会計欠陥（Webhook 非トランザクション、部分返金二重計上、純額未反映、解約後過去売上消失、DB障害時サイレント通過、当月確定許可、未振込残存での完了許可、確定後返金・チャージバック未記録、`past_due`未定義、多重Checkout）をすべて解消し、21シナリオのライブ API 監査＋19単体テストで検証した。
+
+### 次にやること
+1. Supabase SQL Editor で [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) と [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql) の2本を順に本番 DB へ適用する。
+2. 本番（https://aiueotv.vercel.app ）で Bunny 実動画再生・視聴計測・専用無料招待トークン発行・管理画面の月次締めパネルを実機確認する。
+3. 課金開始の準備ができたら、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）と Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイする。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未適用（運営操作待ち）**: [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql) および [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql) の本番 Supabase 適用。
+- **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）および Vercel 環境変数登録。
+- **P2（運用後調整）**: 実データに基づく異常視聴検知しきい値のチューニング。
+
 ## 2026-12-07 フェーズA（P0決済・会計整合性修正）PR作成（`fix/p0-billing-accounting-integrity`）
 
 ### 決めたこと
