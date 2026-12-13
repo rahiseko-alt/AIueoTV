@@ -32,6 +32,22 @@ interface FreeInviteTokenRecord {
   created_at: string;
 }
 
+function formatTokenExpiryJst(iso: string): string {
+  try {
+    const dt = new Date(iso);
+    if (Number.isNaN(dt.getTime())) return iso.slice(0, 16);
+    return new Intl.DateTimeFormat("ja-JP", {
+      timeZone: "Asia/Tokyo",
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(dt);
+  } catch {
+    return iso.slice(0, 16);
+  }
+}
+
 function PartnerPortalContent() {
   const { currentUser, fetchWithAuth } = usePlatform();
   const [copied, setCopied] = useState(false);
@@ -44,8 +60,6 @@ function PartnerPortalContent() {
   const [freeTokens, setFreeTokens] = useState<FreeInviteTokenRecord[]>([]);
   const [activeFreeInviteUrl, setActiveFreeInviteUrl] = useState<string | null>(null);
   const [tokenLabel, setTokenLabel] = useState<string>("");
-  const [tokenMaxUses, setTokenMaxUses] = useState<number>(1);
-  const [tokenExpiresDays, setTokenExpiresDays] = useState<number>(14);
   const [isIssuingToken, setIsIssuingToken] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
 
@@ -145,8 +159,6 @@ function PartnerPortalContent() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           label: tokenLabel.trim(),
-          maxUses: tokenMaxUses,
-          expiresInDays: tokenExpiresDays,
         }),
       });
       const data = (await res.json()) as {
@@ -381,7 +393,7 @@ function PartnerPortalContent() {
             {effectiveQrMode === "free" ? (
               <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
                 <ShieldCheck size={14} />
-                運営限定：回数・期限つきの専用トークンを発行し、登録時に「無期限無料（原則プレイヤー非カウント）」を付与します。
+                運営限定：1回限り・24時間有効の専用トークンを発行し、登録時に「無期限無料（原則プレイヤー非カウント）」を付与します。
               </span>
             ) : (
               "このQRから登録すると自動で2週間無料視聴が付与されます。有料プラン（月額¥1,000）継続で毎月¥200の紹介報酬が発生します。"
@@ -400,7 +412,7 @@ function PartnerPortalContent() {
                 textAlign: "left",
               }}
             >
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 84px 84px", gap: "8px", marginBottom: "8px" }}>
+              <div style={{ marginBottom: "8px" }}>
                 <input
                   type="text"
                   value={tokenLabel}
@@ -408,36 +420,8 @@ function PartnerPortalContent() {
                   placeholder="用途メモ（例：関係者テスト）"
                   maxLength={80}
                   style={{
-                    padding: "7px 9px",
-                    borderRadius: "6px",
-                    border: "1px solid #d1d5db",
-                    fontSize: "12.5px",
-                  }}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={tokenMaxUses}
-                  onChange={(e) => setTokenMaxUses(Math.max(1, Math.min(1000, Number(e.target.value) || 1)))}
-                  aria-label="利用回数上限"
-                  title="利用回数上限"
-                  style={{
-                    padding: "7px 9px",
-                    borderRadius: "6px",
-                    border: "1px solid #d1d5db",
-                    fontSize: "12.5px",
-                  }}
-                />
-                <input
-                  type="number"
-                  min={1}
-                  max={90}
-                  value={tokenExpiresDays}
-                  onChange={(e) => setTokenExpiresDays(Math.max(1, Math.min(90, Number(e.target.value) || 14)))}
-                  aria-label="有効日数"
-                  title="有効日数"
-                  style={{
+                    width: "100%",
+                    boxSizing: "border-box",
                     padding: "7px 9px",
                     borderRadius: "6px",
                     border: "1px solid #d1d5db",
@@ -447,7 +431,7 @@ function PartnerPortalContent() {
               </div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
                 <span style={{ fontSize: "11px", color: "#6b7280" }}>
-                  上限 {tokenMaxUses} 回 / 有効 {tokenExpiresDays} 日間（URLは発行直後のみ表示）
+                  1回限り（使い回し不可） / 有効 24時間（URLは発行直後のみ表示）
                 </span>
                 <button
                   type="button"
@@ -552,7 +536,7 @@ function PartnerPortalContent() {
             </>
           ) : (
             <div style={{ fontSize: "12.5px", color: "#92400e", padding: "12px 0" }}>
-              上の「専用無料QRを発行」ボタンを押すと、一回限りの専用トークンURLとQRコードが生成されます。
+              上の「専用無料QRを発行」ボタンを押すと、1回限り・24時間有効の専用トークンURLとQRコードが生成されます。
             </div>
           )}
 
@@ -579,7 +563,9 @@ function PartnerPortalContent() {
                     : isExpired
                       ? "期限切"
                       : isExhausted
-                        ? "上限達"
+                        ? tok.max_uses === 1
+                          ? "使用済"
+                          : "上限達"
                         : "有効";
                   return (
                     <div
@@ -602,7 +588,7 @@ function PartnerPortalContent() {
                           {tok.label || "（メモなし）"}
                         </div>
                         <div style={{ fontSize: "11px", color: "#6b7280" }}>
-                          使用 {tok.used_count}/{tok.max_uses} ・ 期限 {tok.expires_at.slice(0, 10)} ・{" "}
+                          使用 {tok.used_count}/{tok.max_uses} ・ 期限 {formatTokenExpiryJst(tok.expires_at)} まで ・{" "}
                           <strong>{statusLabel}</strong>
                         </div>
                       </div>
