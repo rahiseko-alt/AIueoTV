@@ -14,11 +14,20 @@ const IDS = {
   playerA: "44444444-4444-4444-8444-444444444444",
   playerB: "55555555-5555-4555-8555-555555555555",
   referrer: "66666666-6666-4666-8666-666666666666",
+  mfaAdmin: "77777777-7777-4777-8777-777777777777",
   progA: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
 };
 
+function makeFakeJwt(payload) {
+  const h = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const p = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${h}.${p}.sig`;
+}
+
 const TOKENS = {
   admin: "tok-admin",
+  mfaAdminAal1: makeFakeJwt({ sub: IDS.mfaAdmin, aal: "aal1" }),
+  mfaAdminAal2: makeFakeJwt({ sub: IDS.mfaAdmin, aal: "aal2" }),
   paidViewer: "tok-paid-viewer",
   expiredViewer: "tok-expired-viewer",
   playerA: "tok-player-a",
@@ -1210,16 +1219,21 @@ function createMockDb() {
           res.end(JSON.stringify({ message: "Invalid token" }));
           return;
         }
-        const uid = IDS[entry[0]];
+        const key = entry[0];
+        const isMfaAdmin = key === "mfaAdminAal1" || key === "mfaAdminAal2";
+        const uid = isMfaAdmin ? IDS.mfaAdmin : IDS[key];
         const profile = tables.profiles.find((p) => p.id === uid);
         res.writeHead(200, { "content-type": "application/json" });
         res.end(
           JSON.stringify({
             id: uid,
-            email: profile?.email || `${entry[0]}@example.com`,
+            email: profile?.email || `${key}@example.com`,
             email_confirmed_at: "2026-12-01T00:00:00.000Z",
             user_metadata: { full_name: profile?.display_name || "User" },
             identities: [],
+            factors: isMfaAdmin
+              ? [{ id: "fac-mfa-1", factor_type: "totp", status: "verified" }]
+              : [],
           })
         );
         return;
@@ -2802,6 +2816,103 @@ async function main() {
       });
       assert.equal(trialingRes.status, 200);
       assert.equal(prof.subscription_status, "canceled", "trialing must remain fail-closed without paid invoice");
+    });
+
+    await check("R7-29 (3-1): Admin MFA (AAL2) enforced on shared APIs (program delete, proxy create, bunny upload, partner summary)", async () => {
+      const mfaProfile = {
+        id: IDS.mfaAdmin,
+        email: "mfa-admin@aiueo.tv",
+        display_name: "MFA Admin",
+        avatar_url: null,
+        is_player: false,
+        is_referrer: false,
+        is_admin: true,
+        referral_code: "MFAADM01",
+        referred_by_user_id: null,
+        subscription_status: "none",
+        billing_source: "none",
+        free_access_type: "unlimited",
+        free_access_expires_at: null,
+        count_free_watch_for_payout: false,
+        bank_status: "registered",
+        joined_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      tables.profiles.push(mfaProfile);
+
+      // Seed a fresh program owned by playerA for cross-player deletion test
+      const targetProgId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      tables.programs.push({
+        id: targetProgId,
+        player_id: IDS.playerA,
+        title: "Player A MFA Test Program",
+        video_url: "https://iframe.mediadelivery.net/embed/12345/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        thumbnail_url: null,
+        duration_seconds: 120,
+        is_published: true,
+        deleted_at: null,
+        created_at: new Date().toISOString(),
+      });
+
+      // 1) Admin-only user (is_player=false, is_referrer=false) with AAL1 must be blocked on shared endpoints
+      mfaProfile.is_player = false;
+      mfaProfile.is_referrer = false;
+
+      const bunnyAal1 = await fetch(`${baseUrl}/api/bunny/create`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${TOKENS.mfaAdminAal1}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ title: "Admin upload without MFA" }),
+      });
+      assert.equal(bunnyAal1.status, 403);
+      assert.equal((await bunnyAal1.json())?.mfaRequired, true);
+
+      const partnerAal1 = await fetch(`${baseUrl}/api/partner/summary`, {
+        headers: { Authorization: `Bearer ${TOKENS.mfaAdminAal1}` },
+      });
+      assert.equal(partnerAal1.status, 403);
+      assert.equal((await partnerAal1.json())?.mfaRequired, true);
+
+      const partnerAal2 = await fetch(`${baseUrl}/api/partner/summary`, {
+        headers: { Authorization: `Bearer ${TOKENS.mfaAdminAal2}` },
+      });
+      assert.equal(partnerAal2.status, 200);
+
+      // 2) Dual-role user (is_player=true, is_admin=true) with AAL1 must STILL be blocked on admin-specific actions
+      mfaProfile.is_player = true;
+
+      const delOtherAal1 = await fetch(`${baseUrl}/api/programs?id=${targetProgId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${TOKENS.mfaAdminAal1}` },
+      });
+      assert.equal(delOtherAal1.status, 403);
+      assert.equal((await delOtherAal1.json())?.mfaRequired, true);
+
+      const proxyCreateAal1 = await fetch(`${baseUrl}/api/programs`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${TOKENS.mfaAdminAal1}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          title: "Proxy Registration Without MFA",
+          videoUrl: "https://iframe.mediadelivery.net/embed/12345/11111111-2222-3333-4444-555555555555",
+          durationSeconds: 180,
+          playerId: IDS.playerA,
+        }),
+      });
+      assert.equal(proxyCreateAal1.status, 403);
+      assert.equal((await proxyCreateAal1.json())?.mfaRequired, true);
+
+      // 3) Same cross-player deletion succeeds with AAL2
+      const delOtherAal2 = await fetch(`${baseUrl}/api/programs?id=${targetProgId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${TOKENS.mfaAdminAal2}` },
+      });
+      assert.equal(delOtherAal2.status, 200);
+      assert.equal((await delOtherAal2.json())?.deletedId, targetProgId);
     });
 
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);

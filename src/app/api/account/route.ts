@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { requireAuth, safeJsonError } from "@/lib/auth/guard";
+import { checkAdminMfa, requireAuth, safeJsonError } from "@/lib/auth/guard";
 import {
   getCurrentBillingMonthJst,
   mapProfileRowToUserAccount,
@@ -168,6 +168,10 @@ export async function PATCH(request: Request) {
         403,
         "振込先口座の設定はプレイヤー・紹介者・運営のみ利用できます"
       );
+    }
+    if (!profile.is_player && !profile.is_referrer && profile.is_admin === true) {
+      const mfaResponse = checkAdminMfa(auth.ctx);
+      if (mfaResponse) return mfaResponse;
     }
     if (body.bankStatus !== "登録済" && body.bankStatus !== "未登録") {
       return safeJsonError(400, "振込先口座のステータスが不正です");

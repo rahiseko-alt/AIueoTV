@@ -254,11 +254,22 @@ export async function POST(request: Request) {
         : null;
 
     if (finErr || finStatus !== "ok") {
-      await expireStripeCheckoutSession(session.sessionId).catch(() => {});
-      await ctx.supabase.rpc("release_stripe_checkout_slot", {
-        p_user_id: ctx.authUser.id,
-        p_expected_session_id: slot.reservationId,
-      });
+      let expired = false;
+      try {
+        expired = await expireStripeCheckoutSession(session.sessionId);
+      } catch {
+        expired = false;
+      }
+      if (expired) {
+        await ctx.supabase.rpc("release_stripe_checkout_slot", {
+          p_user_id: ctx.authUser.id,
+          p_expected_session_id: slot.reservationId,
+        });
+      } else {
+        console.error(
+          `[Billing Checkout] Failed to expire orphaned Stripe session ${session.sessionId} after DB finalize failure; keeping pending slot ${slot.reservationId} locked for idempotent recovery.`
+        );
+      }
       return safeJsonError(
         500,
         "決済セッションの保存に失敗したため処理を中断しました。時間をおいて再度お試しください。",

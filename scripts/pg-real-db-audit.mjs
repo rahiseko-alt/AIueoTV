@@ -22,6 +22,7 @@ const MIGRATION_FILES = [
   "supabase/migrations/20261209_p0_billing_atomicity_disputes_carryover.sql",
   "supabase/migrations/20261209_p2_watch_summary_pagination.sql",
   "supabase/migrations/20261210_review6_checkout_recovery_deficit_atomic_resolve.sql",
+  "supabase/migrations/20261213_review7_hardening.sql",
 ];
 
 async function connectWithRetry(maxAttempts = 20) {
@@ -344,12 +345,12 @@ async function main() {
       try {
         const [r1, r2] = await Promise.all([
           c1.query(
-            `select public.update_monthly_payout_snapshot_state($1::uuid, 'mark_recipient_paid', $2::uuid, null) as res`,
-            [snapId, U_PLAYER_A]
+            `select public.update_monthly_payout_snapshot_state($1::uuid, 'mark_recipient_paid', $2::uuid, null, $3::uuid, 'ip_pg6_1') as res`,
+            [snapId, U_PLAYER_A, U_ADMIN]
           ),
           c2.query(
-            `select public.update_monthly_payout_snapshot_state($1::uuid, 'mark_recipient_paid', $2::uuid, null) as res`,
-            [snapId, U_PLAYER_B]
+            `select public.update_monthly_payout_snapshot_state($1::uuid, 'mark_recipient_paid', $2::uuid, null, $3::uuid, 'ip_pg6_2') as res`,
+            [snapId, U_PLAYER_B, U_ADMIN]
           ),
         ]);
         assert.equal(r1.rows[0].res.status, "ok");
@@ -366,11 +367,17 @@ async function main() {
 
         // Now mark_month_paid succeeds because all payable recipients are paid
         const paidMonth = await client.query(
-          `select public.update_monthly_payout_snapshot_state($1::uuid, 'mark_month_paid', null, null) as res`,
-          [snapId]
+          `select public.update_monthly_payout_snapshot_state($1::uuid, 'mark_month_paid', null, null, $2::uuid, 'ip_pg6_3') as res`,
+          [snapId, U_ADMIN]
         );
         assert.equal(paidMonth.rows[0].res.status, "ok");
         assert.equal(paidMonth.rows[0].res.snapshot.status, "paid");
+
+        const auditCount = await client.query(
+          `select count(*)::int as c from public.admin_audit_logs where target_type = 'monthly_payout_snapshot' and target_id = $1`,
+          [snapId]
+        );
+        assert.equal(auditCount.rows[0].c, 3, "All 3 payout state transitions must record transactional audit logs");
       } finally {
         await c1.end();
         await c2.end();
@@ -828,6 +835,112 @@ async function main() {
         await c1.end();
         await c2.end();
       }
+    });
+
+    await check("PG-18 (3-2): Legacy free_invite_tokens enforce 1-use constraint and 24-hour cap inside consume_free_invite_token", async () => {
+      // 1) max_uses > 1 must be rejected by DB constraint
+      let constraintRejected = false;
+      try {
+        await client.query(
+          `insert into public.free_invite_tokens (token_hash, token_prefix, label, created_by_user_id, max_uses, expires_at)
+           values ($1, 'PG18MULT', 'Multi-use attempt', $2, 5, now() + interval '12 hours')`,
+          [crypto.createHash("sha256").update("pg18-multi").digest("hex"), U_ADMIN]
+        );
+      } catch {
+        constraintRejected = true;
+      }
+      assert.equal(constraintRejected, true, "free_invite_tokens_max_uses_check must reject max_uses > 1");
+
+      // 2) Token created 25h ago with expires_at 7 days in the future must be rejected as expired
+      const oldHash = crypto.createHash("sha256").update("pg18-old-25h").digest("hex");
+      await client.query(
+        `insert into public.free_invite_tokens (token_hash, token_prefix, label, created_by_user_id, max_uses, expires_at, created_at)
+         values ($1, 'PG18OLD1', 'Legacy 25h token', $2, 1, now() + interval '7 days', now() - interval '25 hours')`,
+        [oldHash, U_ADMIN]
+      );
+      const uFresh = "99999999-9999-4999-8999-999999999918";
+      await client.query(`insert into auth.users (id, email) values ($1, 'pg18@example.com') on conflict do nothing`, [uFresh]);
+      await client.query(`insert into public.profiles (id, email, display_name) values ($1, 'pg18@example.com', 'PG18') on conflict do nothing`, [uFresh]);
+
+      const consumeOld = await client.query(
+        `select public.consume_free_invite_token($1, $2::uuid) as res`,
+        [oldHash, uFresh]
+      );
+      assert.equal(consumeOld.rows[0].res.ok, false);
+      assert.equal(consumeOld.rows[0].res.reason, "expired");
+    });
+
+    await check("PG-19 (3-4): resolve_payout_adjustment_atomic rejects already-applied (offset) adjustments", async () => {
+      const ins = await client.query(
+        `insert into public.payout_adjustments (original_billing_month, adjustment_billing_month, user_id, provider_event_id, direction, reason, amount_jpy, status)
+         values ('2027-06', '2027-07', $1, 'evt_pg19_applied', 'debit', 'post_close_refund', 400, 'applied')
+         returning id`,
+        [U_MEMBER]
+      );
+      const adjId = ins.rows[0].id;
+
+      const res = await client.query(
+        `select public.resolve_payout_adjustment_atomic($1::uuid, 'operator_absorbed', 'should fail', $2::uuid, 'ip19') as res`,
+        [adjId, U_ADMIN]
+      );
+      assert.equal(res.rows[0].res.status, "already_applied");
+
+      const row = await client.query(`select status from public.payout_adjustments where id = $1`, [adjId]);
+      assert.equal(row.rows[0].status, "applied", "applied adjustment must remain unchanged");
+    });
+
+    await check("PG-20 (3-5): update_monthly_payout_snapshot_state rolls back state mutation when admin_audit_logs insert fails", async () => {
+      const snapRes = await client.query(
+        `insert into public.monthly_payout_snapshots (
+           billing_month, active_paid_members, total_revenue_jpy,
+           player_pool_jpy, referrer_pool_jpy, operator_pool_jpy, breakdown, closed_by
+         ) values (
+           '2027-08', 1, 1000, 600, 0, 400,
+           jsonb_build_object(
+             'playerPayoutRows', jsonb_build_array(
+               jsonb_build_object('id', $1::text, 'totalPayout', 600, 'payoutHold', true)
+             ),
+             'referrerPayoutRows', '[]'::jsonb,
+             'paidRecipientIds', '[]'::jsonb,
+             'clearedHoldPlayerIds', '[]'::jsonb
+           ),
+           $2::uuid
+         ) returning id`,
+        [U_PLAYER_A, U_ADMIN]
+      );
+      const snapId = snapRes.rows[0].id;
+
+      await client.query(`
+        create or replace function public._pg20_fail_audit() returns trigger language plpgsql as $$
+        begin
+          raise exception 'simulated audit failure on payout state update';
+        end;
+        $$;
+        create trigger trg_pg20_fail_audit
+          before insert on public.admin_audit_logs
+          for each row execute function public._pg20_fail_audit();
+      `);
+      let rolledBack = false;
+      try {
+        await client.query(
+          `select public.update_monthly_payout_snapshot_state($1::uuid, 'clear_hold', null, $2::uuid, $3::uuid, 'ip20')`,
+          [snapId, U_PLAYER_A, U_ADMIN]
+        );
+      } catch {
+        rolledBack = true;
+      } finally {
+        await client.query(`
+          drop trigger if exists trg_pg20_fail_audit on public.admin_audit_logs;
+          drop function if exists public._pg20_fail_audit();
+        `);
+      }
+      assert.equal(rolledBack, true);
+
+      const afterSnap = await client.query(
+        `select breakdown->'clearedHoldPlayerIds' as cleared_ids from public.monthly_payout_snapshots where id = $1`,
+        [snapId]
+      );
+      assert.deepEqual(afterSnap.rows[0].cleared_ids, [], "Hold clearance must roll back if audit log insert fails");
     });
 
     console.log(`\n✅ Real PostgreSQL 16 transaction & concurrency audit PASSED (${results.length} scenarios verified).`);
