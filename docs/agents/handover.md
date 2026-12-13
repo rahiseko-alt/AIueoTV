@@ -8,6 +8,29 @@
 
 ---
 
+## 2026-12-13 PR #34（第7回レビュー指摘 3-1〜3-5 修正＆テスト強化）本番マージ完了
+
+### 決めたこと
+- 第7回レビュー報告書（96/100点）で指摘された残存課題5項目（3-1〜3-5）をすべて解消した **PR #34**（`676b14d`）を `master` へマージ＆GitHub Actions CI（`security-check`・実 PostgreSQL 16 全20シナリオ・Live API 25シナリオ・`npm audit` 0 vulnerabilities）および Vercel 本番反映完了。
+  - **3-1 (High)**: [`guard.ts`](../../src/lib/auth/guard.ts)・[`programs/route.ts`](../../src/app/api/programs/route.ts)・[`account/route.ts`](../../src/app/api/account/route.ts) にて、共用APIにおける管理者固有権限行使（他プレイヤー番組削除・代理番組登録・動画所有権バイパス・非プレイヤー/非紹介者管理者の操作）すべてに AAL2（MFA）を必須化。
+  - **3-2 (Medium)**: [`20261213_review7_hardening.sql`](../../supabase/migrations/20261213_review7_hardening.sql) で既存無料招待トークンを `max_uses = 1`・有効期限上限 24 時間へ一括補正＋DB制約強化し、`consume_free_invite_token()` 側でも二重検証。
+  - **3-3 (Medium)**: [`checkout/route.ts`](../../src/app/api/billing/checkout/route.ts) で DB 保存失敗後の Stripe 失効も失敗した場合は予約スロットを解除せず保持。
+  - **3-4 (Medium)**: `resolve_payout_adjustment_atomic()` で相殺済み（`applied`）レコードの変更を `already_applied`（API 409）で拒否。
+  - **3-5 (Low)**: `update_monthly_payout_snapshot_state()` 内で `admin_audit_logs` 挿入を単一トランザクション化（[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)）。
+- **判断理由（Why）**: 管理者 MFA の抜け道を完全に塞ぎ、旧招待トークン・決済障害復旧・返金調整会計整合性・振込監査追跡性を本番商用レベルへ引き上げるため。
+
+### 次にやること
+1. 本番 Supabase SQL Editor にて新規マイグレーション [`20261213_review7_hardening.sql`](../../supabase/migrations/20261213_review7_hardening.sql)（1本）を適用する。
+2. Vercel 本番環境変数に `REQUIRE_ADMIN_MFA=true` を登録して再デプロイする（管理者本人は MFA 登録済のため即時強制可能）。
+3. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未適用（運営操作待ち）**: [`20261213_review7_hardening.sql`](../../supabase/migrations/20261213_review7_hardening.sql) の本番 Supabase 適用。
+- **未設定（意図的に保留中）**: Vercel 環境変数（`REQUIRE_ADMIN_MFA=true` および Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
+- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-13 本番実機確認完了＆PR #33（無料招待QR 1回限り・24時間固定）本番マージ完了
 
 ### 決めたこと
@@ -36,31 +59,6 @@
 - 次回使うスキル: `dev-flow`
 
 ### 未解決の問題
-- **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）、Vercel 環境変数登録（Stripe 3種および MFA 登録後の `REQUIRE_ADMIN_MFA=true`）。
-- **実機確認待ち**: Bunny 実動画再生・視聴計測、Stripe 実決済・解約・返金の受入試験。
-- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
-
-## 2026-12-07 PR #32（第6回レビュー 4-1〜4-4・管理者 MFA・依存脆弱性 0 件化＆CI 組込）本番マージ完了
-
-### 決めたこと
-- **PR #32** を `master` へマージ＆GitHub Actions CI（`npm audit` 0 vulnerabilities・実 PostgreSQL 16 全17シナリオ含む）・Vercel 本番反映完了（詳細は [`20261210_review6_checkout_recovery_deficit_atomic_resolve.sql`](../../supabase/migrations/20261210_review6_checkout_recovery_deficit_atomic_resolve.sql)・[`AdminMfaPanel.tsx`](../../src/components/AdminMfaPanel.tsx)・[`guard.ts`](../../src/lib/auth/guard.ts)・[`checkout/route.ts`](../../src/app/api/billing/checkout/route.ts)・[`payouts.ts`](../../src/lib/payouts.ts)・[`ci.yml`](../../.github/workflows/ci.yml) を参照）。
-- **判断理由（Why）**: 第6回レビュー（94点）で残存していたコード面の公開前チェックリスト4項目（決済通信障害時の同一 `Idempotency-Key` 復旧、運営赤字マイナス収支の正確な算出・DB保存、返金調整解決の行ロック＋監査ログ単一トランザクション化、運営管理者の TOTP MFA / AAL2 必須化＋設定UI、依存ライブラリ脆弱性 0 件化＆CI 自動検査）をすべて解消し、コード面の商用公開準備を完了した。
-
-### 次にやること
-1. Supabase SQL Editor で未適用のマイグレーション SQL 7本を上から順に本番 DB へ適用する：
-   - [`20261207_p0_billing_accounting.sql`](../../supabase/migrations/20261207_p0_billing_accounting.sql)
-   - [`20261207_p1_billing_payout_controls.sql`](../../supabase/migrations/20261207_p1_billing_payout_controls.sql)
-   - [`20261208_p0_chargeback_adjustments_locking.sql`](../../supabase/migrations/20261208_p0_chargeback_adjustments_locking.sql)
-   - [`20261208_p1_operational_hardening.sql`](../../supabase/migrations/20261208_p1_operational_hardening.sql)
-   - [`20261209_p0_billing_atomicity_disputes_carryover.sql`](../../supabase/migrations/20261209_p0_billing_atomicity_disputes_carryover.sql)
-   - [`20261209_p2_watch_summary_pagination.sql`](../../supabase/migrations/20261209_p2_watch_summary_pagination.sql)
-   - [`20261210_review6_checkout_recovery_deficit_atomic_resolve.sql`](../../supabase/migrations/20261210_review6_checkout_recovery_deficit_atomic_resolve.sql)
-2. 本番（https://aiueotv.vercel.app ）で Bunny 実動画再生・視聴時間計測・管理者の二段階認証（MFA）登録（完了後 Vercel に `REQUIRE_ADMIN_MFA=true` を設定）を実機確認する。
-3. 課金開始前に、Stripe テスト環境（または本番）で決済・解約・返金の疎通検証を行い、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイする。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **未適用（運営操作待ち）**: 上記 20261207〜20261210 のマイグレーション SQL 7本の本番 Supabase 適用。
 - **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）、Vercel 環境変数登録（Stripe 3種および MFA 登録後の `REQUIRE_ADMIN_MFA=true`）。
 - **実機確認待ち**: Bunny 実動画再生・視聴計測、Stripe 実決済・解約・返金の受入試験。
 - **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
