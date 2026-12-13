@@ -8,20 +8,18 @@
 
 ---
 
-## 2026-12-13 本番実機確認完了＆無料招待QR 1回限り・24時間固定（PR #33）
+## 2026-12-13 本番実機確認完了＆PR #33（無料招待QR 1回限り・24時間固定）本番マージ完了
 
 ### 決めたこと
 - 本番サイト（`https://aiueotv.vercel.app`）での実機確認全項目（運営管理者 TOTP MFA / AAL2 登録・Bunny 実動画再生＆視聴時間計測＆同時接続制御・自己視聴の報酬除外・ローカル QR 発行・管理画面の月次締めパネル＆当月途中確定ロック）を完了。
-- 実機確認を踏まえ、運営専用の無料招待 QR を **1回限り（使い回し不可）・24時間有効** に完全固定した **PR #33** を作成（[`route.ts`](../../src/app/api/admin/invite-tokens/route.ts)・[`page.tsx`](../../src/app/partner/page.tsx)・[`system-security-check.mjs`](../../scripts/system-security-check.mjs)・[`live-api-audit.mjs`](../../scripts/live-api-audit.mjs)）。
+- 実機確認を踏まえ、運営専用の無料招待 QR を **1回限り（使い回し不可）・24時間有効** に完全固定した **PR #33** を `master` へマージ＆Vercel 本番反映完了（[`route.ts`](../../src/app/api/admin/invite-tokens/route.ts)・[`page.tsx`](../../src/app/partner/page.tsx)・[`system-security-check.mjs`](../../scripts/system-security-check.mjs)・[`live-api-audit.mjs`](../../scripts/live-api-audit.mjs)）。
 - **判断理由（Why）**: 無料招待リンクの回数・期限の誤設定による使い回しリスクを UI・サーバー双方でゼロにするため。
 
 ### 次にやること
-1. **PR #33** を確認・承認のうえ `master` へマージして本番反映する。
-2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（Stripe 3種および `REQUIRE_ADMIN_MFA=true`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+1. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET` および `REQUIRE_ADMIN_MFA=true`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
 - 次回使うスキル: `dev-flow`
 
 ### 未解決の問題
-- **PR #33 マージ待ち**: 無料招待 QR の 1回限り・24時間完全固定（本番反映待ち）。
 - **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種および `REQUIRE_ADMIN_MFA=true` ※現在の管理者本人は MFA 登録済のため既に自動有効）、Stripe ダッシュボード設定（商品・Webhook）。
 - **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
 - **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
