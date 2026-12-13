@@ -108,6 +108,27 @@ export function extractJwtAal(accessToken: string): string | null {
   }
 }
 
+export function checkAdminMfa(ctx: AuthContext): NextResponse | null {
+  const requireMfaEnv = process.env.REQUIRE_ADMIN_MFA?.trim().toLowerCase() === "true";
+  const hasVerifiedMfaFactor = Array.isArray(ctx.authUser.factors)
+    ? ctx.authUser.factors.some((f) => f.status === "verified")
+    : false;
+
+  if (requireMfaEnv || hasVerifiedMfaFactor) {
+    const aal = extractJwtAal(ctx.accessToken);
+    if (aal !== "aal2") {
+      return safeJsonError(
+        403,
+        "運営管理操作には二段階認証（MFA）でのログインが必要です。アカウント設定からMFA認証を完了してください。",
+        undefined,
+        { mfaRequired: true, currentAal: aal || "aal1" }
+      );
+    }
+  }
+
+  return null;
+}
+
 export async function requireAdmin(request: Request): Promise<AuthGuardResult> {
   const auth = await requireAuth(request);
   if (!auth.ok) return auth;
@@ -118,24 +139,9 @@ export async function requireAdmin(request: Request): Promise<AuthGuardResult> {
     };
   }
 
-  const requireMfaEnv = process.env.REQUIRE_ADMIN_MFA?.trim().toLowerCase() === "true";
-  const hasVerifiedMfaFactor = Array.isArray(auth.ctx.authUser.factors)
-    ? auth.ctx.authUser.factors.some((f) => f.status === "verified")
-    : false;
-
-  if (requireMfaEnv || hasVerifiedMfaFactor) {
-    const aal = extractJwtAal(auth.ctx.accessToken);
-    if (aal !== "aal2") {
-      return {
-        ok: false,
-        response: safeJsonError(
-          403,
-          "運営管理操作には二段階認証（MFA）でのログインが必要です。アカウント設定からMFA認証を完了してください。",
-          undefined,
-          { mfaRequired: true, currentAal: aal || "aal1" }
-        ),
-      };
-    }
+  const mfaResponse = checkAdminMfa(auth.ctx);
+  if (mfaResponse) {
+    return { ok: false, response: mfaResponse };
   }
 
   return auth;
@@ -150,6 +156,12 @@ export async function requirePlayerOrAdmin(request: Request): Promise<AuthGuardR
       response: safeJsonError(403, "プレイヤーまたは運営管理者権限が必要です"),
     };
   }
+  if (auth.ctx.profile.is_player !== true && auth.ctx.profile.is_admin === true) {
+    const mfaResponse = checkAdminMfa(auth.ctx);
+    if (mfaResponse) {
+      return { ok: false, response: mfaResponse };
+    }
+  }
   return auth;
 }
 
@@ -161,6 +173,12 @@ export async function requireReferrerOrAdmin(request: Request): Promise<AuthGuar
       ok: false,
       response: safeJsonError(403, "紹介者または運営管理者権限が必要です"),
     };
+  }
+  if (auth.ctx.profile.is_referrer !== true && auth.ctx.profile.is_admin === true) {
+    const mfaResponse = checkAdminMfa(auth.ctx);
+    if (mfaResponse) {
+      return { ok: false, response: mfaResponse };
+    }
   }
   return auth;
 }

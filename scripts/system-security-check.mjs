@@ -304,6 +304,26 @@ for (const rel of routeFiles) {
       stripeWebhookRoute.includes("STRIPE_WEBHOOK_SECRET"),
     "src/app/api/webhooks/stripe/route.ts: must verify Stripe HMAC signature using STRIPE_WEBHOOK_SECRET"
   );
+
+  const guardSrc = readFile("src/lib/auth/guard.ts");
+  assertInvariant(
+    guardSrc.includes("export function checkAdminMfa(") &&
+      (guardSrc.match(/checkAdminMfa\(/g) || []).length >= 4,
+    "src/lib/auth/guard.ts: requireAdmin, requirePlayerOrAdmin, and requireReferrerOrAdmin must enforce checkAdminMfa for admin privilege paths"
+  );
+
+  const programsRoute = readFile("src/app/api/programs/route.ts");
+  assertInvariant(
+    (programsRoute.match(/checkAdminMfa\(/g) || []).length >= 3,
+    "src/app/api/programs/route.ts: admin ownership bypass, proxy registration, and cross-player deletion must enforce checkAdminMfa"
+  );
+
+  const checkoutRoute = readFile("src/app/api/billing/checkout/route.ts");
+  assertInvariant(
+    checkoutRoute.includes("expired = await expireStripeCheckoutSession(session.sessionId)") &&
+      checkoutRoute.includes("if (expired)"),
+    "src/app/api/billing/checkout/route.ts: must only release checkout slot if expiring the orphaned Stripe session succeeds"
+  );
 }
 
 if (failures.length > 0) {

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import type { ProgramItem } from "@/data/platformData";
 import {
+  checkAdminMfa,
   recordAdminAuditLog,
   requirePlayerOrAdmin,
   safeJsonError,
@@ -199,6 +200,16 @@ export async function POST(request: Request) {
     return safeJsonError(400, "再生時間（durationSeconds）は1〜14400の整数で指定してください");
   }
 
+  const isProxyRegistration =
+    isUuid(payload.playerId) && payload.playerId !== ctx.authUser.id;
+  if (isProxyRegistration) {
+    if (ctx.profile.is_admin !== true) {
+      return safeJsonError(403, "他プレイヤーの代理番組登録には運営管理者権限が必要です");
+    }
+    const mfaResponse = checkAdminMfa(ctx);
+    if (mfaResponse) return mfaResponse;
+  }
+
   // Server-side Bunny Stream video ownership & authoritative duration verification
   const bunnyInfo = extractBunnyEmbedInfo(videoUrl);
   const bunnyConfigured = Boolean(
@@ -222,23 +233,26 @@ export async function POST(request: Request) {
       );
     }
 
-    // 1. Verify video uploader ownership (admins may register on behalf of players)
-    if (ctx.profile.is_admin !== true) {
-      const { data: uploadRec, error: uploadRecErr } = await ctx.supabase
-        .from("bunny_video_uploads")
-        .select("video_id, uploader_user_id")
-        .eq("video_id", bunnyInfo.videoId)
-        .maybeSingle();
+    // 1. Verify video uploader ownership (admins may register on behalf of players with MFA AAL2)
+    const { data: uploadRec, error: uploadRecErr } = await ctx.supabase
+      .from("bunny_video_uploads")
+      .select("video_id, uploader_user_id")
+      .eq("video_id", bunnyInfo.videoId)
+      .maybeSingle();
 
-      if (uploadRecErr) {
-        return safeJsonError(500, "動画所有権の確認に失敗しました", uploadRecErr);
-      }
-      if (!uploadRec || uploadRec.uploader_user_id !== ctx.authUser.id) {
+    if (uploadRecErr) {
+      return safeJsonError(500, "動画所有権の確認に失敗しました", uploadRecErr);
+    }
+    const isOwnUpload = Boolean(uploadRec && uploadRec.uploader_user_id === ctx.authUser.id);
+    if (!isOwnUpload) {
+      if (ctx.profile.is_admin !== true) {
         return safeJsonError(
           403,
           "ご自身でアップロードした動画のみ番組として登録できます"
         );
       }
+      const mfaResponse = checkAdminMfa(ctx);
+      if (mfaResponse) return mfaResponse;
     }
 
     // 2. Fetch authoritative metadata (existence, status, and duration) from Bunny Stream API
@@ -365,8 +379,12 @@ export async function DELETE(request: Request) {
       return safeJsonError(404, "番組が見つかりません");
     }
 
-    if (program.player_id !== ctx.authUser.id && ctx.profile.is_admin !== true) {
-      return safeJsonError(403, "この番組を削除する権限がありません");
+    if (program.player_id !== ctx.authUser.id) {
+      if (ctx.profile.is_admin !== true) {
+        return safeJsonError(403, "この番組を削除する権限がありません");
+      }
+      const mfaResponse = checkAdminMfa(ctx);
+      if (mfaResponse) return mfaResponse;
     }
 
     const deletedAt = new Date().toISOString();

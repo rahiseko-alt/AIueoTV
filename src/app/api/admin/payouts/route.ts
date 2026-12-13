@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { recordAdminAuditLog, requireAdmin, safeJsonError } from "@/lib/auth/guard";
+import { requireAdmin, safeJsonError } from "@/lib/auth/guard";
 import {
   calculatePlatformLedger,
   ClosedSnapshotBreakdownLike,
@@ -406,6 +406,12 @@ export async function PATCH(request: Request) {
       if (resObj.status === "not_found") {
         return safeJsonError(404, "対象の返金調整レコードが見つかりません");
       }
+      if (resObj.status === "already_applied") {
+        return safeJsonError(
+          409,
+          "この返金調整はすでに報酬から相殺済み（applied）のため、外部回収や運営負担へ変更できません"
+        );
+      }
       if (resObj.status === "already_resolved") {
         return safeJsonError(409, "この返金調整はすでに解決確定済みです");
       }
@@ -434,8 +440,7 @@ export async function PATCH(request: Request) {
   }
 
   try {
-    // Row-locked atomic state update inside PostgreSQL (SELECT ... FOR UPDATE)
-    // so concurrent admin updates to different recipients never overwrite each other.
+    // Row-locked atomic state update + transactional admin_audit_logs inside PostgreSQL
     const { data: rpcData, error: rpcErr } = await ctx.supabase.rpc(
       "update_monthly_payout_snapshot_state",
       {
@@ -443,6 +448,8 @@ export async function PATCH(request: Request) {
         p_action: action,
         p_recipient_id: isUuid(body.recipientId) ? body.recipientId : null,
         p_player_id: isUuid(body.playerId) ? body.playerId : null,
+        p_actor_user_id: ctx.authUser.id,
+        p_ip_hash: hashClientIpSalted(request),
       }
     );
 
@@ -491,21 +498,6 @@ export async function PATCH(request: Request) {
     if (res.status !== "ok" || !updated) {
       return safeJsonError(500, "スナップショットの更新結果が不正です");
     }
-
-    await recordAdminAuditLog(ctx.supabase, {
-      actorUserId: ctx.authUser.id,
-      action: `payout.${action}`,
-      targetType: "monthly_payout_snapshot",
-      targetId: String(updated.id),
-      afterData: {
-        billing_month: updated.billing_month,
-        action,
-        recipientId: typeof body.recipientId === "string" ? body.recipientId : null,
-        playerId: typeof body.playerId === "string" ? body.playerId : null,
-      },
-      ipHash: hashClientIpSalted(request),
-      strict: true,
-    });
 
     return NextResponse.json(
       { snapshot: updated },
