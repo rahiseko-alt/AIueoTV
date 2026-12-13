@@ -8,6 +8,10 @@ import { isUuid } from "@/lib/supabase/mappers";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const FREE_INVITE_MAX_USES = 1;
+const FREE_INVITE_TTL_HOURS = 24;
+const FREE_INVITE_TTL_MS = FREE_INVITE_TTL_HOURS * 60 * 60 * 1000;
+
 export async function GET(request: Request) {
   const auth = await requireAdmin(request);
   if (!auth.ok) return auth.response;
@@ -57,7 +61,7 @@ export async function POST(request: Request) {
     return res;
   }
 
-  let body: { label?: unknown; maxUses?: unknown; expiresInDays?: unknown };
+  let body: { label?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -65,32 +69,13 @@ export async function POST(request: Request) {
   }
 
   const label =
-    body.label !== undefined && body.label !== null && body.label !== ""
+    body && body.label !== undefined && body.label !== null && body.label !== ""
       ? sanitizeDisplayText(body.label, 80) || ""
       : "";
 
-  const maxUsesRaw =
-    typeof body.maxUses === "number"
-      ? body.maxUses
-      : typeof body.maxUses === "string" && body.maxUses.trim() !== ""
-        ? Number(body.maxUses)
-        : 1;
-  if (!Number.isInteger(maxUsesRaw) || maxUsesRaw < 1 || maxUsesRaw > 1000) {
-    return safeJsonError(400, "利用回数上限（maxUses）は1〜1000の整数で指定してください");
-  }
-
-  const expiresDaysRaw =
-    typeof body.expiresInDays === "number"
-      ? body.expiresInDays
-      : typeof body.expiresInDays === "string" && body.expiresInDays.trim() !== ""
-        ? Number(body.expiresInDays)
-        : 14;
-  if (!Number.isInteger(expiresDaysRaw) || expiresDaysRaw < 1 || expiresDaysRaw > 90) {
-    return safeJsonError(400, "有効期限（expiresInDays）は1〜90日の整数で指定してください");
-  }
-
+  // Enforce fixed single-use and 24-hour TTL regardless of any extra client payload fields
   const generated = generateFreeInviteToken();
-  const expiresAt = new Date(Date.now() + expiresDaysRaw * 24 * 60 * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + FREE_INVITE_TTL_MS).toISOString();
 
   try {
     const { data, error } = await ctx.supabase
@@ -100,7 +85,7 @@ export async function POST(request: Request) {
         token_prefix: generated.tokenPrefix,
         created_by_user_id: ctx.authUser.id,
         label,
-        max_uses: maxUsesRaw,
+        max_uses: FREE_INVITE_MAX_USES,
         used_count: 0,
         expires_at: expiresAt,
       })
@@ -121,7 +106,7 @@ export async function POST(request: Request) {
       afterData: {
         token_prefix: generated.tokenPrefix,
         label,
-        max_uses: maxUsesRaw,
+        max_uses: FREE_INVITE_MAX_USES,
         expires_at: expiresAt,
       },
       ipHash: hashClientIpSalted(request),

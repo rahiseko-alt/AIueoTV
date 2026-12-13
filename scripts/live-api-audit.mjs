@@ -1573,6 +1573,15 @@ async function main() {
       assert.equal(adminTokRes.status, 200);
       const adminTokJson = await adminTokRes.json();
       assert.ok(adminTokJson.rawToken && adminTokJson.token?.id);
+      assert.equal(adminTokJson.token.max_uses, 1);
+      const expiresMs = Date.parse(adminTokJson.token.expires_at);
+      const diffMs = expiresMs - Date.now();
+      assert.ok(
+        Number.isFinite(expiresMs) &&
+          diffMs >= 23.5 * 60 * 60 * 1000 &&
+          diffMs <= 24.5 * 60 * 60 * 1000,
+        `Expected 24h expiry, got diffMs=${diffMs}`
+      );
 
       const invDedicated = await fetch(
         `${baseUrl}/api/invites/validate?freeToken=${encodeURIComponent(adminTokJson.rawToken)}`
