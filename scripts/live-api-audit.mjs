@@ -2932,6 +2932,154 @@ async function main() {
       assert.equal((await delOtherAal2.json())?.deletedId, targetProgId);
     });
 
+    await check("Free member monthly watch limit (10h) blocks free user playback/watch while exempting paid and admin", async () => {
+      const currentMonthJst = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 7);
+      const progA = tables.programs.find((p) => p.id === IDS.progA);
+      if (progA) {
+        progA.deleted_at = null;
+        progA.is_published = true;
+      }
+
+      // 1) Free member (playerB: free_access_type='unlimited', is_admin=false) claims session and plays under limit
+      const claimFree = await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.playerB}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_free_cap_1",
+          sessionId: "sess_free_cap_1",
+          action: "claim",
+        }),
+      });
+      assert.equal(claimFree.status, 200);
+
+      const okFreePlay = await fetch(`${baseUrl}/api/programs/${IDS.progA}/playback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.playerB}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_free_cap_1",
+          sessionId: "sess_free_cap_1",
+        }),
+      });
+      assert.equal(okFreePlay.status, 200);
+      const okFreePlayJson = await okFreePlay.json();
+
+      // 2) Push free member to 36,000s (10h) in current billing_month -> playback & /api/watch must return 403
+      tables.watch_logs.push({
+        id: "wl-free-cap-1",
+        viewer_id: IDS.playerB,
+        program_id: IDS.progA,
+        player_id: IDS.playerA,
+        watched_seconds: 36_000,
+        watch_type: "free",
+        is_counted_for_payout: false,
+        billing_month: currentMonthJst,
+      });
+
+      const blockedFreePlay = await fetch(`${baseUrl}/api/programs/${IDS.progA}/playback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.playerB}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_free_cap_1",
+          sessionId: "sess_free_cap_1",
+        }),
+      });
+      assert.equal(blockedFreePlay.status, 403);
+      assert.equal((await blockedFreePlay.json())?.reason, "free-monthly-limit-exceeded");
+
+      const blockedFreeWatch = await fetch(`${baseUrl}/api/watch`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.playerB}`,
+        },
+        body: JSON.stringify({
+          programId: IDS.progA,
+          watchSessionToken: okFreePlayJson.watchSessionToken,
+          sessionId: "sess_free_cap_1",
+          deviceId: "dev_free_cap_1",
+          playedSeconds: 30,
+          seq: 1,
+        }),
+      });
+      assert.equal(blockedFreeWatch.status, 403);
+      assert.equal((await blockedFreeWatch.json())?.reason, "free-monthly-limit-exceeded");
+
+      // 3) Paid Stripe subscriber with >= 36,000s is EXEMPT and still gets 200
+      const paidProfile = tables.profiles.find((p) => p.id === IDS.paidViewer);
+      if (paidProfile) {
+        paidProfile.subscription_status = "active";
+        paidProfile.billing_source = "stripe";
+      }
+      tables.watch_logs.push({
+        id: "wl-paid-exempt-1",
+        viewer_id: IDS.paidViewer,
+        program_id: IDS.progA,
+        player_id: IDS.playerA,
+        watched_seconds: 40_000,
+        watch_type: "paid",
+        is_counted_for_payout: true,
+        billing_month: currentMonthJst,
+      });
+      const paidPlayAfterCap = await fetch(`${baseUrl}/api/programs/${IDS.progA}/playback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.paidViewer}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_paid_0001",
+          sessionId: "sess_paid_0001",
+        }),
+      });
+      assert.equal(paidPlayAfterCap.status, 200);
+
+      // 4) Admin with >= 36,000s is EXEMPT and still gets 200
+      const claimAdmin = await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_admin_cap_1",
+          sessionId: "sess_admin_cap_1",
+          action: "claim",
+        }),
+      });
+      assert.equal(claimAdmin.status, 200);
+      tables.watch_logs.push({
+        id: "wl-admin-exempt-1",
+        viewer_id: IDS.admin,
+        program_id: IDS.progA,
+        player_id: IDS.playerA,
+        watched_seconds: 40_000,
+        watch_type: "free",
+        is_counted_for_payout: false,
+        billing_month: currentMonthJst,
+      });
+      const adminPlayAfterCap = await fetch(`${baseUrl}/api/programs/${IDS.progA}/playback`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.admin}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_admin_cap_1",
+          sessionId: "sess_admin_cap_1",
+        }),
+      });
+      assert.equal(adminPlayAfterCap.status, 200);
+    });
+
     console.log(`\n✅ Live API security penetration audit PASSED (${results.length} scenarios verified).`);
   } catch (err) {
     console.error("❌ Live API audit FAILED:", err);

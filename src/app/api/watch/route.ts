@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import {
+  checkFreeMemberMonthlyWatchQuota,
   evaluateWatchAccess,
+  formatFreeMonthlyLimitMessage,
   requireAdmin,
   requireAuth,
   safeJsonError,
@@ -159,6 +161,31 @@ export async function POST(request: Request) {
   const rawPlayedRounded = Math.min(65, Math.max(1, Math.round(rawPlayed)));
   const billingMonth = getCurrentBillingMonthJst();
 
+  const quota = await checkFreeMemberMonthlyWatchQuota(
+    ctx.supabase,
+    ctx.profile,
+    ctx.authUser.id,
+    billingMonth
+  );
+  if (!quota.ok) {
+    return safeJsonError(503, "視聴上限の確認が一時的に利用できません", quota.error, {
+      reason: "quota-check-unavailable",
+    });
+  }
+  if (quota.exceeded) {
+    return safeJsonError(
+      403,
+      formatFreeMonthlyLimitMessage(quota.limitSeconds),
+      undefined,
+      {
+        reason: "free-monthly-limit-exceeded",
+        usedSeconds: quota.usedSeconds,
+        limitSeconds: quota.limitSeconds,
+        remainingSeconds: 0,
+      }
+    );
+  }
+
   try {
     // Atomic PostgreSQL RPC (locks viewer profile + verifies watch_sessions (jti, seq) + caps + inserts)
     const { data: rpcData, error: rpcErr } = await ctx.supabase.rpc(
@@ -189,12 +216,26 @@ export async function POST(request: Request) {
       };
 
       if (rpcRes.status === "ok" && rpcRes.persisted) {
+        const creditedSeconds = Number(rpcRes.creditedSeconds || 0);
+        const nextUsedSeconds = quota.limited ? quota.usedSeconds + creditedSeconds : 0;
+        const freeLimitReached =
+          quota.limited && nextUsedSeconds >= quota.limitSeconds;
         return NextResponse.json(
           {
             persisted: true,
-            creditedSeconds: Number(rpcRes.creditedSeconds || 0),
+            creditedSeconds,
             watchType: rpcRes.watchType || "free",
             isCountedForPayout: Boolean(rpcRes.isCountedForPayout),
+            ...(quota.limited
+              ? {
+                  freeLimitReached,
+                  remainingSeconds: Math.max(0, quota.limitSeconds - nextUsedSeconds),
+                  limitSeconds: quota.limitSeconds,
+                  ...(freeLimitReached
+                    ? { limitMessage: formatFreeMonthlyLimitMessage(quota.limitSeconds) }
+                    : {}),
+                }
+              : {}),
           },
           { headers: { "Cache-Control": "no-store" } }
         );

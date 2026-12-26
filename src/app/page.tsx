@@ -351,6 +351,39 @@ export default function DropoutStyleBrowsePage() {
       })
         .then((res) => {
           if (effectDisposed) return;
+          if (res.reason === "free-monthly-limit-exceeded" || res.freeLimitReached) {
+            isActuallyPlayingRef.current = false;
+            if (htmlVideoRef.current && !htmlVideoRef.current.paused) {
+              try {
+                htmlVideoRef.current.pause();
+              } catch {
+                // Ignore pause error
+              }
+            }
+            const win = bunnyIframeRef.current?.contentWindow;
+            if (win) {
+              try {
+                win.postMessage(
+                  JSON.stringify({
+                    context: "player.js",
+                    version: "0.0.11",
+                    method: "pause",
+                  }),
+                  "https://iframe.mediadelivery.net"
+                );
+              } catch {
+                // Ignore postMessage failure
+              }
+            }
+            setPlaybackUrl(null);
+            setWatchSessionToken(null);
+            setPlaybackError(
+              res.limitMessage ||
+                res.error ||
+                "今月の無料視聴上限（10時間）に達しました。翌月1日にリセットされます。"
+            );
+            return;
+          }
           if (
             !res.persisted &&
             (res.status === 429 || res.status === 500 || res.status === 503 || !res.status)
