@@ -1633,8 +1633,8 @@ async function main() {
       assert.equal(delOther.status, 403);
     });
 
-    // 9. Session anti-hijacking & 2-device limit
-    await check("POST /api/session ignores spoofed userId and enforces 2-device limit", async () => {
+    // 9. Session anti-hijacking & single simultaneous session across devices
+    await check("POST /api/session ignores spoofed userId and enforces single active session across devices", async () => {
       const spoof = await fetch(`${baseUrl}/api/session`, {
         method: "POST",
         headers: {
@@ -1655,7 +1655,7 @@ async function main() {
         false
       );
 
-      // Register 2 devices for expiredViewer, 3rd must fail 403
+      // Switching across 2nd and 3rd devices must succeed (no hard 2-device registration lock)
       const d2 = await fetch(`${baseUrl}/api/session`, {
         method: "POST",
         headers: {
@@ -1682,7 +1682,24 @@ async function main() {
           action: "claim",
         }),
       });
-      assert.equal(d3.status, 403);
+      assert.equal(d3.status, 200);
+
+      // Earlier device heartbeat must be kicked (single simultaneous connection enforced)
+      const kickedHb = await fetch(`${baseUrl}/api/session`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${TOKENS.expiredViewer}`,
+        },
+        body: JSON.stringify({
+          deviceId: "dev_exp_0002",
+          sessionId: "sess_exp_0002",
+          action: "heartbeat",
+        }),
+      });
+      assert.equal(kickedHb.status, 200);
+      const kickedJson = await kickedHb.json();
+      assert.equal(kickedJson.status, "kicked");
     });
 
     // 10. Playback authorization & signed watch session token + /api/watch anti-cheat

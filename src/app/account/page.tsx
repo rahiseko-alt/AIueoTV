@@ -25,7 +25,6 @@ import {
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
 import {
-  MAX_DEVICES_PER_ACCOUNT,
   getAccountAccessSummary,
   getLicenseText,
 } from "@/lib/rbac";
@@ -1481,14 +1480,14 @@ function MemberAccountContent() {
                     }}
                   >
                     <Smartphone size={16} color="#feea3b" />
-                    <span>登録済み端末（最大 {MAX_DEVICES_PER_ACCOUNT} 台）</span>
+                    <span>ログイン端末履歴</span>
                   </div>
                   <span style={{ fontSize: "11.5px", fontWeight: 700, color: "#9ca3af" }}>
                     同時接続：1台まで
                   </span>
                 </div>
                 <p style={{ fontSize: "12.5px", color: "#9ca3af", lineHeight: 1.55, marginBottom: "12px" }}>
-                  別の端末で接続すると先に視聴していた端末は自動停止されます。端末の買い替え等で上限に達した場合は運営までご連絡ください。
+                  別の端末で接続すると先に視聴していた端末は自動停止されます。PC・スマホなど端末を切り替えて続きから視聴できます。
                 </p>
                 <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                   {(currentUser.registeredDevices && currentUser.registeredDevices.length > 0
