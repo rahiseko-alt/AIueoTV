@@ -4,6 +4,22 @@ handover.md の保存上限（3 件）を超えて押し出された古いメモ
 会話開始時には読み込まれない。過去の経緯を掘り返すときだけ開く。新しいものを一番上に来るよう足す。
 
 ---
+## 2026-12-13 本番 Supabase DB への未適用マイグレーション SQL 7本適用完了
+
+### 決めたこと
+- 本番 Supabase SQL Editor にて、`20261207_p0_billing_accounting.sql` 〜 `20261210_review6_checkout_recovery_deficit_atomic_resolve.sql` の **未適用マイグレーション SQL 7本をすべて順に適用完了**。
+- **判断理由（Why）**: PR #24〜#32 で実装した決済・会計・チャージバック状態管理・月次確定トランザクション・ページネーション・Checkout 原子化・運営赤字管理・返金調整原子解決の SQL 定義をすべて本番 DB へ同期し、コードと本番 DB の乖離を完全に解消した。
+
+### 次にやること
+1. 本番（https://aiueotv.vercel.app ）で実機確認を行う：Bunny 実動画再生・視聴時間計測・ローカル QR 招待トークン発行・管理画面の月次締めパネル（確認ダイアログ含む）、および `/account` のアカウント設定から運営管理者の二段階認証（MFA / TOTP）を登録（登録後に Vercel 環境変数 `REQUIRE_ADMIN_MFA=true` を設定）。
+2. 課金開始前に、Stripe テスト環境（または本番）で決済・解約・返金の疎通検証を行い、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）と Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイする。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）、Vercel 環境変数登録（Stripe 3種および MFA 登録後の `REQUIRE_ADMIN_MFA=true`）。
+- **実機確認待ち**: Bunny 実動画再生・視聴計測、Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-07 PR #32（第6回レビュー 4-1〜4-4・管理者 MFA・依存脆弱性 0 件化＆CI 組込）本番マージ完了
 
 ### 決めたこと

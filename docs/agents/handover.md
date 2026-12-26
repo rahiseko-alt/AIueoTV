@@ -8,6 +8,25 @@
 
 ---
 
+## 2026-12-26 PR #35（端末2台登録ロック撤廃・同時接続1台制限のみへ変更）本番マージ完了
+
+### 決めたこと
+- iPhone Safari の ITP（7日間未訪問による `localStorage` 自動消去）や別ブラウザ利用で同一利用者が「3台目」と誤判定されてログイン不能になる問題を解消するため、**2台登録上限ロックを撤廃し、同時接続1台制限（先接続端末の自動停止＋異常切替検知）のみ**で運用する方針へ変更し、**PR #35**（`81f653a`）を `master` へマージ完了（GitHub Actions `security-check`・実 PostgreSQL 16・Live API 監査 25 シナリオ・Vercel ビルド全通過）。
+  - [`session/route.ts`](../../src/app/api/session/route.ts): 既存の本番 DB 関数 `claim_or_heartbeat_session` の `p_max_devices` に `UNLIMITED_DEVICE_CAP`（`1_000_000`）を渡すことで、本番 Supabase への追加 SQL 実行なしで即時反映。開発フォールバック側の 2 台ブロックも撤廃。
+  - [`account/page.tsx`](../../src/app/account/page.tsx)・[`admin/page.tsx`](../../src/app/admin/page.tsx)・[`AdminUserDetailView.tsx`](../../src/components/AdminUserDetailView.tsx): 「最大2台」「/2台」表記を「ログイン端末履歴」「接続端末履歴」「〇台」へ更新。
+  - [`live-api-audit.mjs`](../../scripts/live-api-audit.mjs): 複数端末での切替成功（200）と先接続端末 heartbeat の `kicked`（同時接続1台制限）を検証するよう更新。
+- **判断理由（Why）**: 1人が PC・スマホ・タブレット間でストレスなく続きを視聴できるようにしつつ、同時共有の抑止は同時接続1台制限と切替監視で担保するため。
+
+### 次にやること
+1. iPhone から本番サイト（https://aiueotv.vercel.app ）へログインし、端末上限エラーが出ずにそのまま入れることを確認する。
+2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
+- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-13 PR #34（第7回レビュー指摘 3-1〜3-5 修正＆テスト強化）本番マージ＆本番 DB・MFA 強制設定完了
 
 ### 決めたこと
@@ -42,21 +61,5 @@
 ### 未解決の問題
 - **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種および `REQUIRE_ADMIN_MFA=true` ※現在の管理者本人は MFA 登録済のため既に自動有効）、Stripe ダッシュボード設定（商品・Webhook）。
 - **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
-- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
-
-## 2026-12-13 本番 Supabase DB への未適用マイグレーション SQL 7本適用完了
-
-### 決めたこと
-- 本番 Supabase SQL Editor にて、`20261207_p0_billing_accounting.sql` 〜 `20261210_review6_checkout_recovery_deficit_atomic_resolve.sql` の **未適用マイグレーション SQL 7本をすべて順に適用完了**。
-- **判断理由（Why）**: PR #24〜#32 で実装した決済・会計・チャージバック状態管理・月次確定トランザクション・ページネーション・Checkout 原子化・運営赤字管理・返金調整原子解決の SQL 定義をすべて本番 DB へ同期し、コードと本番 DB の乖離を完全に解消した。
-
-### 次にやること
-1. 本番（https://aiueotv.vercel.app ）で実機確認を行う：Bunny 実動画再生・視聴時間計測・ローカル QR 招待トークン発行・管理画面の月次締めパネル（確認ダイアログ含む）、および `/account` のアカウント設定から運営管理者の二段階認証（MFA / TOTP）を登録（登録後に Vercel 環境変数 `REQUIRE_ADMIN_MFA=true` を設定）。
-2. 課金開始前に、Stripe テスト環境（または本番）で決済・解約・返金の疎通検証を行い、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）と Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイする。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **未設定（意図的に保留中）**: Stripe ダッシュボード設定（商品・Webhook）、Vercel 環境変数登録（Stripe 3種および MFA 登録後の `REQUIRE_ADMIN_MFA=true`）。
-- **実機確認待ち**: Bunny 実動画再生・視聴計測、Stripe 実決済・解約・返金の受入試験。
 - **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
 
