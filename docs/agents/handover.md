@@ -8,6 +8,26 @@
 
 ---
 
+## 2026-12-26 PR #36（無料会員の月間視聴上限：月10時間・600分）本番マージ完了
+
+### 決めたこと
+- Bunny Stream へチャージして無料テスト運用を行う方針に合わせ、**無料会員（2週間無料・無料招待・手動 comp 等）に対して月間 10 時間（600分 / 36,000秒）の視聴上限**を導入する **PR #36**（`5ff2116`）を `master` へマージ完了（GitHub Actions `security-check`・単体テスト 29/29・Live API 監査 26/26・実 PostgreSQL 16・Vercel ビルド全通過）。Stripe 有料会員と運営管理者は対象外。
+  - [`watchAccess.ts`](../../src/lib/auth/watchAccess.ts)・[`guard.ts`](../../src/lib/auth/guard.ts): `isSubjectToFreeMonthlyWatchLimit`・`checkFreeMemberMonthlyWatchQuota`（`watch_logs` 当月 JST 合計をページネーション集計・DB 障害時 fail-closed 503・環境変数 `FREE_MEMBER_MONTHLY_WATCH_LIMIT_MINUTES` で後日変更可）を実装。本番 DB への追加 SQL マイグレーション不要。
+  - [`playback/route.ts`](../../src/app/api/programs/%5Bid%5D/playback/route.ts)・[`watch/route.ts`](../../src/app/api/watch/route.ts): 再生開始時・視聴心拍時の二段ガードで上限到達時に `403`（`free-monthly-limit-exceeded`）または `freeLimitReached: true` を返却。
+  - [`page.tsx`](../../src/app/page.tsx)・[`account/page.tsx`](../../src/app/account/page.tsx): 上限到達時に動画・Bunny iframe を即停止して翌月1日リセットの案内を表示、アカウント画面の視聴履歴にも `/ 600分（無料枠：月10時間まで）` を表示。
+- **判断理由（Why）**: 無料テスト協力者を招待しつつ、1人あたりの Bunny Stream 配信コスト（最大約45円/月）を確実に上限管理するため。
+
+### 次にやること
+1. Bunny ダッシュボード（https://dash.bunny.net ）でプリペイドチャージ（例：\$10・自動チャージ OFF）してアカウントを有効化し、Player Studio から講座動画3本をアップロード＆無料招待 QR でテスト運用を開始する。
+2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **作業待ち**: Bunny.net のチャージ有効化（12/30 ごろのトライアルデータ削除期限前に実施）と動画アップロード。
+- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
+- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-26 PR #35（端末2台登録ロック撤廃・同時接続1台制限のみへ変更）本番マージ完了
 
 ### 決めたこと
@@ -44,22 +64,6 @@
 
 ### 未解決の問題
 - **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
-- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
-- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
-
-## 2026-12-13 本番実機確認完了＆PR #33（無料招待QR 1回限り・24時間固定）本番マージ完了
-
-### 決めたこと
-- 本番サイト（`https://aiueotv.vercel.app`）での実機確認全項目（運営管理者 TOTP MFA / AAL2 登録・Bunny 実動画再生＆視聴時間計測＆同時接続制御・自己視聴の報酬除外・ローカル QR 発行・管理画面の月次締めパネル＆当月途中確定ロック）を完了。
-- 実機確認を踏まえ、運営専用の無料招待 QR を **1回限り（使い回し不可）・24時間有効** に完全固定した **PR #33** を `master` へマージ＆Vercel 本番反映完了（[`route.ts`](../../src/app/api/admin/invite-tokens/route.ts)・[`page.tsx`](../../src/app/partner/page.tsx)・[`system-security-check.mjs`](../../scripts/system-security-check.mjs)・[`live-api-audit.mjs`](../../scripts/live-api-audit.mjs)）。
-- **判断理由（Why）**: 無料招待リンクの回数・期限の誤設定による使い回しリスクを UI・サーバー双方でゼロにするため。
-
-### 次にやること
-1. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET` および `REQUIRE_ADMIN_MFA=true`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種および `REQUIRE_ADMIN_MFA=true` ※現在の管理者本人は MFA 登録済のため既に自動有効）、Stripe ダッシュボード設定（商品・Webhook）。
 - **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
 - **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
 
