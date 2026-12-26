@@ -134,6 +134,10 @@ export interface VerifiedWatchResult {
   status?: number;
   error?: string;
   reason?: string;
+  freeLimitReached?: boolean;
+  remainingSeconds?: number;
+  limitSeconds?: number;
+  limitMessage?: string;
 }
 
 interface RegisterProgramInput {
@@ -1668,6 +1672,10 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
           creditedSeconds: credited,
           isCountedForPayout: countedForPayout,
           status: res.status,
+          freeLimitReached: Boolean(data.freeLimitReached),
+          remainingSeconds: data.remainingSeconds,
+          limitSeconds: data.limitSeconds,
+          limitMessage: data.limitMessage,
         };
       } catch {
         return { persisted: false };

@@ -942,3 +942,71 @@ test("P0 payouts: records explicit unrecoveredShortfalls when next-month earning
   assert.equal(ledger.unrecoveredShortfalls.length, 2);
 });
 
+test("Free member monthly watch limit: applies to free/trial/manual users, exempts Stripe paid and admin", async () => {
+  const {
+    isSubjectToFreeMonthlyWatchLimit,
+    formatFreeMonthlyLimitMessage,
+    getFreeMemberMonthlyWatchLimitSeconds,
+  } = await import("../src/lib/auth/watchAccess.ts");
+
+  assert.equal(getFreeMemberMonthlyWatchLimitSeconds(), 36_000);
+  assert.match(formatFreeMonthlyLimitMessage(36_000), /10時間/);
+
+  // Paid Stripe member: exempt
+  assert.equal(
+    isSubjectToFreeMonthlyWatchLimit({
+      is_admin: false,
+      subscription_status: "active",
+      billing_source: "stripe",
+      free_access_type: "none",
+    }),
+    false
+  );
+
+  // Admin: exempt even without Stripe subscription
+  assert.equal(
+    isSubjectToFreeMonthlyWatchLimit({
+      is_admin: true,
+      subscription_status: "none",
+      billing_source: "none",
+      free_access_type: "unlimited",
+    }),
+    false
+  );
+
+  // Free invite (unlimited): subject to monthly cap
+  assert.equal(
+    isSubjectToFreeMonthlyWatchLimit({
+      is_admin: false,
+      subscription_status: "none",
+      billing_source: "none",
+      free_access_type: "unlimited",
+    }),
+    true
+  );
+
+  // 2-week free trial: subject to monthly cap
+  assert.equal(
+    isSubjectToFreeMonthlyWatchLimit({
+      is_admin: false,
+      subscription_status: "none",
+      billing_source: "none",
+      free_access_type: "two_weeks",
+      free_access_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+    }),
+    true
+  );
+
+  // Manual comp: subject to monthly cap
+  assert.equal(
+    isSubjectToFreeMonthlyWatchLimit({
+      is_admin: false,
+      subscription_status: "active",
+      billing_source: "manual_comp",
+      free_access_type: "none",
+    }),
+    true
+  );
+});
+
+

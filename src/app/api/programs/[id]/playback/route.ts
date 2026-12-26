@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import {
+  checkFreeMemberMonthlyWatchQuota,
   evaluateWatchAccess,
+  formatFreeMonthlyLimitMessage,
   requireAuth,
   safeJsonError,
   verifyActiveUserSession,
@@ -9,7 +11,7 @@ import {
   buildSignedBunnyPlaybackUrl,
   issueWatchSessionToken,
 } from "@/lib/security/watchToken";
-import { isUuid } from "@/lib/supabase/mappers";
+import { getCurrentBillingMonthJst, isUuid } from "@/lib/supabase/mappers";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -68,6 +70,32 @@ export async function POST(
       "視聴権限がありません（見放題プランまたは有効な無料枠が必要です）",
       undefined,
       { reason: "no-watch-access" }
+    );
+  }
+
+  const billingMonth = getCurrentBillingMonthJst();
+  const quota = await checkFreeMemberMonthlyWatchQuota(
+    ctx.supabase,
+    ctx.profile,
+    ctx.authUser.id,
+    billingMonth
+  );
+  if (!quota.ok) {
+    return safeJsonError(503, "視聴上限の確認が一時的に利用できません", quota.error, {
+      reason: "quota-check-unavailable",
+    });
+  }
+  if (quota.exceeded) {
+    return safeJsonError(
+      403,
+      formatFreeMonthlyLimitMessage(quota.limitSeconds),
+      undefined,
+      {
+        reason: "free-monthly-limit-exceeded",
+        usedSeconds: quota.usedSeconds,
+        limitSeconds: quota.limitSeconds,
+        remainingSeconds: 0,
+      }
     );
   }
 

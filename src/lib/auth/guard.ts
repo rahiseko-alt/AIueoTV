@@ -183,7 +183,110 @@ export async function requireReferrerOrAdmin(request: Request): Promise<AuthGuar
   return auth;
 }
 
-export { evaluateWatchAccess } from "./watchAccess";
+export {
+  evaluateWatchAccess,
+  formatFreeMonthlyLimitMessage,
+  getFreeMemberMonthlyWatchLimitSeconds,
+  isSubjectToFreeMonthlyWatchLimit,
+} from "./watchAccess";
+import {
+  getFreeMemberMonthlyWatchLimitSeconds,
+  isSubjectToFreeMonthlyWatchLimit,
+  type WatchAccessProfileLike,
+} from "./watchAccess";
+
+export type FreeMonthlyWatchQuotaResult =
+  | {
+      ok: true;
+      limited: false;
+      exceeded: false;
+      usedSeconds: 0;
+      limitSeconds: null;
+      remainingSeconds: null;
+    }
+  | {
+      ok: true;
+      limited: true;
+      exceeded: boolean;
+      usedSeconds: number;
+      limitSeconds: number;
+      remainingSeconds: number;
+    }
+  | {
+      ok: false;
+      error: unknown;
+    };
+
+/**
+ * Check a free member's cumulative monthly watched seconds in `watch_logs`.
+ * Paid Stripe subscribers and admins are exempt (`limited: false`).
+ * Fails closed (`ok: false`) if the database query fails.
+ */
+export async function checkFreeMemberMonthlyWatchQuota(
+  supabase: SupabaseClient,
+  profile: WatchAccessProfileLike | null | undefined,
+  userId: string,
+  billingMonth: string
+): Promise<FreeMonthlyWatchQuotaResult> {
+  if (!isSubjectToFreeMonthlyWatchLimit(profile)) {
+    return {
+      ok: true,
+      limited: false,
+      exceeded: false,
+      usedSeconds: 0,
+      limitSeconds: null,
+      remainingSeconds: null,
+    };
+  }
+
+  const limitSeconds = getFreeMemberMonthlyWatchLimitSeconds();
+  const pageSize = 1000;
+  const maxPages = 50;
+  let usedSeconds = 0;
+
+  try {
+    for (let page = 0; page < maxPages; page += 1) {
+      const from = page * pageSize;
+      const to = from + pageSize - 1;
+      const { data, error } = await supabase
+        .from("watch_logs")
+        .select("watched_seconds")
+        .eq("viewer_id", userId)
+        .eq("billing_month", billingMonth)
+        .range(from, to);
+
+      if (error) {
+        return { ok: false, error };
+      }
+
+      const rows = Array.isArray(data)
+        ? (data as Array<{ watched_seconds?: number | string | null }>)
+        : [];
+      for (const row of rows) {
+        const sec = Number(row.watched_seconds || 0);
+        if (Number.isFinite(sec) && sec > 0) {
+          usedSeconds += sec;
+        }
+      }
+
+      if (usedSeconds >= limitSeconds || rows.length < pageSize) {
+        break;
+      }
+    }
+  } catch (error) {
+    return { ok: false, error };
+  }
+
+  const remainingSeconds = Math.max(0, limitSeconds - usedSeconds);
+  return {
+    ok: true,
+    limited: true,
+    exceeded: usedSeconds >= limitSeconds,
+    usedSeconds,
+    limitSeconds,
+    remainingSeconds,
+  };
+}
 
 export async function verifyActiveUserSession(
   supabase: SupabaseClient,

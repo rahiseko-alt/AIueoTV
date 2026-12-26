@@ -25,6 +25,7 @@ import {
 import { usePlatform } from "@/context/PlatformContext";
 import { RoleGuard } from "@/components/RoleGuard";
 import {
+  FREE_MEMBER_MONTHLY_WATCH_LIMIT_MINUTES,
   getAccountAccessSummary,
   getLicenseText,
 } from "@/lib/rbac";
@@ -942,6 +943,10 @@ function MemberAccountContent() {
                 <h1 style={{ fontSize: "22px", fontWeight: 900 }}>視聴履歴</h1>
                 <span style={{ fontSize: "13px", color: "#aaaaaa" }}>
                   今月の合計視聴：{totalWatchMins}分
+                  {!currentUser.isAdmin &&
+                  !(currentUser.subscriptionStatus === "継続中" && currentUser.billingSource === "stripe")
+                    ? ` / ${FREE_MEMBER_MONTHLY_WATCH_LIMIT_MINUTES}分（無料枠：月10時間まで）`
+                    : ""}
                 </span>
               </div>
 

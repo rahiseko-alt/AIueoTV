@@ -14,6 +14,8 @@ export const FREE_ACCESS_LABELS: Record<FreeAccessType, string> = {
 
 export const MAX_DEVICES_PER_ACCOUNT = 2;
 
+export const FREE_MEMBER_MONTHLY_WATCH_LIMIT_MINUTES = 600; // 月10時間
+
 export const TWO_WEEKS_MS = 14 * 24 * 60 * 60 * 1000;
 
 export interface UserDeviceRecord {
