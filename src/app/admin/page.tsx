@@ -24,7 +24,6 @@ import { AdminMonthlyClosePanel } from "@/components/AdminMonthlyClosePanel";
 import {
   FreeAccessType,
   FREE_ACCESS_LABELS,
-  MAX_DEVICES_PER_ACCOUNT,
   SubscriptionStatus,
   getFreeAccessRemainingDays,
   isFreeAccessActive,
@@ -1085,7 +1084,7 @@ function OperatorCrmContent() {
                             <div style={{ display: "flex", alignItems: "center", gap: "5px", flexWrap: "wrap" }}>
                               <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "11.5px", color: "#475569", fontWeight: 600 }}>
                                 <Smartphone size={12} />
-                                {devCount}/{MAX_DEVICES_PER_ACCOUNT}
+                                {devCount}台
                               </span>
                               {devCount > 0 && (
                                 <button
@@ -1395,7 +1394,7 @@ function OperatorCrmContent() {
                           >
                             口座: {acc.bankStatus}
                           </button>
-                          <span>端末 {devCount}/{MAX_DEVICES_PER_ACCOUNT}</span>
+                          <span>端末 {devCount}台</span>
                           {devCount > 0 && (
                             <button
                               type="button"

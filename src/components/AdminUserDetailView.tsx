@@ -22,7 +22,6 @@ import {
   SubscriptionStatus,
   FreeAccessType,
   FREE_ACCESS_LABELS,
-  MAX_DEVICES_PER_ACCOUNT,
   getFreeAccessRemainingDays,
 } from "@/lib/rbac";
 import type { AccountActivityResponse } from "@/app/api/crm/accounts/[id]/route";
@@ -962,7 +961,7 @@ export function AdminUserDetailView({
                 </div>
               </div>
 
-              {/* 登録端末 & 使い回し防止（最大2台） */}
+              {/* 接続端末履歴 & 使い回し防止（同時接続1台制限） */}
               <div
                 style={{
                   marginTop: "14px",
@@ -992,7 +991,7 @@ export function AdminUserDetailView({
                   >
                     <Smartphone size={14} color="#2563eb" />
                     <span>
-                      登録端末（{(user.registeredDevices || []).length} / {MAX_DEVICES_PER_ACCOUNT}台）
+                      接続端末履歴（{(user.registeredDevices || []).length}件）
                     </span>
                   </div>
                   <button

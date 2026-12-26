@@ -17,6 +17,8 @@ export const dynamic = "force-dynamic";
 
 const SWITCH_WINDOW_MS = 24 * 60 * 60 * 1000;
 const SUSPICIOUS_SWITCH_THRESHOLD = 4;
+// 端末登録数の上限ロックを撤廃し、同時接続1台制限のみで運用する（既存DB関数 p_max_devices へ十分大きい値を渡す）
+const UNLIMITED_DEVICE_CAP = 1_000_000;
 
 type SessionAction = "claim" | "heartbeat" | "release";
 
@@ -120,7 +122,7 @@ export async function POST(request: Request) {
       p_user_agent: safeUa,
       p_ip_hash: ipHash,
       p_action: action,
-      p_max_devices: MAX_DEVICES_PER_ACCOUNT,
+      p_max_devices: UNLIMITED_DEVICE_CAP,
       p_suspicious_threshold: SUSPICIOUS_SWITCH_THRESHOLD,
     });
 
@@ -222,17 +224,6 @@ export async function POST(request: Request) {
       const isKnownDevice = activeDevices.some((d) => d.deviceId === deviceId);
 
       if (!isKnownDevice && action !== "release") {
-        if (activeDevices.length >= MAX_DEVICES_PER_ACCOUNT) {
-          return NextResponse.json(
-            {
-              status: "device_limit_exceeded",
-              maxDevices: MAX_DEVICES_PER_ACCOUNT,
-              devices: activeDevices,
-            },
-            { status: 403, headers: { "Cache-Control": "no-store" } }
-          );
-        }
-
         const { error: upsertDevErr } = await supabase.from("user_devices").upsert(
           {
             user_id: userId,
