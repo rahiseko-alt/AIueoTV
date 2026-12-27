@@ -1207,8 +1207,9 @@ export default function DropoutStyleBrowsePage() {
             borderBottom: "none",
           }}
         >
-          <div style={{ maxWidth: "960px", margin: "0 auto", paddingTop: "8px", paddingBottom: "40px" }}>
+          <div className="theater-inner" style={{ maxWidth: "960px", margin: "0 auto", paddingTop: "8px", paddingBottom: "40px" }}>
             <div
+              className="theater-head"
               style={{
                 display: "flex",
                 justifyContent: "space-between",
@@ -1296,8 +1297,8 @@ export default function DropoutStyleBrowsePage() {
               </div>
             )}
 
-            <div style={{ maxWidth: "960px", margin: "0 auto" }}>
-              <div style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000", overflow: "hidden" }}>
+            <div className="player-outer" style={{ maxWidth: "960px", margin: "0 auto" }}>
+              <div className="player-box" style={{ position: "relative", width: "100%", aspectRatio: "16 / 9", backgroundColor: "#000", overflow: "hidden" }}>
                 {!canWatch ? (
                   <div
                     style={{

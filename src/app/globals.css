@@ -1651,3 +1651,13 @@ textarea {
 }
 
 
+
+/* Phone landscape: video fills the screen */
+@media (orientation: landscape) and (max-height: 500px) {
+  .dropout-theater-wrap { overflow: hidden !important; }
+  .theater-inner { max-width: none !important; padding: 0 !important; height: 100dvh; }
+  .theater-head { display: none !important; }
+  .player-outer { max-width: none !important; height: 100dvh; display: flex; align-items: center; justify-content: center; background: #000; }
+  .player-outer > div:not(.player-box) { display: none !important; }
+  .player-box { width: min(100vw, 177.78dvh) !important; height: min(56.25vw, 100dvh) !important; aspect-ratio: auto !important; }
+}
