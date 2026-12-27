@@ -1292,18 +1292,20 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
   );
 
   const toggleUserRole = (userId: string, role: "isPlayer" | "isReferrer" | "isAdmin") => {
-    const prevSnapshot = accountsRef.current.find((a) => a.id === userId) || null;
-    let nextRoleVal: boolean | null = null;
+    const prevSnapshot =
+      accountsRef.current.find((a) => a.id === userId) ||
+      (currentUser?.id === userId ? currentUser : null);
+    if (!prevSnapshot) return;
+
+    const nextRoleVal = !prevSnapshot[role];
     const applyToggle = (acc: UserAccount): UserAccount => {
-      const nextVal = !acc[role];
-      nextRoleVal = nextVal;
       const nextReferralCode =
-        (role === "isReferrer" || role === "isAdmin") && nextVal && !acc.referralCode
+        (role === "isReferrer" || role === "isAdmin") && nextRoleVal && !acc.referralCode
           ? `ref-${acc.crmCode.toLowerCase()}`
           : acc.referralCode;
       return {
         ...acc,
-        [role]: nextVal,
+        [role]: nextRoleVal,
         referralCode: nextReferralCode,
       };
     };
@@ -1312,11 +1314,9 @@ export function PlatformProvider({ children }: { children: React.ReactNode }) {
     if (currentUserIdRef.current === userId) {
       setCurrentUserState((prev) => (prev && prev.id === userId ? applyToggle(prev) : prev));
     }
-    if (nextRoleVal !== null) {
-      void patchCrmAccount({ userId, [role]: nextRoleVal }, () => {
-        if (prevSnapshot) upsertAccountInState(prevSnapshot);
-      });
-    }
+    void patchCrmAccount({ userId, [role]: nextRoleVal }, () => {
+      upsertAccountInState(prevSnapshot);
+    });
   };
 
   const setSubscriptionStatus = (userId: string, status: SubscriptionStatus) => {
