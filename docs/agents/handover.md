@@ -8,6 +8,24 @@
 
 ---
 
+## 2026-12-27 PR #37（番組表示の投稿者名を「投稿者：〇〇」表記へ変更）本番マージ完了
+
+### 決めたこと
+- 視聴者が動画の投稿者名（例：「運営」）を自分の権限マークと誤認しないよう、[`page.tsx`](../../src/app/page.tsx) の再生モーダル上部（NOW PLAYING バー）・番組カード一覧・ヒーローバナーの3箇所を `投稿者：〇〇` 表記へ変更する **PR #37**（`b31d960`）を `master` へマージ完了（GitHub Actions `security-check`・Vercel ビルド全通過）。
+- あわせて、招待リンク（`?ref=` / `?freeToken=`）に紹介者認証情報が含まれないこと、および `bootstrap/route.ts` が常に Supabase JWT のみで本人判定することを確認済み（テスト時のシークレットタブ連続利用では全シークレットタブを閉じてから新規確認する運用）。
+- Bunny Stream の復旧・実動画（MUSE講座等）の再生およびコメント投稿・表示も本番サイトで確認済み。
+- **判断理由（Why）**: テスト招待した一般視聴者が画面上の投稿者表示を運営権限と誤解しないようにするため。
+
+### 次にやること
+1. 無料招待 QR（月10時間上限付き）を使ってテスト協力者へ展開し、視聴・コメント・スマホ横画面再生のフィードバックを収集する。
+2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
+- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-26 PR #36（無料会員の月間視聴上限：月10時間・600分）本番マージ完了
 
 ### 決めたこと
@@ -40,26 +58,6 @@
 ### 次にやること
 1. iPhone から本番サイト（https://aiueotv.vercel.app ）へログインし、端末上限エラーが出ずにそのまま入れることを確認する。
 2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
-- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
-- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
-
-## 2026-12-13 PR #34（第7回レビュー指摘 3-1〜3-5 修正＆テスト強化）本番マージ＆本番 DB・MFA 強制設定完了
-
-### 決めたこと
-- 第7回レビュー報告書（96/100点）で指摘された残存課題5項目（3-1〜3-5）をすべて解消した **PR #34**（`676b14d`）を `master` へマージ＆GitHub Actions CI（`security-check`・実 PostgreSQL 16 全20シナリオ・Live API 25シナリオ・`npm audit` 0 vulnerabilities）および Vercel 本番反映完了。さらに本番 Supabase SQL Editor にて [`20261213_review7_hardening.sql`](../../supabase/migrations/20261213_review7_hardening.sql) 適用完了（`Success. No rows returned`）、および Vercel 本番環境変数 `REQUIRE_ADMIN_MFA=true` 設定確認完了。
-  - **3-1 (High)**: [`guard.ts`](../../src/lib/auth/guard.ts)・[`programs/route.ts`](../../src/app/api/programs/route.ts)・[`account/route.ts`](../../src/app/api/account/route.ts) にて、共用APIにおける管理者固有権限行使（他プレイヤー番組削除・代理番組登録・動画所有権バイパス・非プレイヤー/非紹介者管理者の操作）すべてに AAL2（MFA）を必須化。
-  - **3-2 (Medium)**: [`20261213_review7_hardening.sql`](../../supabase/migrations/20261213_review7_hardening.sql) で既存無料招待トークンを `max_uses = 1`・有効期限上限 24 時間へ一括補正＋DB制約強化し、`consume_free_invite_token()` 側でも二重検証。
-  - **3-3 (Medium)**: [`checkout/route.ts`](../../src/app/api/billing/checkout/route.ts) で DB 保存失敗後の Stripe 失効も失敗した場合は予約スロットを解除せず保持。
-  - **3-4 (Medium)**: `resolve_payout_adjustment_atomic()` で相殺済み（`applied`）レコードの変更を `already_applied`（API 409）で拒否。
-  - **3-5 (Low)**: `update_monthly_payout_snapshot_state()` 内で `admin_audit_logs` 挿入を単一トランザクション化（[`admin/payouts/route.ts`](../../src/app/api/admin/payouts/route.ts)）。
-- **判断理由（Why）**: 管理者 MFA の抜け道を完全に塞ぎ、旧招待トークン・決済障害復旧・返金調整会計整合性・振込監査追跡性を本番商用レベルへ引き上げるため。
-
-### 次にやること
-1. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
 - 次回使うスキル: `dev-flow`
 
 ### 未解決の問題
