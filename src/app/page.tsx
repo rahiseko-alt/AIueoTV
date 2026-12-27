@@ -1239,7 +1239,7 @@ export default function DropoutStyleBrowsePage() {
                   style={{ color: "#feea3b", fontSize: "14px", fontWeight: 700, cursor: "pointer" }}
                   title="このプレイヤーの番組を検索"
                 >
-                  {activeVideoProgram.playerName}
+                  投稿者：{activeVideoProgram.playerName}
                 </span>
                 <span style={{ color: "#7c7c7c", fontSize: "13px", whiteSpace: "nowrap" }}>
                   ({activeVideoProgram.durationTimestamp})
@@ -1649,7 +1649,7 @@ export default function DropoutStyleBrowsePage() {
                   </div>
                   <div className="dropout-card-title">{prog.title}</div>
                   <div style={{ fontSize: "13px", color: "#feea3b", marginTop: "3px", fontWeight: 700 }}>
-                    {prog.playerName}
+                    投稿者：{prog.playerName}
                   </div>
                   <div style={{ fontSize: "12.5px", color: "#8c8c8c", marginTop: "2px" }}>
                     {prog.subtitle}
@@ -1760,7 +1760,7 @@ export default function DropoutStyleBrowsePage() {
                     color: "#f3f4f6",
                   }}
                 >
-                  {heroProgram.title} — {heroProgram.playerName}
+                  {heroProgram.title} — 投稿者：{heroProgram.playerName}
                 </div>
               </div>
 
