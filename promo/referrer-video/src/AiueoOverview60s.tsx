@@ -2,6 +2,7 @@ import React from "react";
 import {
   AbsoluteFill,
   Audio,
+  Img,
   Sequence,
   interpolate,
   spring,
@@ -17,76 +18,117 @@ const FONT_STACK =
   '"Noto Sans CJK JP", "Noto Sans JP", "Hiragino Sans", "Yu Gothic", sans-serif';
 
 const YELLOW = "#feea3b";
-const BG_BLACK = "#09090b";
-const CARD_BG = "#141418";
-const CARD_BORDER = "rgba(255, 255, 255, 0.12)";
-const MUTED = "#a1a1aa";
+const CYAN = "#38bdf8";
 
-// Exact timeline matched to generated edge-tts narration durations (total 57.288s + clean pauses = 60.00s)
+// 127 BPM @ 30fps -> 1 beat = 14.173 frames
+// bgm_source.m4a chorus hits at 34.07s -> startFrom=422 (14.07s) so Chorus drops EXACTLY at Scene 3 (frame 600 = 20.00s)!
+const BEAT_FRAMES = 14.173;
+
 const SCENES = {
-  s1: { start: 0, duration: 270 }, // 9.00s (audio 8.64s)
-  s2: { start: 270, duration: 285 }, // 9.50s (audio 9.00s)
-  s3: { start: 555, duration: 500 }, // 16.67s (audio 16.152s)
-  s4: { start: 1055, duration: 295 }, // 9.83s (audio 9.312s)
-  s5: { start: 1350, duration: 450 }, // 15.00s (audio 14.184s)
+  s1: { start: 0, duration: 225 }, // 7.50s  (audio 6.432s)
+  s2: { start: 225, duration: 375 }, // 12.50s (audio 11.016s)
+  s3: { start: 600, duration: 495 }, // 16.50s (audio 14.736s) <- CHORUS DROP!
+  s4: { start: 1095, duration: 345 }, // 11.50s (audio 9.768s)
+  s5: { start: 1440, duration: 360 }, // 12.00s (audio 8.832s)
 } as const;
 
-const BackgroundLayer: React.FC<{ accent?: "yellow" | "warm" | "neutral" }> = ({
-  accent = "yellow",
+const TEXT_SHADOW_HEAVY =
+  "0 8px 28px rgba(0, 0, 0, 0.92), 0 2px 8px rgba(0, 0, 0, 0.98)";
+
+/** Subtle beat-synced pulse (peaks on every 127 BPM beat) */
+function useBeatKick(globalFrame: number, intensity = 0.025): number {
+  const phase = (globalFrame % BEAT_FRAMES) / BEAT_FRAMES;
+  return Math.pow(Math.max(0, 1 - phase * 3.2), 2) * intensity;
+}
+
+/** Full-bleed animated background artwork with Ken Burns zoom + dramatic gradient scrim */
+const FullBleedVisual: React.FC<{
+  src: string;
+  duration: number;
+  zoomFrom?: number;
+  zoomTo?: number;
+  panYFrom?: number;
+  panYTo?: number;
+  globalStart: number;
+  dimTop?: number;
+  dimBottom?: number;
+}> = ({
+  src,
+  duration,
+  zoomFrom = 1.04,
+  zoomTo = 1.16,
+  panYFrom = 0,
+  panYTo = -24,
+  globalStart,
+  dimTop = 0.35,
+  dimBottom = 0.82,
 }) => {
   const frame = useCurrentFrame();
-  const drift = Math.sin(frame / 45) * 40;
-  const glowColor =
-    accent === "warm"
-      ? "rgba(254, 234, 59, 0.16)"
-      : accent === "neutral"
-        ? "rgba(254, 234, 59, 0.09)"
-        : "rgba(254, 234, 59, 0.13)";
+  const kick = useBeatKick(globalStart + frame, 0.018);
+  const scale =
+    interpolate(frame, [0, duration], [zoomFrom, zoomTo], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+    }) + kick;
+  const translateY = interpolate(frame, [0, duration], [panYFrom, panYTo], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
 
   return (
-    <AbsoluteFill
-      style={{
-        backgroundColor: BG_BLACK,
-        overflow: "hidden",
-      }}
-    >
-      {/* Subtle radial glow */}
-      <div
+    <AbsoluteFill style={{ overflow: "hidden", backgroundColor: "#050507" }}>
+      <Img
+        src={staticFile(src)}
         style={{
-          position: "absolute",
-          top: -180 + drift,
-          left: "50%",
-          transform: "translateX(-50%)",
-          width: 1100,
-          height: 1100,
-          borderRadius: "50%",
-          background: `radial-gradient(circle, ${glowColor} 0%, rgba(9,9,11,0) 68%)`,
+          width: "100%",
+          height: "100%",
+          objectFit: "cover",
+          transform: `scale(${scale}) translateY(${translateY}px)`,
         }}
       />
-      {/* Subtle grid texture */}
-      <div
+      {/* Cinema gradient scrim so giant typography always pops cleanly */}
+      <AbsoluteFill
         style={{
-          position: "absolute",
-          inset: 0,
-          backgroundImage:
-            "linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px)",
-          backgroundSize: "72px 72px",
-          opacity: 0.7,
+          background: `linear-gradient(180deg, rgba(0,0,0,${dimTop}) 0%, rgba(0,0,0,0.18) 38%, rgba(0,0,0,0.52) 68%, rgba(0,0,0,${dimBottom}) 100%)`,
         }}
       />
     </AbsoluteFill>
   );
 };
 
-const SubtitleBar: React.FC<{ lines: Array<{ from: number; to: number; text: string }> }> = ({
-  lines,
-}) => {
+/** 5-frame bright cinema flash at scene entry */
+const EntryFlash: React.FC<{ color?: string }> = ({ color = "#ffffff" }) => {
+  const frame = useCurrentFrame();
+  const opacity = interpolate(frame, [0, 7], [0.75, 0], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  if (opacity <= 0.01) return null;
+  return (
+    <AbsoluteFill
+      style={{
+        backgroundColor: color,
+        opacity,
+        pointerEvents: "none",
+      }}
+    />
+  );
+};
+
+/** Bold kinetic caption at lower safe zone */
+const KineticCaption: React.FC<{
+  lines: Array<{ from: number; to: number; text: string; highlight?: boolean }>;
+}> = ({ lines }) => {
   const frame = useCurrentFrame();
   const active = lines.find((l) => frame >= l.from && frame < l.to);
   if (!active) return null;
 
   const localF = frame - active.from;
-  const opacity = interpolate(localF, [0, 6], [0, 1], {
+  const pop = interpolate(localF, [0, 5], [0.92, 1], {
+    extrapolateLeft: "clamp",
+    extrapolateRight: "clamp",
+  });
+  const opacity = interpolate(localF, [0, 5], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -95,28 +137,30 @@ const SubtitleBar: React.FC<{ lines: Array<{ from: number; to: number; text: str
     <div
       style={{
         position: "absolute",
-        left: 56,
-        right: 56,
-        bottom: 185,
+        left: 52,
+        right: 52,
+        bottom: 165,
         display: "flex",
         justifyContent: "center",
         opacity,
+        transform: `scale(${pop})`,
       }}
     >
       <div
         style={{
-          backgroundColor: "rgba(0, 0, 0, 0.82)",
-          border: "1px solid rgba(254, 234, 59, 0.35)",
-          borderRadius: 18,
-          padding: "20px 28px",
-          color: "#ffffff",
+          backgroundColor: "rgba(0, 0, 0, 0.72)",
+          backdropFilter: "blur(8px)",
+          borderLeft: `7px solid ${active.highlight ? YELLOW : "#ffffff"}`,
+          borderRadius: 14,
+          padding: "18px 28px",
+          color: active.highlight ? YELLOW : "#ffffff",
           fontFamily: FONT_STACK,
-          fontSize: 34,
-          fontWeight: 700,
-          lineHeight: 1.5,
+          fontSize: 38,
+          fontWeight: 900,
+          lineHeight: 1.42,
           textAlign: "center",
-          letterSpacing: "0.02em",
-          boxShadow: "0 12px 36px rgba(0,0,0,0.55)",
+          textShadow: "0 4px 14px rgba(0,0,0,0.85)",
+          boxShadow: "0 14px 40px rgba(0,0,0,0.6)",
         }}
       >
         {active.text}
@@ -125,85 +169,668 @@ const SubtitleBar: React.FC<{ lines: Array<{ from: number; to: number; text: str
   );
 };
 
-const TopBrandBar: React.FC<{ stepLabel: string }> = ({ stepLabel }) => {
+/**
+ * SCENE 1: Breakout (0:00 - 0:07.5, 225f)
+ */
+const Scene1Breakout: React.FC = () => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const b1 = spring({ frame, fps, config: { damping: 12, stiffness: 200 } });
+  const b2 = spring({ frame: frame - 52, fps, config: { damping: 12, stiffness: 200 } });
+  const b3 = spring({ frame: frame - 108, fps, config: { damping: 10, stiffness: 170 } });
+
   return (
-    <div
-      style={{
-        position: "absolute",
-        top: 86,
-        left: 64,
-        right: 64,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        fontFamily: FONT_STACK,
-      }}
-    >
-      <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
-        <div
-          style={{
-            width: 14,
-            height: 14,
-            borderRadius: "50%",
-            backgroundColor: YELLOW,
-          }}
-        />
-        <span
-          style={{
-            color: YELLOW,
-            fontSize: 32,
-            fontWeight: 900,
-            letterSpacing: "0.04em",
-          }}
-        >
-          AIueo TV
-        </span>
-      </div>
-      <span
+    <AbsoluteFill style={{ fontFamily: FONT_STACK }}>
+      <FullBleedVisual
+        src="media/overview_v2/s1.jpg"
+        duration={SCENES.s1.duration}
+        zoomFrom={1.02}
+        zoomTo={1.2}
+        panYFrom={10}
+        panYTo={-30}
+        globalStart={SCENES.s1.start}
+        dimTop={0.55}
+        dimBottom={0.78}
+      />
+
+      {/* Giant kinetic smash text */}
+      <div
         style={{
-          color: MUTED,
-          fontSize: 24,
-          fontWeight: 700,
-          letterSpacing: "0.08em",
-          border: "1px solid rgba(255,255,255,0.16)",
-          borderRadius: 999,
-          padding: "8px 20px",
+          position: "absolute",
+          top: 170,
+          left: 60,
+          right: 60,
+          display: "flex",
+          flexDirection: "column",
+          gap: 28,
         }}
       >
-        {stepLabel}
-      </span>
-    </div>
+        <div
+          style={{
+            opacity: b1,
+            transform: `translateX(${(1 - b1) * -60}px)`,
+            fontSize: 64,
+            fontWeight: 900,
+            color: frame >= 108 ? "rgba(255,255,255,0.45)" : "#ffffff",
+            textShadow: TEXT_SHADOW_HEAVY,
+            lineHeight: 1.15,
+          }}
+        >
+          広告スキップ待ち。
+        </div>
+        <div
+          style={{
+            opacity: b2,
+            transform: `translateX(${(1 - b2) * 60}px)`,
+            fontSize: 64,
+            fontWeight: 900,
+            color: frame >= 108 ? "rgba(255,255,255,0.45)" : "#ffffff",
+            textShadow: TEXT_SHADOW_HEAVY,
+            lineHeight: 1.15,
+          }}
+        >
+          バズ狙いばっか。
+        </div>
+      </div>
+
+      {/* Explosive punchline */}
+      <div
+        style={{
+          position: "absolute",
+          top: 520,
+          left: 56,
+          right: 56,
+          textAlign: "center",
+          opacity: b3,
+          transform: `scale(${0.72 + 0.28 * b3})`,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 82,
+            fontWeight: 900,
+            color: "#ffffff",
+            lineHeight: 1.25,
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          観るだけで終わる動画、
+          <br />
+          <span
+            style={{
+              color: YELLOW,
+              fontSize: 108,
+              textShadow:
+                "0 10px 40px rgba(254, 234, 59, 0.55), 0 6px 24px rgba(0,0,0,0.95)",
+            }}
+          >
+            もう飽きた。
+          </span>
+        </div>
+      </div>
+
+      <KineticCaption
+        lines={[
+          { from: 6, to: 52, text: "広告スキップ待ち。" },
+          { from: 52, to: 108, text: "バズ狙いばっか。" },
+          {
+            from: 108,
+            to: 218,
+            text: "観るだけで終わる動画、もう飽きた。",
+            highlight: true,
+          },
+        ]}
+      />
+    </AbsoluteFill>
   );
 };
 
 /**
- * SCENE 1: Hook (0:00 - 0:09, 270f)
+ * SCENE 2: Secret Indie TV Station (0:07.5 - 0:20.0, 375f)
  */
-const Scene1Hook: React.FC = () => {
+const Scene2Studio: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
 
-  const b1Enter = spring({ frame, fps, config: { damping: 14, stiffness: 160 } });
-  const b2Enter = spring({ frame: frame - 82, fps, config: { damping: 14, stiffness: 160 } });
-  const b3Enter = spring({ frame: frame - 165, fps, config: { damping: 13, stiffness: 140 } });
-
-  const b1Strike = interpolate(frame, [40, 62], [0, 100], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-  const b2Strike = interpolate(frame, [120, 145], [0, 100], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-
-  const fadeOut = interpolate(frame, [252, 270], [1, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
+  const titleAnim = spring({ frame, fps, config: { damping: 11, stiffness: 160 } });
+  const logoAnim = spring({ frame: frame - 75, fps, config: { damping: 10, stiffness: 140 } });
+  const tag1 = spring({ frame: frame - 145, fps, config: { damping: 12, stiffness: 180 } });
+  const tag2 = spring({ frame: frame - 210, fps, config: { damping: 12, stiffness: 180 } });
 
   return (
-    <AbsoluteFill style={{ opacity: fadeOut, fontFamily: FONT_STACK }}>
-      <BackgroundLayer accent="neutral" />
+    <AbsoluteFill style={{ fontFamily: FONT_STACK }}>
+      <FullBleedVisual
+        src="media/overview_v2/s2.jpg"
+        duration={SCENES.s2.duration}
+        zoomFrom={1.06}
+        zoomTo={1.2}
+        panYFrom={-15}
+        panYTo={20}
+        globalStart={SCENES.s2.start}
+        dimTop={0.55}
+        dimBottom={0.82}
+      />
+
+      {/* Top Bold Hook */}
+      <div
+        style={{
+          position: "absolute",
+          top: 150,
+          left: 56,
+          right: 56,
+          textAlign: "center",
+          opacity: titleAnim,
+          transform: `scale(${0.85 + 0.15 * titleAnim})`,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 66,
+            fontWeight: 900,
+            color: "#ffffff",
+            lineHeight: 1.25,
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          自分たちの
+          <span style={{ color: YELLOW }}>テレビ局</span>、
+          <br />
+          つくっちゃった！
+        </div>
+      </div>
+
+      {/* Center Glowing Logo */}
+      <div
+        style={{
+          position: "absolute",
+          top: 470,
+          left: 0,
+          right: 0,
+          textAlign: "center",
+          opacity: logoAnim,
+          transform: `scale(${0.7 + 0.3 * logoAnim})`,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 148,
+            fontWeight: 900,
+            color: YELLOW,
+            letterSpacing: "0.02em",
+            lineHeight: 1,
+            textShadow:
+              "0 14px 56px rgba(254, 234, 59, 0.55), 0 8px 26px rgba(0, 0, 0, 0.95)",
+          }}
+        >
+          AIueo TV
+        </div>
+      </div>
+
+      {/* Punchy floating tags (no boxes!) */}
+      <div
+        style={{
+          position: "absolute",
+          top: 720,
+          left: 60,
+          right: 60,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          gap: 24,
+        }}
+      >
+        <div
+          style={{
+            opacity: tag1,
+            transform: `translateY(${(1 - tag1) * 32}px)`,
+            backgroundColor: YELLOW,
+            color: "#000000",
+            fontSize: 52,
+            fontWeight: 900,
+            padding: "14px 44px",
+            borderRadius: 999,
+            boxShadow: "0 12px 36px rgba(0,0,0,0.65)",
+          }}
+        >
+          広告ゼロ。
+        </div>
+
+        <div
+          style={{
+            opacity: tag2,
+            transform: `translateY(${(1 - tag2) * 32}px)`,
+            fontSize: 48,
+            fontWeight: 900,
+            color: "#ffffff",
+            textAlign: "center",
+            lineHeight: 1.35,
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          濃い実践も、仲間の挑戦も、
+          <br />
+          ぜんぶここに集まる。
+        </div>
+      </div>
+
+      <KineticCaption
+        lines={[
+          {
+            from: 6,
+            to: 120,
+            text: "だから、自分たちのテレビ局、つくっちゃった！",
+            highlight: true,
+          },
+          { from: 120, to: 215, text: "広告ゼロ。ここでしか見れない濃い実践も、" },
+          {
+            from: 215,
+            to: 355,
+            text: "仲間のリアルな挑戦も、ぜんぶここに集まる。",
+          },
+        ]}
+      />
+      <EntryFlash color={YELLOW} />
+    </AbsoluteFill>
+  );
+};
+
+/**
+ * SCENE 3: Chorus Drop — 60% / 20% Energy Loop (0:20.0 - 0:36.5, 495f)
+ */
+const Scene3EnergyLoop: React.FC = () => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const introAnim = spring({ frame, fps, config: { damping: 11, stiffness: 180 } });
+  const slam60 = spring({ frame: frame - 85, fps, config: { damping: 10, stiffness: 170 } });
+  const slam20 = spring({ frame: frame - 235, fps, config: { damping: 10, stiffness: 170 } });
+  const slogan = spring({ frame: frame - 355, fps, config: { damping: 12, stiffness: 160 } });
+
+  const show60 = frame >= 85 && frame < 235;
+  const show20 = frame >= 235 && frame < 355;
+  const showBoth = frame >= 355;
+
+  return (
+    <AbsoluteFill style={{ fontFamily: FONT_STACK }}>
+      <FullBleedVisual
+        src="media/overview_v2/s3.jpg"
+        duration={SCENES.s3.duration}
+        zoomFrom={1.05}
+        zoomTo={1.24}
+        panYFrom={16}
+        panYTo={-24}
+        globalStart={SCENES.s3.start}
+        dimTop={0.48}
+        dimBottom={0.8}
+      />
+
+      {/* Top Tagline */}
+      <div
+        style={{
+          position: "absolute",
+          top: 130,
+          left: 56,
+          right: 56,
+          textAlign: "center",
+          opacity: introAnim,
+          transform: `scale(${0.86 + 0.14 * introAnim})`,
+        }}
+      >
+        <div
+          style={{
+            display: "inline-block",
+            backgroundColor: "rgba(0,0,0,0.68)",
+            border: `2px solid ${YELLOW}`,
+            color: YELLOW,
+            fontSize: 34,
+            fontWeight: 900,
+            padding: "10px 30px",
+            borderRadius: 999,
+            marginBottom: 16,
+          }}
+        >
+          ルールがぶっ飛んでる
+        </div>
+        <div
+          style={{
+            fontSize: 52,
+            fontWeight: 900,
+            color: "#ffffff",
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          月額 ¥1,000 の循環
+        </div>
+      </div>
+
+      {/* Phase A: GIANT 60% SLAM */}
+      {show60 && (
+        <div
+          style={{
+            position: "absolute",
+            top: 470,
+            left: 48,
+            right: 48,
+            textAlign: "center",
+            opacity: slam60,
+            transform: `scale(${0.65 + 0.35 * slam60})`,
+          }}
+        >
+          <div
+            style={{
+              fontSize: 240,
+              fontWeight: 900,
+              color: YELLOW,
+              lineHeight: 0.95,
+              textShadow:
+                "0 16px 64px rgba(254, 234, 59, 0.65), 0 10px 30px rgba(0,0,0,0.95)",
+            }}
+          >
+            60%
+          </div>
+          <div
+            style={{
+              marginTop: 24,
+              fontSize: 66,
+              fontWeight: 900,
+              color: "#ffffff",
+              textShadow: TEXT_SHADOW_HEAVY,
+            }}
+          >
+            つくり手へ！
+          </div>
+          <div
+            style={{
+              marginTop: 14,
+              fontSize: 38,
+              fontWeight: 800,
+              color: "#f4f4f5",
+              textShadow: TEXT_SHADOW_HEAVY,
+            }}
+          >
+            観られた時間に応じて分配
+          </div>
+        </div>
+      )}
+
+      {/* Phase B: GIANT 20% SLAM */}
+      {show20 && (
+        <div
+          style={{
+            position: "absolute",
+            top: 470,
+            left: 48,
+            right: 48,
+            textAlign: "center",
+            opacity: slam20,
+            transform: `scale(${0.65 + 0.35 * slam20})`,
+          }}
+        >
+          <div
+            style={{
+              fontSize: 240,
+              fontWeight: 900,
+              color: CYAN,
+              lineHeight: 0.95,
+              textShadow:
+                "0 16px 64px rgba(56, 189, 248, 0.65), 0 10px 30px rgba(0,0,0,0.95)",
+            }}
+          >
+            20%
+          </div>
+          <div
+            style={{
+              marginTop: 24,
+              fontSize: 66,
+              fontWeight: 900,
+              color: "#ffffff",
+              textShadow: TEXT_SHADOW_HEAVY,
+            }}
+          >
+            紹介者へ！
+          </div>
+          <div
+            style={{
+              marginTop: 14,
+              fontSize: 38,
+              fontWeight: 800,
+              color: "#f4f4f5",
+              textShadow: TEXT_SHADOW_HEAVY,
+            }}
+          >
+            広めてくれた仲間にも毎月還元
+          </div>
+        </div>
+      )}
+
+      {/* Phase C: Combined Big Slogan */}
+      {showBoth && (
+        <div
+          style={{
+            position: "absolute",
+            top: 470,
+            left: 48,
+            right: 48,
+            textAlign: "center",
+            opacity: slogan,
+            transform: `scale(${0.8 + 0.2 * slogan})`,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "center",
+              alignItems: "baseline",
+              gap: 36,
+              marginBottom: 42,
+            }}
+          >
+            <div>
+              <div style={{ fontSize: 112, fontWeight: 900, color: YELLOW, lineHeight: 1, textShadow: TEXT_SHADOW_HEAVY }}>
+                60%
+              </div>
+              <div style={{ fontSize: 32, fontWeight: 900, color: "#ffffff", textShadow: TEXT_SHADOW_HEAVY }}>
+                つくり手
+              </div>
+            </div>
+            <div style={{ fontSize: 70, fontWeight: 900, color: "rgba(255,255,255,0.6)" }}>×</div>
+            <div>
+              <div style={{ fontSize: 112, fontWeight: 900, color: CYAN, lineHeight: 1, textShadow: TEXT_SHADOW_HEAVY }}>
+                20%
+              </div>
+              <div style={{ fontSize: 32, fontWeight: 900, color: "#ffffff", textShadow: TEXT_SHADOW_HEAVY }}>
+                紹介者
+              </div>
+            </div>
+          </div>
+
+          <div
+            style={{
+              fontSize: 64,
+              fontWeight: 900,
+              color: "#ffffff",
+              lineHeight: 1.32,
+              textShadow: TEXT_SHADOW_HEAVY,
+            }}
+          >
+            みんなで推して、
+            <br />
+            <span style={{ color: YELLOW }}>みんなでチャンスをつくる</span>
+          </div>
+        </div>
+      )}
+
+      <KineticCaption
+        lines={[
+          { from: 6, to: 85, text: "しかも、ルールがぶっ飛んでる。", highlight: true },
+          {
+            from: 85,
+            to: 235,
+            text: "月額千円の60%は、観られた時間に応じてつくり手へ。",
+          },
+          { from: 235, to: 355, text: "20%は、広めてくれた紹介者へ。" },
+          {
+            from: 355,
+            to: 475,
+            text: "みんなで推して、みんなでチャンスをつくるテレビ局！",
+            highlight: true,
+          },
+        ]}
+      />
+      <EntryFlash color="#ffffff" />
+    </AbsoluteFill>
+  );
+};
+
+/**
+ * SCENE 4: 3 Ways to Jump In (0:36.5 - 0:48.0, 345f)
+ */
+const Scene4Roles: React.FC = () => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const w1 = spring({ frame: frame - 6, fps, config: { damping: 10, stiffness: 200 } });
+  const w2 = spring({ frame: frame - 34, fps, config: { damping: 10, stiffness: 200 } });
+  const w3 = spring({ frame: frame - 62, fps, config: { damping: 10, stiffness: 200 } });
+  const ask = spring({ frame: frame - 190, fps, config: { damping: 11, stiffness: 160 } });
+
+  return (
+    <AbsoluteFill style={{ fontFamily: FONT_STACK }}>
+      <FullBleedVisual
+        src="media/overview_v2/s4.jpg"
+        duration={SCENES.s4.duration}
+        zoomFrom={1.04}
+        zoomTo={1.18}
+        panYFrom={-10}
+        panYTo={20}
+        globalStart={SCENES.s4.start}
+        dimTop={0.58}
+        dimBottom={0.8}
+      />
+
+      {/* Giant 3-word kinetic stack */}
+      <div
+        style={{
+          position: "absolute",
+          top: 150,
+          left: 64,
+          right: 64,
+          display: "flex",
+          flexDirection: "column",
+          gap: 18,
+        }}
+      >
+        <div
+          style={{
+            opacity: w1,
+            transform: `translateX(${(1 - w1) * -70}px)`,
+            fontSize: 108,
+            fontWeight: 900,
+            color: YELLOW,
+            lineHeight: 1.08,
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          観る。
+        </div>
+        <div
+          style={{
+            opacity: w2,
+            transform: `translateX(${(1 - w2) * 70}px)`,
+            fontSize: 108,
+            fontWeight: 900,
+            color: "#ffffff",
+            lineHeight: 1.08,
+            textAlign: "right",
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          つくる。
+        </div>
+        <div
+          style={{
+            opacity: w3,
+            transform: `translateX(${(1 - w3) * -70}px)`,
+            fontSize: 108,
+            fontWeight: 900,
+            color: CYAN,
+            lineHeight: 1.08,
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          広める。
+        </div>
+      </div>
+
+      {/* Bottom Question Punch */}
+      <div
+        style={{
+          position: "absolute",
+          bottom: 390,
+          left: 56,
+          right: 56,
+          textAlign: "center",
+          opacity: ask,
+          transform: `scale(${0.82 + 0.18 * ask})`,
+        }}
+      >
+        <div
+          style={{
+            fontSize: 66,
+            fontWeight: 900,
+            color: "#ffffff",
+            lineHeight: 1.28,
+            textShadow: TEXT_SHADOW_HEAVY,
+          }}
+        >
+          さあ、
+          <span style={{ color: YELLOW }}>どの席</span>に座る？
+        </div>
+      </div>
+
+      <KineticCaption
+        lines={[
+          { from: 6, to: 100, text: "観る。つくる。広める。", highlight: true },
+          {
+            from: 100,
+            to: 205,
+            text: "スマホでもパソコンでも、あなたの関わり方は自由。",
+          },
+          { from: 205, to: 325, text: "さあ、どの席に座る？", highlight: true },
+        ]}
+      />
+      <EntryFlash color={YELLOW} />
+    </AbsoluteFill>
+  );
+};
+
+/**
+ * SCENE 5: Grand Opening Finale (0:48.0 - 1:00.0, 360f)
+ */
+const Scene5Finale: React.FC = () => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const badge = spring({ frame: frame - 8, fps, config: { damping: 10, stiffness: 160 } });
+  const logo = spring({ frame: frame - 125, fps, config: { damping: 9, stiffness: 130 } });
+  const url = spring({ frame: frame - 180, fps, config: { damping: 12, stiffness: 140 } });
+
+  const pulse = 1 + Math.sin(frame / 7) * 0.035;
+
+  return (
+    <AbsoluteFill style={{ fontFamily: FONT_STACK }}>
+      <FullBleedVisual
+        src="media/overview_v2/s5.jpg"
+        duration={SCENES.s5.duration}
+        zoomFrom={1.04}
+        zoomTo={1.22}
+        panYFrom={0}
+        panYTo={-18}
+        globalStart={SCENES.s5.start}
+        dimTop={0.38}
+        dimBottom={0.74}
+      />
 
       <div
         style={{
@@ -211,886 +838,93 @@ const Scene1Hook: React.FC = () => {
           inset: 0,
           display: "flex",
           flexDirection: "column",
+          alignItems: "center",
           justifyContent: "center",
-          padding: "0 76px",
-          gap: 54,
-        }}
-      >
-        {/* Beat 1 */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-start",
-            opacity: b1Enter,
-            transform: `translateY(${(1 - b1Enter) * 40}px)`,
-          }}
-        >
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 12,
-              backgroundColor: "rgba(239, 68, 68, 0.16)",
-              border: "1px solid rgba(239, 68, 68, 0.45)",
-              color: "#f87171",
-              fontSize: 26,
-              fontWeight: 800,
-              padding: "8px 20px",
-              borderRadius: 10,
-              marginBottom: 18,
-            }}
-          >
-            <span>AD 0:15</span>
-            <span style={{ opacity: 0.7 }}>スキップ不可</span>
-          </div>
-          <div style={{ position: "relative", display: "inline-block" }}>
-            <div
-              style={{
-                fontSize: 66,
-                fontWeight: 900,
-                color: frame >= 165 ? "#71717a" : "#ffffff",
-                lineHeight: 1.25,
-                transition: "color 0.2s",
-              }}
-            >
-              広告に邪魔される動画。
-            </div>
-            <div
-              style={{
-                position: "absolute",
-                left: 0,
-                top: "52%",
-                height: 7,
-                width: `${b1Strike}%`,
-                backgroundColor: "#ef4444",
-                borderRadius: 4,
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Beat 2 */}
-        <div
-          style={{
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-start",
-            opacity: b2Enter,
-            transform: `translateY(${(1 - b2Enter) * 40}px)`,
-          }}
-        >
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 12,
-              backgroundColor: "rgba(255, 255, 255, 0.08)",
-              border: "1px solid rgba(255, 255, 255, 0.18)",
-              color: "#d4d4d8",
-              fontSize: 26,
-              fontWeight: 800,
-              padding: "8px 20px",
-              borderRadius: 10,
-              marginBottom: 18,
-            }}
-          >
-            <span>バズ至上主義</span>
-          </div>
-          <div style={{ position: "relative", display: "inline-block" }}>
-            <div
-              style={{
-                fontSize: 66,
-                fontWeight: 900,
-                color: frame >= 165 ? "#71717a" : "#ffffff",
-                lineHeight: 1.25,
-              }}
-            >
-              再生数稼ぎだけの動画。
-            </div>
-            <div
-              style={{
-                position: "absolute",
-                left: 0,
-                top: "52%",
-                height: 7,
-                width: `${b2Strike}%`,
-                backgroundColor: "#ef4444",
-                borderRadius: 4,
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Beat 3 */}
-        <div
-          style={{
-            marginTop: 24,
-            opacity: b3Enter,
-            transform: `scale(${0.92 + 0.08 * b3Enter}) translateY(${(1 - b3Enter) * 32}px)`,
-          }}
-        >
-          <div
-            style={{
-              width: 96,
-              height: 8,
-              backgroundColor: YELLOW,
-              borderRadius: 4,
-              marginBottom: 28,
-            }}
-          />
-          <div
-            style={{
-              fontSize: 72,
-              fontWeight: 900,
-              color: "#ffffff",
-              lineHeight: 1.32,
-            }}
-          >
-            そろそろ、
-            <br />
-            <span style={{ color: YELLOW }}>違う場所</span>があってもいい。
-          </div>
-        </div>
-      </div>
-
-      <SubtitleBar
-        lines={[
-          { from: 4, to: 82, text: "広告に邪魔される動画。" },
-          { from: 82, to: 165, text: "再生数稼ぎだけの動画。" },
-          { from: 165, to: 266, text: "そろそろ、違う場所があってもいい。" },
-        ]}
-      />
-    </AbsoluteFill>
-  );
-};
-
-/**
- * SCENE 2: AIueo TV Reveal (0:09 - 0:18.5, 285f)
- */
-const Scene2Reveal: React.FC = () => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const logoSpring = spring({ frame, fps, config: { damping: 12, stiffness: 120 } });
-  const p1 = spring({ frame: frame - 55, fps, config: { damping: 14, stiffness: 150 } });
-  const p2 = spring({ frame: frame - 105, fps, config: { damping: 14, stiffness: 150 } });
-  const p3 = spring({ frame: frame - 160, fps, config: { damping: 14, stiffness: 150 } });
-
-  const fadeOut = interpolate(frame, [267, 285], [1, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-
-  const features = [
-    {
-      anim: p1,
-      tag: "NO ADS",
-      title: "広告ゼロ",
-      desc: "途中で止まらず、動画そのものに集中できる",
-    },
-    {
-      anim: p2,
-      tag: "ORIGINAL",
-      title: "オリジナル動画 & 限定講座",
-      desc: "ここでしか観られない実践コンテンツが集まる",
-    },
-    {
-      anim: p3,
-      tag: "COMMUNITY",
-      title: "みんなで育てていく場",
-      desc: "観る・つくる・広めるがひとつの輪でつながる",
-    },
-  ];
-
-  return (
-    <AbsoluteFill style={{ opacity: fadeOut, fontFamily: FONT_STACK }}>
-      <BackgroundLayer accent="warm" />
-      <TopBrandBar stepLabel="OVERVIEW" />
-
-      <div
-        style={{
-          position: "absolute",
-          top: 230,
-          left: 64,
-          right: 64,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-        }}
-      >
-        {/* Brand Logo Lockup */}
-        <div
-          style={{
-            transform: `scale(${0.8 + 0.2 * logoSpring})`,
-            opacity: logoSpring,
-            textAlign: "center",
-            marginBottom: 64,
-          }}
-        >
-          <div
-            style={{
-              display: "inline-block",
-              backgroundColor: YELLOW,
-              color: "#000000",
-              fontSize: 28,
-              fontWeight: 900,
-              letterSpacing: "0.14em",
-              padding: "10px 26px",
-              borderRadius: 999,
-              marginBottom: 24,
-            }}
-          >
-            NEW VIDEO PLATFORM
-          </div>
-          <div
-            style={{
-              fontSize: 122,
-              fontWeight: 900,
-              color: YELLOW,
-              letterSpacing: "0.02em",
-              lineHeight: 1.05,
-              textShadow: "0 16px 60px rgba(254, 234, 59, 0.28)",
-            }}
-          >
-            AIueo TV
-          </div>
-          <div
-            style={{
-              marginTop: 18,
-              fontSize: 34,
-              fontWeight: 700,
-              color: "#e4e4e7",
-            }}
-          >
-            アイウエオ ティービー
-          </div>
-        </div>
-
-        {/* 3 Feature Pills */}
-        <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 26 }}>
-          {features.map((item) => (
-            <div
-              key={item.tag}
-              style={{
-                opacity: item.anim,
-                transform: `translateY(${(1 - item.anim) * 36}px)`,
-                backgroundColor: CARD_BG,
-                border: `1px solid ${CARD_BORDER}`,
-                borderLeft: `8px solid ${YELLOW}`,
-                borderRadius: 22,
-                padding: "30px 34px",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 22,
-                  fontWeight: 900,
-                  color: YELLOW,
-                  letterSpacing: "0.12em",
-                  marginBottom: 8,
-                }}
-              >
-                {item.tag}
-              </div>
-              <div
-                style={{
-                  fontSize: 44,
-                  fontWeight: 900,
-                  color: "#ffffff",
-                  marginBottom: 8,
-                }}
-              >
-                {item.title}
-              </div>
-              <div
-                style={{
-                  fontSize: 28,
-                  fontWeight: 600,
-                  color: MUTED,
-                  lineHeight: 1.4,
-                }}
-              >
-                {item.desc}
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <SubtitleBar
-        lines={[
-          {
-            from: 6,
-            to: 145,
-            text: "AIueo TVは、広告ゼロでオリジナル動画や限定講座を楽しめる",
-          },
-          {
-            from: 145,
-            to: 278,
-            text: "みんなで育てていく動画プラットフォームです。",
-          },
-        ]}
-      />
-    </AbsoluteFill>
-  );
-};
-
-/**
- * SCENE 3: Transparent ¥1,000 Revenue Split (0:18.5 - 0:35.2, 500f)
- */
-const Scene3Split: React.FC = () => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const headerAnim = spring({ frame, fps, config: { damping: 14, stiffness: 140 } });
-  const bar1 = spring({ frame: frame - 150, fps, config: { damping: 14, stiffness: 120 } });
-  const bar2 = spring({ frame: frame - 285, fps, config: { damping: 14, stiffness: 120 } });
-  const bar3 = spring({ frame: frame - 375, fps, config: { damping: 14, stiffness: 120 } });
-
-  const ringProgress = interpolate(frame, [110, 410], [0, 1], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-
-  const fadeOut = interpolate(frame, [482, 500], [1, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-
-  const R = 148;
-  const C = 2 * Math.PI * R;
-  const seg60 = C * 0.6 * Math.min(1, ringProgress / 0.6);
-  const seg20a =
-    ringProgress > 0.6 ? C * 0.2 * Math.min(1, (ringProgress - 0.6) / 0.2) : 0;
-  const seg20b =
-    ringProgress > 0.8 ? C * 0.2 * Math.min(1, (ringProgress - 0.8) / 0.2) : 0;
-
-  return (
-    <AbsoluteFill style={{ opacity: fadeOut, fontFamily: FONT_STACK }}>
-      <BackgroundLayer accent="yellow" />
-      <TopBrandBar stepLabel="REVENUE MODEL" />
-
-      <div
-        style={{
-          position: "absolute",
-          top: 190,
-          left: 64,
-          right: 64,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-        }}
-      >
-        {/* Header */}
-        <div
-          style={{
-            opacity: headerAnim,
-            transform: `translateY(${(1 - headerAnim) * 24}px)`,
-            textAlign: "center",
-            marginBottom: 34,
-          }}
-        >
-          <div
-            style={{
-              fontSize: 56,
-              fontWeight: 900,
-              color: "#ffffff",
-              lineHeight: 1.25,
-            }}
-          >
-            会費の行き先が、
-            <span style={{ color: YELLOW }}>すべて透明</span>。
-          </div>
-          <div
-            style={{
-              marginTop: 14,
-              fontSize: 30,
-              fontWeight: 700,
-              color: MUTED,
-            }}
-          >
-            有料プラン（月額 ¥1,000）の分配ルール
-          </div>
-        </div>
-
-        {/* Donut Chart */}
-        <div
-          style={{
-            position: "relative",
-            width: 360,
-            height: 360,
-            marginBottom: 36,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          <svg width={360} height={360} viewBox="0 0 360 360">
-            <circle
-              cx={180}
-              cy={180}
-              r={R}
-              fill="none"
-              stroke="rgba(255,255,255,0.08)"
-              strokeWidth={38}
-            />
-            {/* 60% Player */}
-            <circle
-              cx={180}
-              cy={180}
-              r={R}
-              fill="none"
-              stroke={YELLOW}
-              strokeWidth={38}
-              strokeDasharray={`${seg60} ${C}`}
-              transform="rotate(-90 180 180)"
-            />
-            {/* 20% Referrer */}
-            <circle
-              cx={180}
-              cy={180}
-              r={R}
-              fill="none"
-              stroke="#38bdf8"
-              strokeWidth={38}
-              strokeDasharray={`${seg20a} ${C}`}
-              strokeDashoffset={-C * 0.6}
-              transform="rotate(-90 180 180)"
-            />
-            {/* 20% Platform */}
-            <circle
-              cx={180}
-              cy={180}
-              r={R}
-              fill="none"
-              stroke="#71717a"
-              strokeWidth={38}
-              strokeDasharray={`${seg20b} ${C}`}
-              strokeDashoffset={-C * 0.8}
-              transform="rotate(-90 180 180)"
-            />
-          </svg>
-          <div
-            style={{
-              position: "absolute",
-              textAlign: "center",
-            }}
-          >
-            <div style={{ fontSize: 24, fontWeight: 700, color: MUTED }}>月額プラン</div>
-            <div style={{ fontSize: 56, fontWeight: 900, color: "#ffffff" }}>¥1,000</div>
-          </div>
-        </div>
-
-        {/* 3 Breakdown Cards */}
-        <div style={{ width: "100%", display: "flex", flexDirection: "column", gap: 20 }}>
-          {/* 60% */}
-          <div
-            style={{
-              opacity: bar1,
-              transform: `translateX(${(1 - bar1) * -40}px)`,
-              backgroundColor: CARD_BG,
-              border: "2px solid rgba(254, 234, 59, 0.55)",
-              borderRadius: 20,
-              padding: "24px 30px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 20,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 38, fontWeight: 900, color: YELLOW }}>
-                60%　つくり手へ
-              </div>
-              <div style={{ fontSize: 25, fontWeight: 600, color: "#e4e4e7", marginTop: 6 }}>
-                有料会員の有効視聴時間シェアに応じて分配
-              </div>
-            </div>
-            <div style={{ fontSize: 42, fontWeight: 900, color: "#ffffff", whiteSpace: "nowrap" }}>
-              ¥600
-            </div>
-          </div>
-
-          {/* 20% Referrer */}
-          <div
-            style={{
-              opacity: bar2,
-              transform: `translateX(${(1 - bar2) * -40}px)`,
-              backgroundColor: CARD_BG,
-              border: "2px solid rgba(56, 189, 248, 0.45)",
-              borderRadius: 20,
-              padding: "24px 30px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 20,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 38, fontWeight: 900, color: "#38bdf8" }}>
-                20%　紹介者へ
-              </div>
-              <div style={{ fontSize: 25, fontWeight: 600, color: "#e4e4e7", marginTop: 6 }}>
-                紹介した有料会員が継続する間、毎月還元
-              </div>
-            </div>
-            <div style={{ fontSize: 42, fontWeight: 900, color: "#ffffff", whiteSpace: "nowrap" }}>
-              ¥200
-            </div>
-          </div>
-
-          {/* 20% Operator */}
-          <div
-            style={{
-              opacity: bar3,
-              transform: `translateX(${(1 - bar3) * -40}px)`,
-              backgroundColor: CARD_BG,
-              border: `1px solid ${CARD_BORDER}`,
-              borderRadius: 20,
-              padding: "22px 30px",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 20,
-            }}
-          >
-            <div>
-              <div style={{ fontSize: 34, fontWeight: 900, color: "#d4d4d8" }}>
-                20%　プラットフォーム運営
-              </div>
-              <div style={{ fontSize: 23, fontWeight: 600, color: MUTED, marginTop: 4 }}>
-                ※直接入会（紹介者なし）の場合は運営40%
-              </div>
-            </div>
-            <div style={{ fontSize: 38, fontWeight: 900, color: "#d4d4d8", whiteSpace: "nowrap" }}>
-              ¥200
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <SubtitleBar
-        lines={[
-          { from: 6, to: 118, text: "特徴は、会費の行き先がすべて透明なこと。" },
-          {
-            from: 118,
-            to: 278,
-            text: "月額千円の有料プランでは、60%を視聴時間に応じてつくり手へ、",
-          },
-          {
-            from: 278,
-            to: 492,
-            text: "20%を継続中の紹介者へ、残りを運営へ分配します。",
-          },
-        ]}
-      />
-    </AbsoluteFill>
-  );
-};
-
-/**
- * SCENE 4: 3 Ways to Participate (0:35.2 - 0:45.0, 295f)
- */
-const Scene4Roles: React.FC = () => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const headerAnim = spring({ frame, fps, config: { damping: 14, stiffness: 140 } });
-  const c1 = spring({ frame: frame - 35, fps, config: { damping: 14, stiffness: 145 } });
-  const c2 = spring({ frame: frame - 75, fps, config: { damping: 14, stiffness: 145 } });
-  const c3 = spring({ frame: frame - 115, fps, config: { damping: 14, stiffness: 145 } });
-  const deviceAnim = spring({ frame: frame - 175, fps, config: { damping: 14, stiffness: 140 } });
-
-  const fadeOut = interpolate(frame, [277, 295], [1, 0], {
-    extrapolateLeft: "clamp",
-    extrapolateRight: "clamp",
-  });
-
-  const roles = [
-    {
-      anim: c1,
-      badge: "01  観る",
-      color: YELLOW,
-      title: "広告ゼロで集中して視聴",
-      note: "有料プランで見放題 ／ 無料枠は月10時間まで",
-    },
-    {
-      anim: c2,
-      badge: "02  つくる",
-      color: "#34d399",
-      title: "観られた時間で正当に報われる",
-      note: "登録者数に頼らない仕組み（※運営承認制）",
-    },
-    {
-      anim: c3,
-      badge: "03  広める",
-      color: "#38bdf8",
-      title: "応援したい場を広げて継続関与",
-      note: "紹介QR・リンクで応援の輪を広げる（※運営承認制）",
-    },
-  ];
-
-  return (
-    <AbsoluteFill style={{ opacity: fadeOut, fontFamily: FONT_STACK }}>
-      <BackgroundLayer accent="neutral" />
-      <TopBrandBar stepLabel="3 ROLES" />
-
-      <div
-        style={{
-          position: "absolute",
-          top: 205,
-          left: 64,
-          right: 64,
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        <div
-          style={{
-            opacity: headerAnim,
-            transform: `translateY(${(1 - headerAnim) * 24}px)`,
-            marginBottom: 42,
-          }}
-        >
-          <div style={{ fontSize: 54, fontWeight: 900, color: "#ffffff", lineHeight: 1.3 }}>
-            1つのアカウントで、
-            <br />
-            <span style={{ color: YELLOW }}>観る・つくる・広める</span>。
-          </div>
-        </div>
-
-        <div style={{ display: "flex", flexDirection: "column", gap: 26 }}>
-          {roles.map((r) => (
-            <div
-              key={r.badge}
-              style={{
-                opacity: r.anim,
-                transform: `translateY(${(1 - r.anim) * 34}px)`,
-                backgroundColor: CARD_BG,
-                border: `1px solid ${CARD_BORDER}`,
-                borderRadius: 24,
-                padding: "30px 34px",
-              }}
-            >
-              <div
-                style={{
-                  display: "inline-block",
-                  backgroundColor: "rgba(255,255,255,0.06)",
-                  border: `1px solid ${r.color}`,
-                  color: r.color,
-                  fontSize: 26,
-                  fontWeight: 900,
-                  padding: "6px 20px",
-                  borderRadius: 999,
-                  marginBottom: 14,
-                }}
-              >
-                {r.badge}
-              </div>
-              <div style={{ fontSize: 40, fontWeight: 900, color: "#ffffff", marginBottom: 8 }}>
-                {r.title}
-              </div>
-              <div style={{ fontSize: 26, fontWeight: 600, color: MUTED }}>{r.note}</div>
-            </div>
-          ))}
-        </div>
-
-        {/* Multi-device pill */}
-        <div
-          style={{
-            marginTop: 34,
-            opacity: deviceAnim,
-            transform: `translateY(${(1 - deviceAnim) * 20}px)`,
-            backgroundColor: "rgba(254, 234, 59, 0.1)",
-            border: "1px solid rgba(254, 234, 59, 0.35)",
-            borderRadius: 18,
-            padding: "22px 28px",
-            textAlign: "center",
-            color: "#ffffff",
-            fontSize: 30,
-            fontWeight: 800,
-          }}
-        >
-          スマホでも PC でも視聴 OK
-          <span style={{ color: MUTED, fontSize: 24, fontWeight: 600, marginLeft: 12 }}>
-            （同時視聴1台まで）
-          </span>
-        </div>
-      </div>
-
-      <SubtitleBar
-        lines={[
-          {
-            from: 6,
-            to: 155,
-            text: "1つのアカウントで、観る・つくる・広めるを広げられる。",
-          },
-          {
-            from: 155,
-            to: 288,
-            text: "スマホでもパソコンでも、好きな場所で楽しめます。",
-          },
-        ]}
-      />
-    </AbsoluteFill>
-  );
-};
-
-/**
- * SCENE 5: Free Test Phase CTA & Closing (0:45.0 - 1:00.0, 450f)
- */
-const Scene5CTA: React.FC = () => {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-
-  const badgeSpring = spring({ frame, fps, config: { damping: 12, stiffness: 140 } });
-  const cardSpring = spring({ frame: frame - 45, fps, config: { damping: 14, stiffness: 130 } });
-  const brandSpring = spring({ frame: frame - 195, fps, config: { damping: 12, stiffness: 120 } });
-
-  const pulse = 1 + Math.sin(frame / 10) * 0.025;
-
-  return (
-    <AbsoluteFill style={{ fontFamily: FONT_STACK }}>
-      <BackgroundLayer accent="warm" />
-
-      <div
-        style={{
-          position: "absolute",
-          top: 190,
-          left: 64,
-          right: 64,
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
+          padding: "0 56px 140px",
           textAlign: "center",
         }}
       >
-        {/* Test Phase Badge */}
+        {/* Free Test Now Open Badge */}
         <div
           style={{
-            opacity: badgeSpring,
-            transform: `scale(${(0.85 + 0.15 * badgeSpring) * pulse})`,
+            opacity: badge,
+            transform: `scale(${(0.75 + 0.25 * badge) * pulse})`,
             backgroundColor: YELLOW,
             color: "#000000",
-            fontSize: 36,
+            fontSize: 44,
             fontWeight: 900,
-            padding: "16px 42px",
+            padding: "18px 50px",
             borderRadius: 999,
-            marginBottom: 42,
-            boxShadow: "0 12px 44px rgba(254, 234, 59, 0.35)",
+            boxShadow: "0 14px 50px rgba(254, 234, 59, 0.5)",
+            marginBottom: 52,
           }}
         >
-          現在 無料テスト運用中
+          無料テスト解禁中！
         </div>
 
-        {/* Two-tier transparent card */}
+        {/* Grand Brand Logo */}
         <div
           style={{
-            width: "100%",
-            opacity: cardSpring,
-            transform: `translateY(${(1 - cardSpring) * 34}px)`,
-            display: "flex",
-            flexDirection: "column",
-            gap: 24,
-            marginBottom: 70,
+            opacity: logo,
+            transform: `scale(${0.7 + 0.3 * logo})`,
           }}
         >
           <div
             style={{
-              backgroundColor: CARD_BG,
-              border: "2px solid rgba(254, 234, 59, 0.65)",
-              borderRadius: 26,
-              padding: "36px 34px",
-              textAlign: "left",
+              fontSize: 40,
+              fontWeight: 800,
+              color: "#ffffff",
+              letterSpacing: "0.08em",
+              marginBottom: 14,
+              textShadow: TEXT_SHADOW_HEAVY,
             }}
           >
-            <div style={{ fontSize: 26, fontWeight: 800, color: YELLOW, marginBottom: 10 }}>
-              いま試せる無料枠
-            </div>
-            <div style={{ fontSize: 52, fontWeight: 900, color: "#ffffff", lineHeight: 1.2 }}>
-              月10時間まで無料視聴
-            </div>
-            <div style={{ fontSize: 28, fontWeight: 600, color: "#d4d4d8", marginTop: 10 }}>
-              クレジットカード不要・翌月1日に自動リセット
-            </div>
-          </div>
-
-          <div
-            style={{
-              backgroundColor: CARD_BG,
-              border: `1px solid ${CARD_BORDER}`,
-              borderRadius: 26,
-              padding: "30px 34px",
-              textAlign: "left",
-            }}
-          >
-            <div style={{ fontSize: 24, fontWeight: 800, color: MUTED, marginBottom: 8 }}>
-              順次スタート予定
-            </div>
-            <div style={{ fontSize: 42, fontWeight: 900, color: "#ffffff" }}>
-              有料プラン　月額 ¥1,000（見放題）
-            </div>
-          </div>
-        </div>
-
-        {/* Final Brand Lockup */}
-        <div
-          style={{
-            opacity: brandSpring,
-            transform: `scale(${0.86 + 0.14 * brandSpring})`,
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-          }}
-        >
-          <div
-            style={{
-              fontSize: 34,
-              fontWeight: 700,
-              color: "#e4e4e7",
-              marginBottom: 18,
-            }}
-          >
-            まずは覗いてみてください
+            新しいテレビ局
           </div>
           <div
             style={{
-              fontSize: 118,
+              fontSize: 156,
               fontWeight: 900,
               color: YELLOW,
               letterSpacing: "0.02em",
-              lineHeight: 1.05,
-              textShadow: "0 16px 60px rgba(254, 234, 59, 0.3)",
+              lineHeight: 1,
+              textShadow:
+                "0 18px 70px rgba(254, 234, 59, 0.6), 0 8px 28px rgba(0, 0, 0, 0.95)",
             }}
           >
             AIueo TV
           </div>
-          <div
-            style={{
-              marginTop: 26,
-              backgroundColor: "rgba(255, 255, 255, 0.08)",
-              border: "1px solid rgba(255, 255, 255, 0.22)",
-              borderRadius: 999,
-              padding: "16px 40px",
-              fontSize: 34,
-              fontWeight: 800,
-              color: "#ffffff",
-              letterSpacing: "0.03em",
-            }}
-          >
-            aiueotv.vercel.app
-          </div>
+        </div>
+
+        {/* URL Pill */}
+        <div
+          style={{
+            marginTop: 54,
+            opacity: url,
+            transform: `translateY(${(1 - url) * 30}px)`,
+            backgroundColor: "rgba(0, 0, 0, 0.78)",
+            border: `2px solid ${YELLOW}`,
+            borderRadius: 999,
+            padding: "20px 52px",
+            fontSize: 40,
+            fontWeight: 900,
+            color: "#ffffff",
+            letterSpacing: "0.04em",
+            boxShadow: "0 14px 40px rgba(0, 0, 0, 0.7)",
+          }}
+        >
+          aiueotv.vercel.app
         </div>
       </div>
 
-      <SubtitleBar
+      <KineticCaption
         lines={[
-          { from: 6, to: 145, text: "現在、月10時間まで観られる無料テスト運用中。" },
-          { from: 145, to: 285, text: "月額千円の有料プランも順次スタート予定です。" },
-          { from: 285, to: 432, text: "まずは覗いてみてください。AIueo TV。" },
+          { from: 6, to: 100, text: "いま、無料テスト解禁中。", highlight: true },
+          { from: 100, to: 195, text: "まずは飛び込んで、体感してみて。" },
+          { from: 195, to: 280, text: "新しいテレビ局、AIueo TV！", highlight: true },
         ]}
       />
+      <EntryFlash color="#ffffff" />
     </AbsoluteFill>
   );
 };
@@ -1099,79 +933,81 @@ export const AiueoOverview60s: React.FC = () => {
   const frame = useCurrentFrame();
   const progressPct = (frame / OVERVIEW_TOTAL_FRAMES) * 100;
 
-  // Ducked BGM under narration, gentle fade-in & clean fade-out
+  // BGM synced so its 34.07s chorus hits EXACTLY at Scene 3 (frame 600 = 20.00s)
   const bgmVolume = (f: number) => {
-    const fadeIn = interpolate(f, [0, 25], [0, 1], {
+    const fadeIn = interpolate(f, [0, 18], [0, 1], {
       extrapolateLeft: "clamp",
       extrapolateRight: "clamp",
     });
-    const fadeOut = interpolate(f, [OVERVIEW_TOTAL_FRAMES - 45, OVERVIEW_TOTAL_FRAMES], [1, 0], {
-      extrapolateLeft: "clamp",
-      extrapolateRight: "clamp",
-    });
-    const base = f >= OVERVIEW_TOTAL_FRAMES - 75 ? 0.2 : 0.13;
+    const fadeOut = interpolate(
+      f,
+      [OVERVIEW_TOTAL_FRAMES - 45, OVERVIEW_TOTAL_FRAMES],
+      [1, 0],
+      { extrapolateLeft: "clamp", extrapolateRight: "clamp" }
+    );
+    // Swell on chorus & outro hold
+    const base =
+      f >= OVERVIEW_TOTAL_FRAMES - 95
+        ? 0.34
+        : f >= SCENES.s3.start
+          ? 0.2
+          : 0.16;
     return base * fadeIn * fadeOut;
   };
 
   return (
-    <AbsoluteFill style={{ backgroundColor: BG_BLACK }}>
-      {/* Background Music (looped cleanly at ducked level) */}
+    <AbsoluteFill style={{ backgroundColor: "#050507" }}>
       <Audio
         src={staticFile("media/bgm_source.m4a")}
-        startFrom={0}
+        startFrom={422}
         loop
         volume={bgmVolume}
       />
 
-      {/* Scene 1 */}
       <Sequence from={SCENES.s1.start} durationInFrames={SCENES.s1.duration}>
-        <Scene1Hook />
-        <Sequence from={4}>
-          <Audio src={staticFile("media/overview/scene1.mp3")} volume={1} />
+        <Scene1Breakout />
+        <Sequence from={6}>
+          <Audio src={staticFile("media/overview_v2/scene1.mp3")} volume={1} />
         </Sequence>
       </Sequence>
 
-      {/* Scene 2 */}
       <Sequence from={SCENES.s2.start} durationInFrames={SCENES.s2.duration}>
-        <Scene2Reveal />
+        <Scene2Studio />
         <Sequence from={6}>
-          <Audio src={staticFile("media/overview/scene2.mp3")} volume={1} />
+          <Audio src={staticFile("media/overview_v2/scene2.mp3")} volume={1} />
         </Sequence>
       </Sequence>
 
-      {/* Scene 3 */}
       <Sequence from={SCENES.s3.start} durationInFrames={SCENES.s3.duration}>
-        <Scene3Split />
+        <Scene3EnergyLoop />
         <Sequence from={6}>
-          <Audio src={staticFile("media/overview/scene3.mp3")} volume={1} />
+          <Audio src={staticFile("media/overview_v2/scene3.mp3")} volume={1} />
         </Sequence>
       </Sequence>
 
-      {/* Scene 4 */}
       <Sequence from={SCENES.s4.start} durationInFrames={SCENES.s4.duration}>
         <Scene4Roles />
         <Sequence from={6}>
-          <Audio src={staticFile("media/overview/scene4.mp3")} volume={1} />
+          <Audio src={staticFile("media/overview_v2/scene4.mp3")} volume={1} />
         </Sequence>
       </Sequence>
 
-      {/* Scene 5 */}
       <Sequence from={SCENES.s5.start} durationInFrames={SCENES.s5.duration}>
-        <Scene5CTA />
+        <Scene5Finale />
         <Sequence from={6}>
-          <Audio src={staticFile("media/overview/scene5.mp3")} volume={1} />
+          <Audio src={staticFile("media/overview_v2/scene5.mp3")} volume={1} />
         </Sequence>
       </Sequence>
 
-      {/* Persistent Top Progress Bar */}
+      {/* Top thin yellow progress line */}
       <div
         style={{
           position: "absolute",
           top: 0,
           left: 0,
           right: 0,
-          height: 10,
-          backgroundColor: "rgba(255,255,255,0.1)",
+          height: 8,
+          backgroundColor: "rgba(255,255,255,0.12)",
         }}
       >
         <div
