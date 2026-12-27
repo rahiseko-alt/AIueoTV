@@ -4,6 +4,25 @@ handover.md の保存上限（3 件）を超えて押し出された古いメモ
 会話開始時には読み込まれない。過去の経緯を掘り返すときだけ開く。新しいものを一番上に来るよう足す。
 
 ---
+## 2026-12-26 PR #35（端末2台登録ロック撤廃・同時接続1台制限のみへ変更）本番マージ完了
+
+### 決めたこと
+- iPhone Safari の ITP（7日間未訪問による `localStorage` 自動消去）や別ブラウザ利用で同一利用者が「3台目」と誤判定されてログイン不能になる問題を解消するため、**2台登録上限ロックを撤廃し、同時接続1台制限（先接続端末の自動停止＋異常切替検知）のみ**で運用する方針へ変更し、**PR #35**（`81f653a`）を `master` へマージ完了（GitHub Actions `security-check`・実 PostgreSQL 16・Live API 監査 25 シナリオ・Vercel ビルド全通過）。
+  - [`session/route.ts`](../../src/app/api/session/route.ts): 既存の本番 DB 関数 `claim_or_heartbeat_session` の `p_max_devices` に `UNLIMITED_DEVICE_CAP`（`1_000_000`）を渡すことで、本番 Supabase への追加 SQL 実行なしで即時反映。開発フォールバック側の 2 台ブロックも撤廃。
+  - [`account/page.tsx`](../../src/app/account/page.tsx)・[`admin/page.tsx`](../../src/app/admin/page.tsx)・[`AdminUserDetailView.tsx`](../../src/components/AdminUserDetailView.tsx): 「最大2台」「/2台」表記を「ログイン端末履歴」「接続端末履歴」「〇台」へ更新。
+  - [`live-api-audit.mjs`](../../scripts/live-api-audit.mjs): 複数端末での切替成功（200）と先接続端末 heartbeat の `kicked`（同時接続1台制限）を検証するよう更新。
+- **判断理由（Why）**: 1人が PC・スマホ・タブレット間でストレスなく続きを視聴できるようにしつつ、同時共有の抑止は同時接続1台制限と切替監視で担保するため。
+
+### 次にやること
+1. iPhone から本番サイト（https://aiueotv.vercel.app ）へログインし、端末上限エラーが出ずにそのまま入れることを確認する。
+2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
+- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-13 PR #34（第7回レビュー指摘 3-1〜3-5 修正＆テスト強化）本番マージ＆本番 DB・MFA 強制設定完了
 
 ### 決めたこと

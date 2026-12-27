@@ -8,6 +8,23 @@
 
 ---
 
+## 2026-12-27 PR #38（管理画面ロール切替のDB未保存バグ修正）本番マージ完了
+
+### 決めたこと
+- 管理画面（`/admin`）で「紹介者・プレイヤー・運営」権限を ON/OFF しても見た目だけ切り替わりサーバー（DB）へ保存されないバグを修正する **PR #38**（`97fb2f9`）を `master` へマージ完了（GitHub Actions `security-check`・Vercel ビルド全通過）。
+  - [`PlatformContext.tsx`](../../src/context/PlatformContext.tsx): `toggleUserRole` が `setAccounts` の updater コールバック内でローカル変数 `nextRoleVal` を書き換えていたため、React 18/19 の非同期バッチ更新により直後の `if (nextRoleVal !== null)` が常に `false` となり `PATCH /api/crm/accounts` が一度も送信されていなかった。`prevSnapshot` から同期的に `nextRoleVal` を算出して確実に `patchCrmAccount` を呼ぶよう修正。
+- **判断理由（Why）**: 無料招待したユーザーへ管理画面から紹介者権限を付与した際に、相手側でも確実に「招待QR」が表示されるようにするため。
+
+### 次にやること
+1. 管理画面（https://aiueotv.vercel.app/admin ）を再読み込みし、対象ユーザーの「紹介者」を ON にしたあと、相手側で再読み込みして「招待QR」が表示されることを確認する。
+2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
+- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-27 PR #37（番組表示の投稿者名を「投稿者：〇〇」表記へ変更）本番マージ完了
 
 ### 決めたこと
@@ -42,25 +59,6 @@
 
 ### 未解決の問題
 - **作業待ち**: Bunny.net のチャージ有効化（12/30 ごろのトライアルデータ削除期限前に実施）と動画アップロード。
-- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
-- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
-- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
-
-## 2026-12-26 PR #35（端末2台登録ロック撤廃・同時接続1台制限のみへ変更）本番マージ完了
-
-### 決めたこと
-- iPhone Safari の ITP（7日間未訪問による `localStorage` 自動消去）や別ブラウザ利用で同一利用者が「3台目」と誤判定されてログイン不能になる問題を解消するため、**2台登録上限ロックを撤廃し、同時接続1台制限（先接続端末の自動停止＋異常切替検知）のみ**で運用する方針へ変更し、**PR #35**（`81f653a`）を `master` へマージ完了（GitHub Actions `security-check`・実 PostgreSQL 16・Live API 監査 25 シナリオ・Vercel ビルド全通過）。
-  - [`session/route.ts`](../../src/app/api/session/route.ts): 既存の本番 DB 関数 `claim_or_heartbeat_session` の `p_max_devices` に `UNLIMITED_DEVICE_CAP`（`1_000_000`）を渡すことで、本番 Supabase への追加 SQL 実行なしで即時反映。開発フォールバック側の 2 台ブロックも撤廃。
-  - [`account/page.tsx`](../../src/app/account/page.tsx)・[`admin/page.tsx`](../../src/app/admin/page.tsx)・[`AdminUserDetailView.tsx`](../../src/components/AdminUserDetailView.tsx): 「最大2台」「/2台」表記を「ログイン端末履歴」「接続端末履歴」「〇台」へ更新。
-  - [`live-api-audit.mjs`](../../scripts/live-api-audit.mjs): 複数端末での切替成功（200）と先接続端末 heartbeat の `kicked`（同時接続1台制限）を検証するよう更新。
-- **判断理由（Why）**: 1人が PC・スマホ・タブレット間でストレスなく続きを視聴できるようにしつつ、同時共有の抑止は同時接続1台制限と切替監視で担保するため。
-
-### 次にやること
-1. iPhone から本番サイト（https://aiueotv.vercel.app ）へログインし、端末上限エラーが出ずにそのまま入れることを確認する。
-2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
 - **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
 - **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
 - **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
