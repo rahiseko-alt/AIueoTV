@@ -12,11 +12,13 @@ interface PartnerInvitee {
   id: string;
   name: string;
   joinedDate: string;
+  status?: "paid" | "trial" | "inactive";
 }
 
 interface PartnerSummary {
   referralCode: string | null;
   activeCount: number;
+  totalCount?: number;
   monthlyScheduledRevenue: number;
   invitees: PartnerInvitee[];
 }
@@ -667,13 +669,13 @@ function PartnerPortalContent() {
                   ¥{monthlyScheduledRevenue.toLocaleString()}
                 </span>
                 <span style={{ fontSize: "12px", color: "#6b7280", marginLeft: "6px", fontWeight: 600 }}>
-                  （継続中 {activeCount}名 × ¥200）
+                  （有料継続中 {activeCount}名 × ¥200）
                 </span>
               </div>
             )}
           </div>
 
-          {/* 招待者一覧（生きてる人のみ） */}
+          {/* 招待者一覧 */}
           <div
             style={{
               fontSize: "13px",
@@ -684,8 +686,8 @@ function PartnerPortalContent() {
               justifyContent: "space-between",
             }}
           >
-            <span>招待者一覧（継続中のみ）</span>
-            <span>{isLoadingSummary ? "..." : `${activeCount}名`}</span>
+            <span>招待者一覧</span>
+            <span>{isLoadingSummary ? "..." : `${activeInvitees.length}名`}</span>
           </div>
 
           {isLoadingSummary ? (
@@ -725,7 +727,7 @@ function PartnerPortalContent() {
                 borderRadius: "8px",
               }}
             >
-              現在継続中の招待者はいません
+              まだ招待したメンバーはいません
             </div>
           ) : (
             <div
@@ -735,31 +737,71 @@ function PartnerPortalContent() {
                 overflow: "hidden",
               }}
             >
-              {activeInvitees.map((rec, idx) => (
-                <div
-                  key={rec.id}
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    padding: "13px 16px",
-                    borderTop: idx === 0 ? "none" : "1px solid #f3f4f6",
-                    backgroundColor: "#ffffff",
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: "14px", fontWeight: 700, color: "#111827" }}>
-                      {rec.name}
+              {activeInvitees.map((rec, idx) => {
+                const status = rec.status ?? "paid";
+                const badge =
+                  status === "paid"
+                    ? { label: "有料継続中", bg: "#ecfdf5", color: "#047857", border: "#a7f3d0" }
+                    : status === "trial"
+                      ? { label: "無料お試し中", bg: "#fffbeb", color: "#b45309", border: "#fde68a" }
+                      : { label: "未契約", bg: "#f3f4f6", color: "#6b7280", border: "#e5e7eb" };
+                return (
+                  <div
+                    key={rec.id}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                      padding: "13px 16px",
+                      borderTop: idx === 0 ? "none" : "1px solid #f3f4f6",
+                      backgroundColor: "#ffffff",
+                    }}
+                  >
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "8px",
+                          flexWrap: "wrap",
+                        }}
+                      >
+                        <span style={{ fontSize: "14px", fontWeight: 700, color: "#111827" }}>
+                          {rec.name}
+                        </span>
+                        <span
+                          style={{
+                            fontSize: "11px",
+                            fontWeight: 700,
+                            padding: "2px 8px",
+                            borderRadius: "999px",
+                            backgroundColor: badge.bg,
+                            color: badge.color,
+                            border: `1px solid ${badge.border}`,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {badge.label}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: "12px", color: "#6b7280", marginTop: "2px" }}>
+                        入会日: {rec.joinedDate}
+                      </div>
                     </div>
-                    <div style={{ fontSize: "12px", color: "#6b7280", marginTop: "2px" }}>
-                      入会日: {rec.joinedDate}
+                    <div
+                      style={{
+                        fontSize: "13px",
+                        fontWeight: 700,
+                        color: status === "paid" ? "#111827" : "#9ca3af",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {status === "paid" ? "¥200 / 月" : "¥0"}
                     </div>
                   </div>
-                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#111827" }}>
-                    ¥200 / 月
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>
