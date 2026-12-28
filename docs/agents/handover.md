@@ -8,6 +8,27 @@
 
 ---
 
+## 2026-12-28 PR #40（紹介者ポータル一覧に無料お試し中の招待者もステータス付き表示）本番マージ完了
+
+### 決めたこと
+- 紹介者ポータル（`/partner`）で無料テスト運用中に紹介したメンバーが「0名」と表示される問題を解消するため、**収益予定（`有料継続中 × ¥200`）は Stripe 有料継続中のみ厳密維持しつつ、招待者一覧には「無料お試し中」「未契約」のメンバーもステータスバッジ付きで表示**する **PR #40**（`f1e2f01`）を `master` へマージ完了（GitHub Actions `security-check`・単体29/29・Live API 26/26・Vercel ビルド全通過）。
+  - [`partner/summary/route.ts`](../../src/app/api/partner/summary/route.ts): `referred_by_user_id` が一致する全紹介者を `paid` / `trial` / `inactive` に分類して返却（メールアドレス等の PII は引き続き非返却、`activeCount` と `monthlyScheduledRevenue` は `paid` のみ集計）。
+  - [`partner/page.tsx`](../../src/app/partner/page.tsx): 招待者一覧にステータスバッジ（`有料継続中` / `無料お試し中` / `未契約`）を表示。
+- なお、紹介動画「概要編」（60秒・縦長 9:16・v2 シネマティック版）は **PR #39**（`feat/overview-video-60s`）にオープン状態（独自ドメイン `aiueo.tv` 取得後に URL 差し替えや Google Drive 共有など最終調整予定）。
+- **判断理由（Why）**: 無料テスト期間中でも紹介者が「ちゃんと招待が紐づいた」と即座に確認できるようにするため。
+
+### 次にやること
+1. 紹介者のスマホで [紹介者ポータル（https://aiueotv.vercel.app/partner ）](https://aiueotv.vercel.app/partner) を再読み込みし、紹介した1名が「無料お試し中」バッジ付きで表示されることを確認する。
+2. 独自ドメイン `aiueo.tv` を取得する場合は Cloudflare Registrar で購入後、Vercel・Supabase・アプリ内招待URL・紹介動画 v2（PR #39）の URL をまとめて切り替える。
+3. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook）と Vercel 本番環境変数（Stripe 3種）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
+- 次回使うスキル: `dev-flow`
+
+### 未解決の問題
+- **オープン中 PR**: PR #39（`feat/overview-video-60s` 紹介動画「概要編」v2 ソース＆アセット）。
+- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
+- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
+- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
+
 ## 2026-12-27 PR #38（管理画面ロール切替のDB未保存バグ修正）本番マージ完了
 
 ### 決めたこと
@@ -39,26 +60,6 @@
 - 次回使うスキル: `dev-flow`
 
 ### 未解決の問題
-- **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
-- **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
-- **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
-
-## 2026-12-26 PR #36（無料会員の月間視聴上限：月10時間・600分）本番マージ完了
-
-### 決めたこと
-- Bunny Stream へチャージして無料テスト運用を行う方針に合わせ、**無料会員（2週間無料・無料招待・手動 comp 等）に対して月間 10 時間（600分 / 36,000秒）の視聴上限**を導入する **PR #36**（`5ff2116`）を `master` へマージ完了（GitHub Actions `security-check`・単体テスト 29/29・Live API 監査 26/26・実 PostgreSQL 16・Vercel ビルド全通過）。Stripe 有料会員と運営管理者は対象外。
-  - [`watchAccess.ts`](../../src/lib/auth/watchAccess.ts)・[`guard.ts`](../../src/lib/auth/guard.ts): `isSubjectToFreeMonthlyWatchLimit`・`checkFreeMemberMonthlyWatchQuota`（`watch_logs` 当月 JST 合計をページネーション集計・DB 障害時 fail-closed 503・環境変数 `FREE_MEMBER_MONTHLY_WATCH_LIMIT_MINUTES` で後日変更可）を実装。本番 DB への追加 SQL マイグレーション不要。
-  - [`playback/route.ts`](../../src/app/api/programs/%5Bid%5D/playback/route.ts)・[`watch/route.ts`](../../src/app/api/watch/route.ts): 再生開始時・視聴心拍時の二段ガードで上限到達時に `403`（`free-monthly-limit-exceeded`）または `freeLimitReached: true` を返却。
-  - [`page.tsx`](../../src/app/page.tsx)・[`account/page.tsx`](../../src/app/account/page.tsx): 上限到達時に動画・Bunny iframe を即停止して翌月1日リセットの案内を表示、アカウント画面の視聴履歴にも `/ 600分（無料枠：月10時間まで）` を表示。
-- **判断理由（Why）**: 無料テスト協力者を招待しつつ、1人あたりの Bunny Stream 配信コスト（最大約45円/月）を確実に上限管理するため。
-
-### 次にやること
-1. Bunny ダッシュボード（https://dash.bunny.net ）でプリペイドチャージ（例：\$10・自動チャージ OFF）してアカウントを有効化し、Player Studio から講座動画3本をアップロード＆無料招待 QR でテスト運用を開始する。
-2. 課金開始前に、Stripe ダッシュボード（商品 ¥1,000/月・Webhook `https://aiueotv.vercel.app/api/webhooks/stripe`）を設定し、Vercel 本番環境変数（`STRIPE_SECRET_KEY` / `STRIPE_PRICE_ID` / `STRIPE_WEBHOOK_SECRET`）を登録して再デプロイし、決済・解約・返金の疎通確認を行う。
-- 次回使うスキル: `dev-flow`
-
-### 未解決の問題
-- **作業待ち**: Bunny.net のチャージ有効化（12/30 ごろのトライアルデータ削除期限前に実施）と動画アップロード。
 - **未設定（意図的に保留中）**: Vercel 環境変数（Stripe 3種）、Stripe ダッシュボード設定（商品・Webhook）。
 - **疎通確認待ち**: Stripe 実決済・解約・返金の受入試験。
 - **運用後調整**: 実データに基づく異常視聴検知しきい値のチューニング、`promo/` 動画（31MB）のリポジトリ外退避。
