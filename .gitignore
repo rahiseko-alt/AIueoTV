@@ -8,3 +8,6 @@ scratch/
 test-results/
 promo/**/output/*.mp4
 .local/
+
+__pycache__/
+*.py[cod]
