@@ -1,0 +1,44 @@
+name: onboarding-checklist
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  issues: write
+
+jobs:
+  create-setup-issue:
+    if: github.repository != 'rahiseko-alt/template'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create one-time setup checklist issue
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          EXISTING=$(gh issue list --repo "$REPO" --search "[Setup Checklist] in:title" --state all --json number --jq 'length')
+          if [ "${EXISTING:-0}" -gt 0 ]; then
+            echo "Setup checklist issue already exists; skipping."
+            exit 0
+          fi
+          gh issue create \
+            --repo "$REPO" \
+            --title "[Setup Checklist] 初回セットアップ確認（忘却防止）" \
+            --body "$(cat <<EOF
+          テンプレートから作成された新しいリポジトリです。以下の初回確認だけ済ませれば完了です（閉じても再作成されません）。
+
+          - [ ] **Git 保護フック有効化**: ローカルで \`python3 scripts/check_setup.py --fix\` を実行（またはAI起動時の \`SessionStart\` で自動有効化）
+          - [ ] **GitHub Branch Protection**: \`python3 scripts/setup_github_protection.py\` を実行（または [Branch settings](https://github.com/${REPO}/settings/branches) で PR必須・Code Owners・\`guardrails\` を設定）
+            - ※ GitHub Free の非公開リポでは API 非対応のため、\`.githooks/pre-push\` + \`scripts/hooks/guard.py\` + \`guardrails\` CI の3重防御で代替されます
+          - [ ] **OpenAI Codex 初回承認**: Codex でこのリポを開いたら \`/hooks\` を実行し、\`.codex/hooks.json\` を信頼承認（trust）
+          - [ ] **プロジェクト前提の記入**: \`CONTEXT.md\` の未記入プレースホルダーを案件内容に書き換え
+
+          確認コマンド:
+          \`\`\`bash
+          python3 scripts/check_setup.py
+          \`\`\`
+          EOF
+          )"

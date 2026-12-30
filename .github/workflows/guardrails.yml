@@ -1,0 +1,23 @@
+name: guardrails
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Validate template guardrails and unit tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Validate lessons DB
+        run: python3 .agents/skills/lessons-db/scripts/lessons_db.py validate
